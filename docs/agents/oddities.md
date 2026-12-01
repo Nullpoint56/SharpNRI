@@ -986,6 +986,22 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   before that, reported 162 presents with time 0); NVIDIA Vulkan with the display asleep reported
   174 of 180 with first pixel 0 and a 6951800 ns refresh. The test skips naming that; woken, the
   same build gave 175 of 175 (VK) and 174 of 174 (D3D12) consecutive presents one cycle apart.
+- **NRI main 047da12a on `next` (2026-12-02), measured on NVIDIA (RTX 4070 SUPER).**
+  - Wrapped swap chains (#308): a swap chain wrapped from the native object of an NRI swap chain
+    has the same native object and images, presents, and once disposed leaves the original
+    presenting, on both backends (`SwapChainWrapTests`). 0051 on main drops `PRESENT_TIMING` on a
+    wrapped Vulkan swap chain (no timing queue or time domain of NRI's): `GetPresentTimings`
+    answers `UNSUPPORTED`, validation silent since it records the caller's flags; D3D12 answers.
+  - `HdrMetadata`: validation refuses `redPrimary.x = 2` with `INVALID_ARGUMENT` "'hdrMetadata.redPrimary'
+    must be in [0; 1]" and accepts HDR10 values on D3D12 (applied on Vulkan outside Windows only).
+  - `instanceStepRate`: feature 1 and `instanceStepRateMax` `UINT32_MAX` on both backends; a step
+    rate of 2 over 4 instances reads records 0, 0, 1, 1 (`DrawTests`).
+  - `waveLaneNum`: Vulkan `waveLaneNumControl` 1 with lanes 32..32, the shader reports 32; D3D12 0.
+  - `unknownFeatures`: a raw `VkDevice` with only `timelineSemaphore` and `hostQueryReset` wraps,
+    reports multiview and bindless off, and copies and waits with the Khronos layer silent.
+  - `NRI.dll` imports `GDI32.dll` at load time (f3bb4aeb links gdi32 for `D3DKMTOpenAdapterFromLuid` /
+    `D3DKMTQueryAdapterInfo`, skipping display-only adapters): a system library, in the contract.
+  - Main moved Vulkan-Headers to v1.4.369 and ShaderMake to d7550f0 (THIRD-PARTY-NOTICES).
 - **Swap chain present modes (patch 0037)**: without `VkSwapchainPresentModesCreateInfoKHR` best
   practices report "[2429328340]
   BestPractices-vkCreateSwapchainKHR-no-VkSwapchainPresentModesCreateInfoKHR-provided" per swap

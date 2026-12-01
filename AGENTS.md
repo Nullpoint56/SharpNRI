@@ -62,9 +62,11 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 | `master` | the latest NRI tag, `v$(NriVersion)`, exact pin | every patch that tag needs | releases: tags and packages are cut from master only |
 | `next` | a commit of NRI's main, moved on purpose | the patches still needed on that commit | integration with current NRI; upstream reports written against what upstream reads |
 
-- **State.** Master and `next` pin NRI v192 (cb3ab322) with seven patches, 0007, 0013, 0015, 0037,
-  0044, 0050 and 0051: upstream took every other one (Patches). `next` moves to a commit of NRI's main
-  when there is NRI-side work to do.
+- **State.** Master pins NRI v192 (cb3ab322) with seven patches, 0007, 0013, 0015, 0037, 0044,
+  0050 and 0051: upstream took every other one (Patches). `next` pins NRI main 047da12a (2026-12-02)
+  with the same seven, 0051 re-cut there (main added `GetSwapChainNativeObject` after `QueuePresent`
+  and swap-chain wrapping), and binds main's API since v192: swap-chain native object and wrapping,
+  HDR metadata, `waveLaneNum`, `instanceStepRate`, `unknownFeatures`.
 - **Direction.** Version-independent binding work lands on master and is merged forward into
   `next` often (`git merge master`), then L0 is regenerated on `next` rather than conflicts in
   `dotnet/Native` resolved by hand. NRI-side work (patches, re-cuts, upstream reports) starts on
@@ -133,7 +135,8 @@ NRI shape facts behind this: flat `nri*` exports plus function-pointer table str
 free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v192 surface (without
 the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
-(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`.
+(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 047da12a (on `next`): 242 function
+pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK` and `CreateSwapChainD3D12`.
 
 ---
 

@@ -91,7 +91,8 @@ dotnet add package SharpNRI.AgilitySDK --prerelease         # Windows, D3D12
   (`libNRI.dylib`, Base only; Vulkan and NONE) once a macOS runner has built it; put its files
   where the application loads native libraries from.
 - Windows needs no Visual C++ runtime: `NRI.dll` links the C and C++ runtime
-  statically and imports only `KERNEL32` and `USER32` at load time.
+  statically and imports only `KERNEL32`, `USER32` and `GDI32` at load time (`GDI32` for
+  `D3DKMT*`, with which NRI skips display-only adapters when enumerating D3D adapters).
 - Debugging: the packages carry PDBs with Source Link, so with Source Link support
   on in the debugger, stepping into SharpNRI shows its source at the package's commit. NRI's native symbols
   (win-x64 `NRI.pdb`) are on each GitHub release as `SharpNRI-symbols-*.zip`: put `NRI.pdb` beside
@@ -496,6 +497,14 @@ fence.Wait(1);
   without the feature only. A stride of 0 reads every vertex from the offset, with no message
   from any layer (it is legal), so `NriVertexBuffer.Stride` and `SetVertexBuffer`'s stride have no
   default.
+- **`VertexStreamDesc.instanceStepRate`** advances a `PER_INSTANCE` stream every N instances (0
+  and 1 mean every instance); above 1 it needs `features.instanceStepRate`, up to
+  `shaderStage.vertex.instanceStepRateMax`. D3D12 has it natively, Vulkan through the vertex
+  attribute divisor. Measured on NVIDIA: both report the feature, the maximum is `UINT32_MAX`.
+- **`NriComputePipelineDesc.WaveLaneNum`** asks Vulkan for a wave (subgroup) size between
+  `wave.laneMinNum` and `wave.laneMaxNum`, with `features.waveLaneNumControl`; 0 leaves it to the
+  driver, and without the feature it is ignored. D3D12 reports no such control: there
+  `[WaveSize]` in the shader decides. Measured on NVIDIA: 32 lanes is the only size.
 - Fences are timelines on both backends: `fence.Wait(value)`, `fence.Value`, and in a submit
   `NriFenceSubmit(fence, value, stages)`.
 - **`fence.Wait` throws `TimeoutException` after 5 s** (NRI's `NRI_TIMEOUT_FENCE`, Vulkan and
@@ -875,6 +884,12 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   ERROR message on every backend, D3D12 included, although D3D12 ignores the id and waits on the
   swap chain's frame-latency waitable object. Present with increasing non-zero ids and wait for the
   last one; a present with id 0 is untracked and cannot be waited for.
+- **`NriSwapChain.GetNativeObject()`** is the `VkSwapchainKHR` or the `IDXGISwapChain*` (the newest
+  interface NRI queried, at least `IDXGISwapChain3`), 0 on NONE; no reference is added.
+- **`NriSwapChainDesc.HdrMetadata`**: HDR10 static metadata (mastering display primaries and
+  luminance, MaxCLL, MaxFALL; 0 is unknown). NRI applies it with `VK_EXT_hdr_metadata` on Vulkan
+  outside Windows and ignores it elsewhere; NRI validation refuses a chromaticity outside [0, 1]
+  or a negative or non-finite luminance on every backend (`INVALID_ARGUMENT`, naming the field).
 - **When frames reach the display: `SwapChainBits.PRESENT_TIMING` and `GetPresentTimings`.** On a
   device with `features.presentTiming`, a swap chain created with the bit reports, per tracked
   present (non-zero `presentId`), when its first pixel left for the display:
@@ -921,6 +936,18 @@ var tex = device.WrapperVK.CreateTextureVK(/* ... */);
   defaults to one graphics queue).
 - `CreateFromVulkan`: every listed extension must be enabled; NRI derives what it uses from the
   lists and the physical device's features. `LibraryPath` is the only loader-path field NRI has.
+- `UnknownFeatures` on `CreateFromVulkan`: for a `VkDevice` whose enabled features you do not
+  know. NRI then reports every optional Vulkan 1.1+ feature off, submits and records barriers with
+  Vulkan 1.0 commands (no `synchronization2`), and uses Vulkan 1.3 functionality only through
+  listed extensions. `timelineSemaphore` and `hostQueryReset` must still be enabled. Measured on
+  NVIDIA: a device with only those two wraps, copies and waits with the Khronos layer silent.
+- **A swap chain you created**: `WrapperVK.CreateSwapChainVK(vkSwapChain, queue, vkFormat,
+  vkImageUsageFlags, width, height, flags)` and `WrapperD3D12.CreateSwapChainD3D12(dxgiSwapChain,
+  queue, flags)` wrap it; its images become the swap chain's textures, and disposing the wrapper
+  leaves the native swap chain alive. The flags describe it and do not reconfigure it. On Vulkan
+  `PRESENT_TIMING` is dropped (NRI sets present timing up only on swap chains it creates, so
+  `GetPresentTimings` throws `NriUnsupportedException`); on D3D12 it works. D3D12 does not report
+  the queue a swap chain was created on: the `queue` argument only sets `NriSwapChain.Queue`.
 - On macOS a raw `VkInstance` must enable `VK_KHR_portability_enumeration` with
   `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR` (else the loader hides MoltenVK), and the
   `VkDevice` must enable `VK_KHR_portability_subset`

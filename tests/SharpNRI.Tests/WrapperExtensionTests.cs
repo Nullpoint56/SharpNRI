@@ -148,6 +148,44 @@ public sealed unsafe partial class WrapperExtensionTests(ITestOutputHelper outpu
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
+    /// <summary>
+    /// <see cref="NriVulkanDeviceOptions.UnknownFeatures"/>: a raw device with only timelineSemaphore
+    /// and hostQueryReset enabled, which NRI cannot learn from the driver, wraps with every optional
+    /// feature reported off (Vulkan 1.1 multiview, supported by the adapter, among them), and a buffer,
+    /// a copy and a fence wait run through Vulkan 1.0 submits and barriers without a validation error:
+    /// the Khronos layer on the raw device checks that NRI uses nothing it did not enable.
+    /// </summary>
+    [Fact]
+    public void A_raw_Vulkan_device_with_unknown_features_wraps_with_optional_features_off()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.VK));
+        using var raw = RawVulkanDevice.Create(TestDevice.AdapterFor(GraphicsAPI.VK)!, minimalFeatures: true);
+        output.WriteLine($"raw VkDevice on '{raw.DeviceName}', Vulkan 1.{raw.MinorVersion}, validation {(raw.Validated ? "on" : "unavailable")}");
+
+        var messages = new List<NriMessage>();
+        using (var device = NriDevice.CreateFromVulkan(new NriVulkanDeviceOptions
+        {
+            VkInstance = raw.Instance.Handle,
+            VkDevice = raw.Device.Handle,
+            VkPhysicalDevice = raw.PhysicalDevice.Handle,
+            QueueFamilies = [new QueueFamilyVKDesc { queueNum = 1, queueType = QueueType.GRAPHICS, familyIndex = raw.QueueFamily }],
+            MinorVersion = raw.MinorVersion,
+            UnknownFeatures = true,
+            EnableNriValidation = true,
+            MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
+        }))
+        {
+            output.WriteLine($"layerBasedMultiview {device.Desc.features.layerBasedMultiview}, tiers.bindless {device.Desc.tiers.bindless}");
+            Assert.Equal(0, device.Desc.features.layerBasedMultiview);
+            ExerciseWrappedDevice(device);
+            Assert.Equal(0, device.LiveObjects);
+        }
+
+        var vkErrors = raw.Errors;
+        Assert.True(vkErrors.Count == 0, "Vulkan validation (wrapped device, unknown features): " + string.Join(" | ", vkErrors));
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
     /// <summary>A buffer created, bound and destroyed, and one submit through the wrapped device's queue.</summary>
     private static void ExerciseWrappedDevice(NriDevice device)
     {
@@ -211,12 +249,13 @@ public sealed unsafe partial class WrapperExtensionTests(ITestOutputHelper outpu
         /// <param name="adapter">NRI's adapter; the physical device is matched by its uid.</param>
         /// <param name="instanceExtensions">Instance extensions enabled besides the ones this class needs.</param>
         /// <param name="deviceExtensions">Device extensions enabled besides VK_KHR_portability_subset.</param>
-        public static RawVulkanDevice Create(NriAdapter adapter, string[]? instanceExtensions = null, string[]? deviceExtensions = null)
+        /// <param name="minimalFeatures">Enable only timelineSemaphore and hostQueryReset instead of every supported core feature.</param>
+        public static RawVulkanDevice Create(NriAdapter adapter, string[]? instanceExtensions = null, string[]? deviceExtensions = null, bool minimalFeatures = false)
         {
             var result = new RawVulkanDevice();
             try
             {
-                result.Initialize(adapter, instanceExtensions ?? [], deviceExtensions ?? []);
+                result.Initialize(adapter, instanceExtensions ?? [], deviceExtensions ?? [], minimalFeatures);
                 return result;
             }
             catch
@@ -226,7 +265,7 @@ public sealed unsafe partial class WrapperExtensionTests(ITestOutputHelper outpu
             }
         }
 
-        private void Initialize(NriAdapter adapter, string[] extraInstanceExtensions, string[] extraDeviceExtensions)
+        private void Initialize(NriAdapter adapter, string[] extraInstanceExtensions, string[] extraDeviceExtensions, bool minimalFeatures)
         {
             VulkanApi.RequireLoader();
             _self = GCHandle.Alloc(this);
@@ -323,6 +362,15 @@ public sealed unsafe partial class WrapperExtensionTests(ITestOutputHelper outpu
             var features11 = new VkPhysicalDeviceVulkan11Features { pNext = &features12 };
             var features = new VkPhysicalDeviceFeatures2 { pNext = &features11 };
             _instanceApi.vkGetPhysicalDeviceFeatures2(PhysicalDevice, &features);
+            if (minimalFeatures)
+            {
+                // Only what NRI needs on a device with unknown features: timeline semaphores (fences) and host query reset
+                var timeline = features12.timelineSemaphore;
+                var hostQueryReset = features12.hostQueryReset;
+                features12 = new VkPhysicalDeviceVulkan12Features { timelineSemaphore = timeline, hostQueryReset = hostQueryReset };
+                features11 = new VkPhysicalDeviceVulkan11Features { pNext = &features12 };
+                features = new VkPhysicalDeviceFeatures2 { pNext = &features11 };
+            }
 
             // A device that advertises VK_KHR_portability_subset must have it enabled
             // (VUID-VkDeviceCreateInfo-pProperties-04451); that and the caller's are the only extensions enabled here.

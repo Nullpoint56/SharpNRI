@@ -201,6 +201,7 @@ public sealed class ExtensionAllocationTests
             sink += (ulong)device.SwapChain.GetSwapChainTextures(swapChain).Count + (ulong)swapChain.Textures.Count;
             device.SwapChain.WaitForPresent(swapChain, 1);
             sink += (ulong)device.SwapChain.GetPresentTimings(swapChain, presentTimings);
+            sink += swapChain.GetNativeObject();
             device.Streamer.EndStreamerFrame(streamer);
         }
 

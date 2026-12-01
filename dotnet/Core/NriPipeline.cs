@@ -44,6 +44,13 @@ public sealed class NriComputePipelineDesc
     public ComputePipelineBits Flags { get; init; }
     public Robustness Robustness { get; init; }
     public NriPipelineCache? Cache { get; init; }
+
+    /// <summary>
+    /// Vulkan: the wave (subgroup) size to run with, between <c>wave.laneMinNum</c> and
+    /// <c>wave.laneMaxNum</c>; 0 leaves it to the driver. Applied only with
+    /// <c>features.waveLaneNumControl</c>, ignored otherwise. D3D12 takes <c>[WaveSize]</c> in the shader.
+    /// </summary>
+    public uint WaveLaneNum { get; init; }
 }
 
 /// <summary>A graphics, compute or ray-tracing pipeline.</summary>
@@ -116,6 +123,7 @@ public sealed unsafe class NriPipeline : NriObject
             flags = desc.Flags,
             robustness = desc.Robustness,
             cache = desc.Cache is null ? null : desc.Cache.Raw,
+            waveLaneNum = desc.WaveLaneNum,
         };
 
         Pipeline* handle = null;
