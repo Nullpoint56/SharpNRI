@@ -208,6 +208,12 @@ have no intermittent failures. Both were test defects, not driver bugs.
   `vulkaninfo --summary`, the CPU, `nproc` and `avx512f`; the macOS job prints CPU, `sw_vers`, brew
   versions, the ICD, the layer manifest and the relevant `vulkaninfo` lines. The Windows runner has
   WARP, no Vulkan ICD, and Developer Mode off.
+- **MSVC STL vs the runner's clang** (2026-12-01, run 46744996597): the Windows image moved to
+  MSVC 14.52 (VS 18), whose STL stops any clang older than 22 with `error STL1000`, while
+  `C:\Program Files\LLVM` stayed at LLVM 20. The `NativeAbiTests` probe compiles with clang
+  against that STL, so all five failed. The probe passes `-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`
+  on Windows: the gate guards STL features, and the probe measures layout, which is clang's MSVC
+  ABI whatever the STL version.
 
 ## Actions budget
 
