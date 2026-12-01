@@ -20,7 +20,7 @@ NRI with no upscaler SDK compiled in. MIT throughout, plus Apache-2.0 alternativ
 |---|---|---|---|---|
 | [NRI](https://github.com/NVIDIA-RTX/NRI) (NVIDIA Render Interface) | the pinned tag (`Nri.NriVersion`) + `patches/` | `NRI.dll` / `libNRI.so` / `libNRI.dylib` | MIT | all |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | commit 0f1a757 | compiled into NRI | MIT | all |
-| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | v1.4.368 | compiled into NRI (headers only; no Vulkan runtime is shipped) | Apache-2.0 OR MIT | all |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | v1.4.369 | compiled into NRI (headers only; no Vulkan runtime is shipped) | Apache-2.0 OR MIT | all |
 | [NVTX](https://github.com/NVIDIA/NVTX) | v3.7.0 | compiled into NRI (header-only) | Apache-2.0 with LLVM exceptions | all |
 | [D3D12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) | commit 6009492 | compiled into NRI | MIT | Windows |
 | [DirectX 12 Agility SDK](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) headers | 1.620.2 | compiled into NRI (headers only; the runtime is not shipped) | MIT (`LICENSE-CODE.txt`) | Windows |
@@ -35,7 +35,7 @@ plus:
 | Component | Version | In the package as | Licence | Platforms |
 |---|---|---|---|---|
 | [NVIDIA Image Scaling (NIS)](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling) | v1.0.3 | shader source inside NRI, compiled into NRI | MIT | all |
-| [ShaderMake](https://github.com/NVIDIA-RTX/ShaderMake) (`ShaderMakeBlob`) | commit 4f1ffd5 | compiled into NRI (blob lookup for the embedded NIS shaders) | MIT | all |
+| [ShaderMake](https://github.com/NVIDIA-RTX/ShaderMake) (`ShaderMakeBlob`) | commit d7550f0 | compiled into NRI (blob lookup for the embedded NIS shaders) | MIT | all |
 | [AMD FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) ("Redstone") API headers | v2.4.0 | compiled into NRI (D3D12 and Vulkan); NRI loads the runtime by name | MIT for the files its `license.md` lists (the API headers are listed) | win-x64 |
 | [Intel XeSS SDK](https://github.com/intel/xess) headers and import library | v3.0.2 | compiled and linked into NRI; `libxess.dll` is delay-loaded | Intel Simplified Software License | win-x64 |
 

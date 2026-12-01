@@ -28,6 +28,10 @@ public unsafe partial struct SwapChainInterface
     [NativeTypeName("Result (*)(SwapChain &, Fence &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, Fence*, ulong, Result> QueuePresent;
 
+    /// <summary>Native object (IDXGISwapChain for D3D, VkSwapchainKHR for VK, CAMetalLayer* for METAL, WGPUSurface for WGPU)</summary>
+    [NativeTypeName("uint64_t (*)(const SwapChain *) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<SwapChain*, ulong> GetSwapChainNativeObject;
+
     /// <summary>Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings D3D: reports the most recently displayed presentation only</summary>
     [NativeTypeName("Result (*)(SwapChain &, PresentTiming *, uint32_t &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, PresentTiming*, uint*, Result> GetPresentTimings;

@@ -187,9 +187,12 @@ public sealed class NativePayloadTests
     // nor the UCRT sets are imported. A load-time import of a vendor runtime would make the whole
     // library fail to load on a machine without it. d3d12.dll and dxgi.dll are delay-loaded in both
     // variants (tools/cmake/delayload.cmake), so a Vulkan-only process never loads them
-    // (AdapterEnumerationTests); libxess.dll is delay-loaded in Upscalers.
+    // (AdapterEnumerationTests); libxess.dll is delay-loaded in Upscalers. GDI32.dll since NRI's D3D
+    // adapter enumeration skips display-only adapters with D3DKMTOpenAdapterFromLuid /
+    // D3DKMTQueryAdapterInfo (NRI f3bb4aeb links gdi32), a system library on every Windows.
     private static readonly string[] LoadTimeImports =
     [
+        "GDI32.dll",
         "KERNEL32.dll",
         "USER32.dll",
     ];

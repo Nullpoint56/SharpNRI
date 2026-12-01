@@ -47,4 +47,7 @@ public unsafe partial struct WrapperVKInterface
 
     [NativeTypeName("void *(*)(const Device &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, void*> GetDeviceProcAddrVK;
+
+    [NativeTypeName("Result (*)(Device &, const SwapChainVKDesc &, SwapChain *&) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Device*, SwapChainVKDesc*, SwapChain**, Result> CreateSwapChainVK;
 }
