@@ -119,6 +119,12 @@ public static class NativeAbi
         // NRI_CALL is __stdcall on _WIN32, which x64 ignores and clang says so once per use.
         if (IsClang) arguments.Add("-Wno-ignored-attributes");
 
+        // clang on Windows compiles against the installed MSVC STL, which refuses a clang older than
+        // the one it was released with (STL 14.52 wants Clang 22; the windows-latest image shipped
+        // LLVM 20 beside it). The gate is about STL features, not layout: offsets, sizes and enum
+        // types are clang's MSVC ABI whatever the STL version.
+        if (IsClang && OperatingSystem.IsWindows()) arguments.Add("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
+
         arguments.AddRange([cpp, "-o", exe]);
 
         var compile = Run(Compiler!, arguments);
