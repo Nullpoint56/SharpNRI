@@ -107,7 +107,7 @@ public sealed class ExtensionAllocationTests
         using var buffer = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = 4096, usage = BufferUsageBits.ARGUMENT | BufferUsageBits.SCRATCH | BufferUsageBits.ACCELERATION_STRUCTURE_BUILD_INPUT });
         using var texture = device.CreateCommittedTexture(MemoryLocation.DEVICE, new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 4, height = 4 });
         using var streamer = device.Streamer.CreateStreamer(new StreamerDesc { constantBufferMemoryLocation = MemoryLocation.HOST_UPLOAD, constantBufferSize = 4096, dynamicBufferMemoryLocation = MemoryLocation.HOST_UPLOAD, queuedFrameNum = 1, hostDataCapacity = 4096 });
-        using var swapChain = device.SwapChain.CreateSwapChain(new NriSwapChainDesc { Window = new NriWindow { Windows = new NriWindowsWindow(0x1234) }, Queue = queue, Width = 8, Height = 8, TextureNum = 2 });
+        using var swapChain = device.SwapChain.CreateSwapChain(new NriSwapChainDesc { Window = new NriWindow { Windows = new NriWindowsWindow(0x1234) }, Queue = queue, Width = 8, Height = 8, TextureNum = 2, Flags = SwapChainBits.PRESENT_TIMING });
         using var session = video.CreateVideoSession(new VideoSessionDesc { type = VideoSessionType.ENCODE, codec = VideoCodec.H264, format = Format.NV12_UNORM, width = 64, height = 64 });
         using var parameters = video.CreateVideoSessionParameters(new NriVideoSessionParametersDesc { Session = session });
         using var source = video.CreateVideoPicture(new NriVideoPictureDesc { Texture = texture, Usage = VideoPictureUsage.ENCODE_INPUT });
@@ -152,6 +152,7 @@ public sealed class ExtensionAllocationTests
         NriMicromap[] micromaps = [micromap];
         var region = new NriStridedBufferRegion(buffer, 0, 64, 64);
         var rays = new NriDispatchRays(region, region, region, default, 4, 4);
+        var presentTimings = new PresentTiming[4];
         ulong sink = 0;
 
         void Frame()
@@ -199,6 +200,7 @@ public sealed class ExtensionAllocationTests
             sink += device.LowLatency.GetLatencyReport(swapChain).inputSampleTimeUs;
             sink += (ulong)device.SwapChain.GetSwapChainTextures(swapChain).Count + (ulong)swapChain.Textures.Count;
             device.SwapChain.WaitForPresent(swapChain, 1);
+            sink += (ulong)device.SwapChain.GetPresentTimings(swapChain, presentTimings);
             device.Streamer.EndStreamerFrame(streamer);
         }
 

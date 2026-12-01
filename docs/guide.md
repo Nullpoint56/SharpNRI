@@ -875,6 +875,27 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   ERROR message on every backend, D3D12 included, although D3D12 ignores the id and waits on the
   swap chain's frame-latency waitable object. Present with increasing non-zero ids and wait for the
   last one; a present with id 0 is untracked and cannot be waited for.
+- **When frames reach the display: `SwapChainBits.PRESENT_TIMING` and `GetPresentTimings`.** On a
+  device with `features.presentTiming`, a swap chain created with the bit reports, per tracked
+  present (non-zero `presentId`), when its first pixel left for the display:
+  `GetPresentTimings(swapChain, span)` fills `PresentTiming` entries for the presents whose timing
+  became known since the previous call, oldest first, returns how many, never waits and allocates
+  nothing. `displayTime` is in `Stopwatch.GetTimestamp()` units (QPC ticks on Windows,
+  `CLOCK_MONOTONIC` nanoseconds on Linux: NRI's `GetCalibratedTimestamps` CPU clock), so compare it
+  with your own `Stopwatch` readings; 0 means that image was never shown (a later one replaced it).
+  `refreshDuration` is the display's refresh cycle in nanoseconds (0 when not known yet) and
+  `isVariableRefresh` marks it as the shortest cycle of a variable refresh display. Call it once a
+  frame. Vulkan reports every tracked present (`VK_EXT_present_timing`; up to 64 unread, later
+  presents go untimed until a call returns some); D3D12 reports at most one per call, the present on
+  screen at the last vblank, so read every frame or presents are skipped, and `isVariableRefresh` is
+  always false there. A surface without support drops the bit silently on Vulkan, and the call then
+  throws `NriUnsupportedException`; without the bit NRI validation refuses the call. NRI picks no
+  pacing and offers no target time: when to render and present stays yours. Measured on NVIDIA
+  (RTX 4070 SUPER, 165 Hz, windowed, `VSYNC`): both backends reported consecutive presents exactly
+  one refresh cycle (6.06 ms) apart. The AMD iGPU on the same machine has no `VK_EXT_present_timing`.
+  Timing needs a display that shows the frames: with the display asleep (or none, as on a CI
+  runner) D3D12 reports nothing, since DXGI has no vblank time, and Vulkan reports every present
+  with `displayTime` 0.
 
 ### MeshShader, DescriptorHeap, Imgui
 
