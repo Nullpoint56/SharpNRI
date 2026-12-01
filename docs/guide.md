@@ -893,6 +893,9 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   pacing and offers no target time: when to render and present stays yours. Measured on NVIDIA
   (RTX 4070 SUPER, 165 Hz, windowed, `VSYNC`): both backends reported consecutive presents exactly
   one refresh cycle (6.06 ms) apart. The AMD iGPU on the same machine has no `VK_EXT_present_timing`.
+  Timing needs a display that shows the frames: with the display asleep (or none, as on a CI
+  runner) D3D12 reports nothing, since DXGI has no vblank time, and Vulkan reports every present
+  with `displayTime` 0.
 
 ### MeshShader, DescriptorHeap, Imgui
 

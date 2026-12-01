@@ -15,7 +15,8 @@ converts with one "vkGetCalibratedTimestampsKHR" for the first-pixel-out stage. 
 chains "VkPresentId2KHR" and "VkPresentTimingsInfoEXT" beside "VkPresentIdKHR" while the queue has a
 free slot: a full queue fails the present instead. D3D12: "GetFrameStatistics" names the
 presentation on screen at the last vblank by its present count ("GetLastPresentCount" after
-"Present") and the QPC time of that vblank; the refresh cycle is measured between two samples.
+"Present") and the QPC time of that vblank; the refresh cycle is measured between two samples; statistics without a
+vblank time (no display showing the frames) report nothing.
 D3D11, Metal, WebGPU: unsupported.
 
 Measured on v192, RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 180 presentations: VK
@@ -177,10 +178,10 @@ index f1361389..eab95492 100644
      uint8_t m_Version = 0;
      SwapChainBits m_Flags = SwapChainBits::NONE;
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
-index a0a1a081..a7d7b143 100644
+index a0a1a081..1f47875a 100644
 --- a/Source/D3D12/SwapChainD3D12.hpp
 +++ b/Source/D3D12/SwapChainD3D12.hpp
-@@ -219,6 +219,83 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
+@@ -219,6 +219,87 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
          SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
  #endif
  
@@ -225,7 +226,11 @@ index a0a1a081..a7d7b143 100644
 +
 +    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetFrameStatistics");
 +
++    // No vblank time (i.e. no physical display): nothing is known about the presentations
 +    uint64_t syncQPCTime = (uint64_t)frameStatistics.SyncQPCTime.QuadPart;
++
++    if (syncQPCTime == 0)
++        return Result::SUCCESS;
 +
 +    if (m_SyncRefreshCount != 0 && frameStatistics.SyncRefreshCount > m_SyncRefreshCount)
 +        m_RefreshDuration = (syncQPCTime - m_SyncQPCTime) / (frameStatistics.SyncRefreshCount - m_SyncRefreshCount);

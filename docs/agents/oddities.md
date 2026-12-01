@@ -980,7 +980,12 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   presents mapped). The AMD iGPU (driver 25.10) has no `present_timing`, `present_id` or
   `present_wait`. `PresentTimingTests` (child processes, a visible top-most window): every display
   time inside Stopwatch readings around the run, consecutive presents 1.00 cycle apart on both
-  backends, no validation message; a swap chain without the bit is refused by NRI validation.
+  backends, $1 A display that shows nothing (asleep, or the CI
+  runner's Basic Display adapter under WARP): DXGI's statistics keep `SyncQPCTime` and the refresh
+  counts at 0 while `PresentCount` advances, so 0051 reports nothing on D3D12 (the first CI run,
+  before that, reported 162 presents with time 0); NVIDIA Vulkan with the display asleep reported
+  174 of 180 with first pixel 0 and a 6951800 ns refresh. The test skips naming that; woken, the
+  same build gave 175 of 175 (VK) and 174 of 174 (D3D12) consecutive presents one cycle apart.
 - **Swap chain present modes (patch 0037)**: without `VkSwapchainPresentModesCreateInfoKHR` best
   practices report "[2429328340]
   BestPractices-vkCreateSwapchainKHR-no-VkSwapchainPresentModesCreateInfoKHR-provided" per swap
