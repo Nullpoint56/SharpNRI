@@ -47,7 +47,8 @@ public sealed partial class SwapChainWrapTests(ITestOutputHelper output)
         Assert.Contains($"CHECK {FrameNum} frames presented through the wrapper", lines);
         Assert.Contains($"CHECK {FrameNum} frames presented through the original after the wrapper was disposed", lines);
         var timing = Assert.Single(lines, l => l.StartsWith("TIMING ", StringComparison.Ordinal));
-        Assert.StartsWith(backend.Api == GraphicsAPI.VK ? "TIMING unsupported" : "TIMING answered ", timing, StringComparison.Ordinal);
+        if (timing != "TIMING feature off")
+            Assert.StartsWith(backend.Api == GraphicsAPI.VK ? "TIMING unsupported" : "TIMING answered ", timing, StringComparison.Ordinal);
     }
 
     private string[] RunChild(GraphicsAPI api)
@@ -164,14 +165,20 @@ public sealed partial class SwapChainWrapTests(ITestOutputHelper output)
             Console.WriteLine($"CHECK {FrameNum} frames presented through the wrapper");
 
             // PRESENT_TIMING on a wrapped swap chain: Vulkan drops it (NRI set up no timing queue on a
-            // swap chain it did not create), DXGI's frame statistics belong to every swap chain
-            try
+            // swap chain it did not create), DXGI's frame statistics belong to every swap chain. Without
+            // features.presentTiming (lavapipe) NRI validation refuses the call whatever the backend.
+            if (device.Desc.features.presentTiming == 0)
+                Console.WriteLine("TIMING feature off");
+            else
             {
-                Console.WriteLine($"TIMING answered {ext.GetPresentTimings(wrapped, new PresentTiming[4])}");
-            }
-            catch (NriUnsupportedException)
-            {
-                Console.WriteLine("TIMING unsupported");
+                try
+                {
+                    Console.WriteLine($"TIMING answered {ext.GetPresentTimings(wrapped, new PresentTiming[4])}");
+                }
+                catch (NriUnsupportedException)
+                {
+                    Console.WriteLine("TIMING unsupported");
+                }
             }
         }
 
