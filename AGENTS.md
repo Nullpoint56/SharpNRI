@@ -389,7 +389,7 @@ for after the release.
 The set for NRI v192 (cb3ab322): the four the owner holds back (a build option, two layer
 warnings, a message format; never filed), the lavapipe workaround 0044 (reported to the driver, not
 NRI), 0050 (reported downstream, not filed) and 0051 (present timing, a feature for a downstream
-frame pacer, not filed yet). v192 carries every other patch the v191 set had:
+frame pacer, filed as PR #333). v192 carries every other patch the v191 set had:
 0001, 0012, 0017, 0018, 0019, 0024, 0038, 0039, 0041, 0042, 0043 (PRs #313-#316; #310, #311, #312,
 #317 via PR #318), 0045, 0046, 0047, 0048 (PRs #319, #320, #322, #323) and 0049 (PR #324, reworked
 by the maintainer into `Result::EXT_ERROR`; Upscalers and vendor runtimes). Gaps in the numbering
