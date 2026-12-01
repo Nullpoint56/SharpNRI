@@ -320,6 +320,63 @@ public sealed class DrawTests
     }
 
     /// <summary>
+    /// <c>VertexStreamDesc.instanceStepRate</c> (<c>features.instanceStepRate</c>): with a step rate of
+    /// 2, instances 0-3 fetch per-instance records 0, 0, 1, 1, so the quad lands in quadrants 0 (red)
+    /// and 1 (green) only, and record 2 (yellow, quadrant 3) is never read. With the default rate the
+    /// same draw would read records 0-3. D3D12 has it natively (InstanceDataStepRate), Vulkan through
+    /// the vertex attribute divisor.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_per_instance_stream_with_a_step_rate_advances_every_second_instance(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        GpuWork.Record($"{backend}: features.instanceStepRate={device.Desc.features.instanceStepRate}, instanceStepRateMax={device.Desc.shaderStage.vertex.instanceStepRateMax}");
+        Assert.SkipWhen(device.Desc.features.instanceStepRate == 0, $"{backend}: features.instanceStepRate is false");
+
+        Vector2[] corner = [new(ClipX(0), ClipY(0)), new(ClipX(24), ClipY(0)), new(ClipX(0), ClipY(24)), new(ClipX(24), ClipY(24))];
+        InstanceData[] instances =
+        [
+            new(Quadrants[0].X0 / 32f, -Quadrants[0].Y0 / 32f, Red),
+            new(Quadrants[1].X0 / 32f, -Quadrants[1].Y0 / 32f, Green),
+            new(Quadrants[3].X0 / 32f, -Quadrants[3].Y0 / 32f, Yellow),
+        ];
+        using var vertices = Upload(device, corner, BufferUsageBits.VERTEX);
+        using var perInstance = Upload(device, instances, BufferUsageBits.VERTEX);
+        using var indices = Upload(device, QuadIndices(0).Select(i => (ushort)i).ToArray(), BufferUsageBits.INDEX);
+        using var layout = CreateLayout(device);
+        using var pipeline = CreateColorPipeline(device, layout, "DrawInstanced", new NriVertexInputDesc
+        {
+            Attributes =
+            [
+                new NriVertexAttributeDesc("POSITION", 0, Location: 0, Offset: 0, Format.RG32_SFLOAT, StreamIndex: 0),
+                new NriVertexAttributeDesc("OFFSET", 0, Location: 1, Offset: 0, Format.RG32_SFLOAT, StreamIndex: 1),
+                new NriVertexAttributeDesc("COLOR", 0, Location: 2, Offset: 8, Format.RGBA8_UNORM, StreamIndex: 1),
+            ],
+            Streams =
+            [
+                new VertexStreamDesc { bindingSlot = 0, stepRate = VertexStreamStepRate.PER_VERTEX, stride = 8 },
+                new VertexStreamDesc { bindingSlot = 1, stepRate = VertexStreamStepRate.PER_INSTANCE, stride = InstanceData.Stride, instanceStepRate = 2 },
+            ],
+        });
+
+        using var canvas = new Canvas(device);
+        var image = canvas.Render(cmd =>
+        {
+            cmd.SetPipelineLayout(BindPoint.GRAPHICS, layout);
+            cmd.SetPipeline(pipeline);
+            cmd.SetVertexBuffers(0, [new NriVertexBuffer(vertices, 0, 8), new NriVertexBuffer(perInstance, 0, InstanceData.Stride)]);
+            cmd.SetIndexBuffer(indices, 0, IndexType.UINT16);
+            cmd.DrawIndexed(6, instanceNum: 4);
+        })[0];
+
+        image.ExpectQuadrants([Red, Green, null, null], "4 instances, a step rate of 2: records 0, 0, 1, 1");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
     /// Primitive restart (InputAssemblyDesc.primitiveRestart = INDICES_UINT16): a triangle strip of
     /// indices 0-3, 0xFFFF, 4-7 draws two separate quads, in quadrants 0 and 3, and nothing between
     /// them. Without the restart the strip would go on through index 0xFFFF and join the quads with

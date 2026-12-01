@@ -128,6 +128,60 @@ public sealed class PipelineTests
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
+
+    /// <summary>
+    /// <see cref="NriComputePipelineDesc.WaveLaneNum"/> (<c>features.waveLaneNumControl</c>): each
+    /// power-of-two size from <c>wave.laneMinNum</c> to <c>wave.laneMaxNum</c> is the size
+    /// <c>WaveGetLaneCount</c> reports in the shader (Shaders/WaveLaneCount.hlsl). Vulkan sets it as
+    /// the stage's required subgroup size; D3D12 has no pipeline-level control.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_compute_pipeline_runs_with_the_wave_size_it_asks_for(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var wave = device.Desc.wave;
+        Record($"{backend}: features.waveLaneNumControl={device.Desc.features.waveLaneNumControl}, lanes {wave.laneMinNum}..{wave.laneMaxNum}");
+        Assert.SkipWhen(device.Desc.features.waveLaneNumControl == 0, $"{backend}: features.waveLaneNumControl is false");
+
+        using var layout = device.CreatePipelineLayout(FillLayout());
+        using var pool = device.CreateDescriptorPool(new DescriptorPoolDesc { descriptorSetMaxNum = 1, storageStructuredBufferMaxNum = 1 });
+        using var output = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = sizeof(uint), structureStride = sizeof(uint), usage = BufferUsageBits.SHADER_RESOURCE_STORAGE });
+        using var view = output.CreateView(BufferView.STORAGE_STRUCTURED_BUFFER, structureStride: sizeof(uint));
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = sizeof(uint) });
+        var set = pool.AllocateDescriptorSet(layout, 0);
+        set.Update(0, 0, view);
+
+        var measured = new List<string>();
+        for (var lanes = wave.laneMinNum; lanes != 0 && lanes <= wave.laneMaxNum; lanes *= 2)
+        {
+            using var pipeline = device.CreateComputePipeline(new NriComputePipelineDesc
+            {
+                PipelineLayout = layout,
+                Shader = new NriShaderDesc(StageBits.COMPUTE_SHADER, Bytecode(device, "WaveLaneCount.cs"), "main"),
+                WaveLaneNum = lanes,
+            });
+            Run(device, cmd =>
+            {
+                cmd.Barrier(new NriBufferBarrier(output, Nothing, ComputeStorage));
+                cmd.SetPipelineLayout(BindPoint.COMPUTE, layout);
+                cmd.SetPipeline(pipeline);
+                cmd.SetDescriptorSet(0, set, BindPoint.COMPUTE);
+                cmd.Dispatch(1);
+                cmd.Barrier(new NriBufferBarrier(output, ComputeStorage, CopySource));
+                cmd.CopyBuffer(readback, 0, output, 0, sizeof(uint));
+            }, pool);
+            var reported = System.Runtime.InteropServices.MemoryMarshal.Read<uint>(readback.Map());
+            readback.Unmap();
+            measured.Add($"{lanes}->{reported}");
+            Assert.True(reported == lanes, $"asked for {lanes} lanes, the shader ran with {reported} ({string.Join(", ", measured)})");
+        }
+        Record($"{backend}: asked -> WaveGetLaneCount: {string.Join(", ", measured)}");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
     public void Pipeline_cache_round_trips_through_GetData(Backend backend)

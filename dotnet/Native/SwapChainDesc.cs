@@ -20,7 +20,7 @@ public unsafe partial struct SwapChainDesc
     [NativeTypeName("uint8_t")]
     public byte textureNum;
 
-    /// <summary>desired format, real value must be queried using "GetTextureDesc" for one of the swap chain textures</summary>
+    /// <summary>desired format, real value must be queried using "GetTextureDesc" for one of the swap chain textures (VK: "UNSUPPORTED" if the surface has no format in the color space of an HDR format)</summary>
     [NativeTypeName("nri::SwapChainFormat")]
     public SwapChainFormat format;
 
@@ -40,4 +40,8 @@ public unsafe partial struct SwapChainDesc
 
     [NativeTypeName("nri::Gravity")]
     public Gravity gravityY;
+
+    /// <summary>VK only: requires "VK_EXT_hdr_metadata"; ignored on Windows and by other backends</summary>
+    [NativeTypeName("const HdrMetadata *")]
+    public HdrMetadata* hdrMetadata;
 }

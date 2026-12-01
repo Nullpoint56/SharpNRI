@@ -54,6 +54,15 @@ public sealed class NriSwapChainDesc
 
     public Gravity GravityX { get; init; }
     public Gravity GravityY { get; init; }
+
+    /// <summary>
+    /// Optional HDR10 static metadata (SMPTE ST.2086 mastering display, CTA-861.3 content light
+    /// levels), luminance in nits, 0 meaning unknown. NRI applies it on Vulkan with
+    /// <c>VK_EXT_hdr_metadata</c> outside Windows, and ignores it on Windows and other backends. NRI
+    /// validation refuses chromaticities outside [0, 1] and luminances that are negative or not
+    /// finite, with <c>INVALID_ARGUMENT</c> on every backend.
+    /// </summary>
+    public HdrMetadata? HdrMetadata { get; init; }
 }
 
 /// <summary>A swap chain. Created by <see cref="NriSwapChainExtension.CreateSwapChain"/>.</summary>
@@ -84,6 +93,14 @@ public sealed unsafe class NriSwapChain : NriObject
     /// Owned by the swap chain: disposing one is a no-op, and all become disposed with it.
     /// </summary>
     public IReadOnlyList<NriTexture> Textures => _textures;
+
+    /// <summary>
+    /// <c>GetSwapChainNativeObject</c>: the <c>IDXGISwapChain*</c> on D3D12 (the newest interface NRI
+    /// queried, at least <c>IDXGISwapChain3</c>), the <c>VkSwapchainKHR</c> on Vulkan, 0 on NONE. No
+    /// reference is added. Last resort; a swap chain wrapped with <c>CreateSwapChainVK</c> or
+    /// <c>CreateSwapChainD3D12</c> returns the object it wraps.
+    /// </summary>
+    public ulong GetNativeObject() => _extension.GetSwapChainNativeObjectRaw(Raw);
 
     internal SwapChain* Raw => (SwapChain*)Handle;
 
@@ -136,6 +153,8 @@ public sealed unsafe class NriSwapChainExtension
     public NriSwapChain CreateSwapChain(NriSwapChainDesc swapChainDesc)
     {
         var desc = ToNative(swapChainDesc);
+        var hdrMetadata = swapChainDesc.HdrMetadata.GetValueOrDefault();
+        if (swapChainDesc.HdrMetadata.HasValue) desc.hdrMetadata = &hdrMetadata;
         SwapChain* handle = null;
         NriException.Check(_table.CreateSwapChain(Device.Raw, &desc, &handle), "CreateSwapChain");
         return new NriSwapChain(this, handle, swapChainDesc.Queue);
@@ -150,6 +169,8 @@ public sealed unsafe class NriSwapChainExtension
     public NriSwapChainStatus TryCreateSwapChain(NriSwapChainDesc swapChainDesc, out NriSwapChain? swapChain)
     {
         var desc = ToNative(swapChainDesc);
+        var hdrMetadata = swapChainDesc.HdrMetadata.GetValueOrDefault();
+        if (swapChainDesc.HdrMetadata.HasValue) desc.hdrMetadata = &hdrMetadata;
         SwapChain* handle = null;
         var result = _table.CreateSwapChain(Device.Raw, &desc, &handle);
         if (result == Result.NOT_READY)
@@ -184,6 +205,8 @@ public sealed unsafe class NriSwapChainExtension
     internal void DestroySwapChain(SwapChain* swapChain) => _table.DestroySwapChain(swapChain);
 
     internal Texture** GetSwapChainTexturesRaw(SwapChain* swapChain, uint* textureNum) => _table.GetSwapChainTextures(swapChain, textureNum);
+
+    internal ulong GetSwapChainNativeObjectRaw(SwapChain* swapChain) => _table.GetSwapChainNativeObject(swapChain);
 
     /// <summary><c>GetSwapChainTextures</c>: the swap chain's textures, owned by it. Same as <see cref="NriSwapChain.Textures"/>.</summary>
     public IReadOnlyList<NriTexture> GetSwapChainTextures(NriSwapChain swapChain) => swapChain.Textures;

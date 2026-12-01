@@ -1,5 +1,6 @@
 namespace SharpNRI.Native;
 
+/// <summary>All supported Vulkan 1.0 features must be enabled on "vkDevice"</summary>
 public unsafe partial struct DeviceCreationVKDesc
 {
     [NativeTypeName("nri::CallbackInterface")]
@@ -44,4 +45,8 @@ public unsafe partial struct DeviceCreationVKDesc
     /// <summary>page-clears are fast, but memory is not cleared by default in VK</summary>
     [NativeTypeName("bool")]
     public byte enableMemoryZeroInitialization;
+
+    /// <summary>Treat optional Vulkan 1.1+ features as disabled; Vulkan 1.3 commands require entries in "vkExtensions" Fences and "ResetQueries" still require "timelineSemaphore" and "hostQueryReset" enabled on "vkDevice"</summary>
+    [NativeTypeName("bool")]
+    public byte unknownFeatures;
 }

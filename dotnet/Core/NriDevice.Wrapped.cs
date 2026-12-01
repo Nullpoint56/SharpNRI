@@ -49,6 +49,15 @@ public sealed class NriVulkanDeviceOptions
     /// <inheritdoc cref="VkInstanceExtensions"/>
     public IReadOnlyList<string> VkDeviceExtensions { get; init; } = [];
 
+    /// <summary>
+    /// <c>unknownFeatures</c>: <see cref="VkDevice"/> was created with features the caller does not
+    /// know or list. NRI then treats every optional Vulkan 1.1+ feature as disabled, submits and
+    /// records barriers with Vulkan 1.0 commands (no <c>synchronization2</c>), and uses Vulkan 1.3
+    /// functionality only through extensions in <see cref="VkDeviceExtensions"/>. <c>timelineSemaphore</c>
+    /// and <c>hostQueryReset</c> must still be enabled: fences and <c>ResetQueries</c> use them.
+    /// </summary>
+    public bool UnknownFeatures { get; init; }
+
     /// <summary>Optional Vulkan loader path; NRI's default loader name when null.</summary>
     public string? LibraryPath { get; init; }
 
@@ -168,6 +177,7 @@ public sealed unsafe partial class NriDevice
                     minorVersion = options.MinorVersion,
                     enableNRIValidation = Bool(options.EnableNriValidation),
                     enableMemoryZeroInitialization = Bool(options.EnableMemoryZeroInitialization),
+                    unknownFeatures = Bool(options.UnknownFeatures),
                 };
 
                 Device* handle = null;

@@ -214,6 +214,11 @@ have no intermittent failures. Both were test defects, not driver bugs.
   against that STL, so all five failed. The probe passes `-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`
   on Windows: the gate guards STL features, and the probe measures layout, which is clang's MSVC
   ABI whatever the STL version.
+- **`next` and the SharpNRI.Descs check** (2026-12-02, run 46769414621): `lint` runs
+  `tools/ci/descs-version.ps1` on every branch. Once a release publishes `SharpNRIDescsVersion` from
+  master, `next`, tracking NRI main with other descs, fails it under the same version. `next` then
+  moves `SharpNRIDescsVersion` past the published one (192.0.0-beta.3 after beta.2); nothing is
+  published from `next`, and adopting the next tag sets every version anyway.
 
 ## Actions budget
 

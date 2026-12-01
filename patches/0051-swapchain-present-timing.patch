@@ -19,13 +19,18 @@ presentation on screen at the last vblank by its present count ("GetLastPresentC
 vblank time (no display showing the frames) report nothing.
 D3D11, Metal, WebGPU: unsupported.
 
+Re-cut on main 047da12a (2026-12-02): the function follows "GetSwapChainNativeObject" in the
+interface and every table, and a wrapped Vulkan swap chain ("CreateSwapChainVK") drops
+"PRESENT_TIMING": its creator owns the timing queue and the time domain. A wrapped D3D12 swap
+chain keeps it, since DXGI's frame statistics belong to every swap chain.
+
 Measured on v192, RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 180 presentations: VK
 reported 180 (178 shown), D3D12 178, consecutive ones 1.00 refresh cycle (6062300 ns) apart on both,
 every time between QPC readings taken before the first present and after the last read. The
 calibrated first-pixel-out clock is QPC * 100 within 200 ns. No validation message on either.
 
 diff --git a/Include/Extensions/NRISwapChain.h b/Include/Extensions/NRISwapChain.h
-index 2c02dc90..ac4c73fc 100644
+index 8d1bedfb..e07f538f 100644
 --- a/Include/Extensions/NRISwapChain.h
 +++ b/Include/Extensions/NRISwapChain.h
 @@ -52,7 +52,10 @@ NriBits(SwapChainBits, uint8_t,
@@ -40,7 +45,7 @@ index 2c02dc90..ac4c73fc 100644
  );
  
  NriStruct(WindowsWindow) {  // Expects "WIN32" platform macro
-@@ -129,6 +132,14 @@ NriStruct(DisplayDesc) {
+@@ -148,6 +151,14 @@ NriStruct(DisplayDesc) {
      bool isHDR;
  };
  
@@ -55,10 +60,10 @@ index 2c02dc90..ac4c73fc 100644
  // Threadsafe: yes
  NriStruct(SwapChainInterface) {
      Nri(Result)             (NRI_CALL *CreateSwapChain)         (NriRef(Device) device, const NriRef(SwapChainDesc) swapChainDesc, NriOut NriRef(SwapChain*) swapChain);
-@@ -149,6 +160,11 @@ NriStruct(SwapChainInterface) {
-     // Non-zero "presentId" values must strictly increase across frames for each swap chain, i.e. gaps are allowed
-     // "releaseSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D)
-     Nri(Result)             (NRI_CALL *QueuePresent)            (NriRef(SwapChain) swapChain, NriRef(Fence) releaseSemaphore, uint64_t presentId);
+@@ -171,6 +182,11 @@ NriStruct(SwapChainInterface) {
+ 
+     // Native object (IDXGISwapChain for D3D, VkSwapchainKHR for VK, CAMetalLayer* for METAL, WGPUSurface for WGPU)
+     uint64_t                (NRI_CALL *GetSwapChainNativeObject)(const NriPtr(SwapChain) swapChain);
 +
 +    // Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order
 +    // "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings
@@ -68,10 +73,10 @@ index 2c02dc90..ac4c73fc 100644
  
  /*
 diff --git a/Include/NRIDescs.h b/Include/NRIDescs.h
-index dc4c77b4..79e86d34 100644
+index d79c5922..4d6a0c64 100644
 --- a/Include/NRIDescs.h
 +++ b/Include/NRIDescs.h
-@@ -2290,6 +2290,7 @@ NriStruct(DeviceDesc) {
+@@ -2299,6 +2299,7 @@ NriStruct(DeviceDesc) {
          bool waitableSwapChain;                                   // see "SwapChainDesc::waitable"
          bool resizableSwapChain;                                  // swap chain can be resized without triggering an "OUT_OF_DATE" error
          bool latestReadySwapChain;                                // see "SwapChainBits::LATEST_READY"
@@ -80,11 +85,11 @@ index dc4c77b4..79e86d34 100644
          // Multi view
          bool flexibleMultiview;                                   // see "Multiview::FLEXIBLE"
 diff --git a/Source/D3D11/ImplD3D11.cpp b/Source/D3D11/ImplD3D11.cpp
-index 0b1ed1aa..e995c889 100644
+index 4643e78a..cb01a3cf 100644
 --- a/Source/D3D11/ImplD3D11.cpp
 +++ b/Source/D3D11/ImplD3D11.cpp
-@@ -1135,6 +1135,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence&, uint64_t prese
-     return ((SwapChainD3D11&)swapChain).Present(presentId);
+@@ -1139,6 +1139,12 @@ static uint64_t NRI_CALL GetSwapChainNativeObject(const SwapChain* swapChain) {
+     return swapChain ? (uint64_t)((const SwapChainD3D11*)swapChain)->GetNativeObject() : 0;
  }
  
 +static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
@@ -96,19 +101,19 @@ index 0b1ed1aa..e995c889 100644
  Result DeviceD3D11::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_Desc.features.swapChain)
          return Result::UNSUPPORTED;
-@@ -1146,6 +1152,7 @@ Result DeviceD3D11::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -1151,6 +1157,7 @@ Result DeviceD3D11::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index 6dbb82e4..66d58cdf 100644
+index c35ad771..b9e1b4db 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
-@@ -1240,6 +1240,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
+@@ -1252,6 +1252,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
  
      m_Desc.features.swapChain = HasOutput();
      m_Desc.features.waitableSwapChain = m_Desc.features.swapChain && SUCCEEDED(hr);
@@ -117,11 +122,11 @@ index 6dbb82e4..66d58cdf 100644
      m_Desc.features.flexibleMultiview = options3.ViewInstancingTier != D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
      m_Desc.features.layerBasedMultiview = options3.ViewInstancingTier != D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
 diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
-index 99e374b0..7a1fe892 100644
+index 8f7e88fc..63b7f0d6 100644
 --- a/Source/D3D12/ImplD3D12.cpp
 +++ b/Source/D3D12/ImplD3D12.cpp
-@@ -1328,6 +1328,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence&, uint64_t prese
-     return ((SwapChainD3D12&)swapChain).Present(presentId);
+@@ -1332,6 +1332,10 @@ static uint64_t NRI_CALL GetSwapChainNativeObject(const SwapChain* swapChain) {
+     return swapChain ? (uint64_t)((const SwapChainD3D12*)swapChain)->GetNativeObject() : 0;
  }
  
 +static Result NRI_CALL GetPresentTimings(SwapChain& swapChain, PresentTiming* presentTimings, uint32_t& presentTimingNum) {
@@ -131,16 +136,16 @@ index 99e374b0..7a1fe892 100644
  Result DeviceD3D12::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_Desc.features.swapChain)
          return Result::UNSUPPORTED;
-@@ -1339,6 +1343,7 @@ Result DeviceD3D12::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -1344,6 +1348,7 @@ Result DeviceD3D12::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/D3D12/SwapChainD3D12.h b/Source/D3D12/SwapChainD3D12.h
-index f1361389..eab95492 100644
+index b15eb061..a65aee49 100644
 --- a/Source/D3D12/SwapChainD3D12.h
 +++ b/Source/D3D12/SwapChainD3D12.h
 @@ -4,6 +4,11 @@
@@ -155,7 +160,7 @@ index f1361389..eab95492 100644
  struct SwapChainD3D12 final : public DisplayDescHelper, DebugNameBase {
      inline SwapChainD3D12(DeviceD3D12& device)
          : m_Device(device)
-@@ -38,6 +43,7 @@ struct SwapChainD3D12 final : public DisplayDescHelper, DebugNameBase {
+@@ -43,6 +48,7 @@ struct SwapChainD3D12 final : public DisplayDescHelper, DebugNameBase {
      Result AcquireNextTexture(uint32_t& textureIndex);
      Result WaitForPresent(uint64_t presentId);
      Result Present(uint64_t presentId);
@@ -163,7 +168,7 @@ index f1361389..eab95492 100644
  
      Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
      Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
-@@ -49,6 +55,13 @@ private:
+@@ -56,6 +62,13 @@ private:
      ComPtr<IDXGISwapChainBest> m_SwapChain;
      Vector<TextureD3D12*> m_Textures;
      HANDLE m_FrameLatencyWaitableObject = nullptr;
@@ -178,10 +183,10 @@ index f1361389..eab95492 100644
      uint8_t m_Version = 0;
      SwapChainBits m_Flags = SwapChainBits::NONE;
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
-index a0a1a081..1f47875a 100644
+index a14a6b4a..c888a67e 100644
 --- a/Source/D3D12/SwapChainD3D12.hpp
 +++ b/Source/D3D12/SwapChainD3D12.hpp
-@@ -219,6 +219,87 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
+@@ -259,6 +259,87 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
          SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
  #endif
  
@@ -270,10 +275,10 @@ index a0a1a081..1f47875a 100644
  }
  
 diff --git a/Source/Metal/ImplMetal.cpp b/Source/Metal/ImplMetal.cpp
-index 5beca053..f76883a7 100644
+index af91aba4..ff320ec9 100644
 --- a/Source/Metal/ImplMetal.cpp
 +++ b/Source/Metal/ImplMetal.cpp
-@@ -1131,6 +1131,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& fence, uint64_t
+@@ -1135,6 +1135,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& fence, uint64_t
      return ((SwapChainMetal&)swapChain).Present((FenceMetal&)fence, presentId);
  }
  
@@ -286,19 +291,19 @@ index 5beca053..f76883a7 100644
  Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_Desc.features.swapChain)
          return Result::UNSUPPORTED;
-@@ -1142,6 +1148,7 @@ Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -1147,6 +1153,7 @@ Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/NONE/ImplNONE.cpp b/Source/NONE/ImplNONE.cpp
-index b2071bf0..15005552 100644
+index f2abc434..1966e7a2 100644
 --- a/Source/NONE/ImplNONE.cpp
 +++ b/Source/NONE/ImplNONE.cpp
-@@ -1407,6 +1407,12 @@ static Result NRI_CALL QueuePresent(SwapChain&, Fence&, uint64_t) {
+@@ -1414,6 +1414,12 @@ static Result NRI_CALL QueuePresent(SwapChain&, Fence&, uint64_t) {
      return Result::SUCCESS;
  }
  
@@ -311,19 +316,19 @@ index b2071bf0..15005552 100644
  Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
      table.CreateSwapChain = ::CreateSwapChain;
      table.DestroySwapChain = ::DestroySwapChain;
-@@ -1415,6 +1421,7 @@ Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -1423,6 +1429,7 @@ Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
-index 7dfdfd8d..4404b379 100644
+index 73dd3b5a..be3c2a83 100644
 --- a/Source/VK/DeviceVK.hpp
 +++ b/Source/VK/DeviceVK.hpp
-@@ -636,6 +636,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
+@@ -638,6 +638,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
      APPEND_EXT(true, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
      APPEND_EXT(true, VK_KHR_PRESENT_ID_EXTENSION_NAME);
      APPEND_EXT(true, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
@@ -331,7 +336,7 @@ index 7dfdfd8d..4404b379 100644
      APPEND_EXT(true, VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
      APPEND_EXT(true, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME);
      APPEND_EXT(true, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-@@ -655,6 +656,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
+@@ -657,6 +658,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
      APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
      APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_2_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
@@ -339,7 +344,7 @@ index 7dfdfd8d..4404b379 100644
      APPEND_EXT(true, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
-@@ -663,6 +665,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
+@@ -668,6 +670,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
      APPEND_EXT(true, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_MESH_SHADER_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
@@ -347,7 +352,7 @@ index 7dfdfd8d..4404b379 100644
      APPEND_EXT(true, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
      APPEND_EXT(true, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
      APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
-@@ -974,6 +977,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+@@ -980,6 +983,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, Maintenance10, MAINTENANCE_10);
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentId, PRESENT_ID);
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentWait, PRESENT_WAIT);
@@ -355,15 +360,15 @@ index 7dfdfd8d..4404b379 100644
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayQuery, RAY_QUERY);
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayTracingMaintenance1, RAY_TRACING_MAINTENANCE_1);
      PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayTracingPipeline, RAY_TRACING_PIPELINE);
-@@ -993,6 +997,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
-     PNEXTCHAIN_APPEND_FEATURES(true, EXT, MeshShader, MESH_SHADER);
+@@ -1000,6 +1004,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, OpacityMicromap, OPACITY_MICROMAP);
+     PNEXTCHAIN_APPEND_FEATURES(true, EXT, RayTracingInvocationReorder, RAY_TRACING_INVOCATION_REORDER);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, PresentModeFifoLatestReady, PRESENT_MODE_FIFO_LATEST_READY);
 +    PNEXTCHAIN_APPEND_FEATURES(true, EXT, PresentTiming, PRESENT_TIMING);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, Robustness2, ROBUSTNESS_2);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat2, SHADER_ATOMIC_FLOAT_2);
-@@ -1600,6 +1605,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+@@ -1629,6 +1634,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
          m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentIdFeatures.presentId != 0 && PresentWaitFeatures.presentWait != 0;
          m_Desc.features.resizableSwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.swapChainMaintenance1 != 0;
          m_Desc.features.latestReadySwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.fifoLatestReady != 0;
@@ -371,7 +376,7 @@ index 7dfdfd8d..4404b379 100644
          m_Desc.features.layerBasedMultiview = features11.multiview;
          m_Desc.features.textureCompressionBC = features.features.textureCompressionBC;
          m_Desc.features.textureCompressionETC2 = features.features.textureCompressionETC2;
-@@ -2496,6 +2502,13 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2530,6 +2536,13 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
          GET_DEVICE_FUNC(GetSwapchainImagesKHR);
      }
  
@@ -386,10 +391,10 @@ index 7dfdfd8d..4404b379 100644
          GET_DEVICE_FUNC(WaitForPresentKHR);
  
 diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
-index ca0f8cf8..254fb829 100644
+index 6bae5527..5bee1cd2 100644
 --- a/Source/VK/DispatchTable.h
 +++ b/Source/VK/DispatchTable.h
-@@ -207,6 +207,11 @@ struct DispatchTable {
+@@ -210,6 +210,11 @@ struct DispatchTable {
      VK_FUNC(GetSwapchainImagesKHR);                       // + | +
                                                            // VK_KHR_present_wait
      VK_FUNC(WaitForPresentKHR);                           // - | ? may return "VK_ERROR_DEVICE_LOST"
@@ -398,14 +403,14 @@ index ca0f8cf8..254fb829 100644
 +    VK_FUNC(GetSwapchainTimingPropertiesEXT);             // + | ? may return "VK_ERROR_SURFACE_LOST_KHR"
 +    VK_FUNC(GetSwapchainTimeDomainPropertiesEXT);         // + | ? may return "VK_ERROR_SURFACE_LOST_KHR"
 +    VK_FUNC(GetPastPresentationTimingEXT);                // + | ? may return "VK_ERROR_DEVICE_LOST"
- #ifdef VK_USE_PLATFORM_WIN32_KHR
-                                                           // VK_KHR_external_memory_win32
-     VK_FUNC(GetMemoryWin32HandlePropertiesKHR);           // + | +
+ #ifndef _WIN32
+                                                           // VK_EXT_hdr_metadata
+     VK_FUNC(SetHdrMetadataEXT);                           // + | +
 diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
-index b11ddf4d..54c506f5 100644
+index ef1493a5..52e7568f 100644
 --- a/Source/VK/ImplVK.cpp
 +++ b/Source/VK/ImplVK.cpp
-@@ -1340,6 +1340,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& releaseSemaphor
+@@ -1344,6 +1344,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& releaseSemaphor
      return ((SwapChainVK&)swapChain).Present((FenceVK&)releaseSemaphore, presentId);
  }
  
@@ -416,19 +421,19 @@ index b11ddf4d..54c506f5 100644
  Result DeviceVK::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_Desc.features.swapChain)
          return Result::UNSUPPORTED;
-@@ -1351,6 +1355,7 @@ Result DeviceVK::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -1356,6 +1360,7 @@ Result DeviceVK::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/VK/SwapChainVK.h b/Source/VK/SwapChainVK.h
-index c64f9d29..2af07deb 100644
+index bcfcec8b..8a4030ce 100644
 --- a/Source/VK/SwapChainVK.h
 +++ b/Source/VK/SwapChainVK.h
-@@ -36,6 +36,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
+@@ -41,6 +41,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
      Result AcquireNextTexture(FenceVK& acquireSemaphore, uint32_t& textureIndex);
      Result WaitForPresent(uint64_t presentId);
      Result Present(FenceVK& releaseSemaphore, uint64_t presentId);
@@ -436,7 +441,7 @@ index c64f9d29..2af07deb 100644
  
      Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
      Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
-@@ -50,6 +51,8 @@ private:
+@@ -57,6 +58,8 @@ private:
      VkSurfaceKHR m_Surface = VK_NULL_HANDLE;
      QueueVK* m_Queue = nullptr;
      void* m_Hwnd = nullptr;
@@ -444,9 +449,9 @@ index c64f9d29..2af07deb 100644
 +    uint32_t m_PresentTimingPendingNum = 0; // requested and not yet returned, i.e. occupied slots of the timing queue
      uint32_t m_TextureIndex = 0;
      SwapChainBits m_Flags = SwapChainBits::NONE;
- };
+     bool m_OwnsNativeObjects = true;
 diff --git a/Source/VK/SwapChainVK.hpp b/Source/VK/SwapChainVK.hpp
-index 0029fc29..fa9da496 100644
+index 1e49d8bf..ea453076 100644
 --- a/Source/VK/SwapChainVK.hpp
 +++ b/Source/VK/SwapChainVK.hpp
 @@ -1,6 +1,22 @@
@@ -472,7 +477,7 @@ index 0029fc29..fa9da496 100644
  
  static constexpr VkPresentGravityFlagBitsKHR GetGravity(Gravity gravity) {
      switch (gravity) {
-@@ -275,6 +291,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+@@ -283,6 +299,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
      // Scaling mode and caps
      VkExtent2D swapChainExtent = {};
      bool isScalingSupported = false;
@@ -480,7 +485,7 @@ index 0029fc29..fa9da496 100644
      uint32_t textureNum = swapChainDesc.textureNum;
      VkSurfaceTransformFlagBitsKHR preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
      VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-@@ -290,10 +307,15 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+@@ -298,10 +315,15 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
  
          VkSurfacePresentScalingCapabilitiesKHR surfacePresentScalingCaps = {VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_KHR};
  
@@ -496,7 +501,7 @@ index 0029fc29..fa9da496 100644
          PNEXTCHAIN_SET(surfaceInfo.pNext);
          if (m_Device.m_IsSupported.swapChainMaintenance1)
              PNEXTCHAIN_APPEND_STRUCT(surfacePresentMode);
-@@ -301,6 +323,10 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+@@ -309,6 +331,10 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
          VkResult vkResult = vk.GetPhysicalDeviceSurfaceCapabilities2KHR(m_Device, &surfaceInfo, &surfaceCaps2);
          NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
  
@@ -507,7 +512,7 @@ index 0029fc29..fa9da496 100644
          // TODO: that's the minimal check to detect scaling support
          if (surfacePresentScalingCaps.supportedPresentScaling != 0 && surfacePresentScalingCaps.supportedPresentGravityX != 0 && surfacePresentScalingCaps.supportedPresentGravityY != 0)
              isScalingSupported = true;
-@@ -411,6 +437,10 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+@@ -419,6 +445,10 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
              PNEXTCHAIN_APPEND_STRUCT(imageFormatListCreateInfo);
          }
  
@@ -518,9 +523,9 @@ index 0029fc29..fa9da496 100644
          // Low latency mode
          VkSwapchainLatencyCreateInfoNV latencyCreateInfo = {VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV};
          latencyCreateInfo.latencyModeEnable = allowLowLatency;
-@@ -450,6 +480,34 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
-         }
-     }
+@@ -457,6 +487,34 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+     if (result != Result::SUCCESS)
+         return result;
  
 +    // Present timing queue and time domain
 +    if (allowPresentTiming) {
@@ -553,7 +558,7 @@ index 0029fc29..fa9da496 100644
      // Latency fence
      if (allowLowLatency) {
          FenceDesc fenceDesc = {};
-@@ -468,6 +526,8 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
+@@ -476,6 +534,8 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
  
      if (presentMode != VK_PRESENT_MODE_FIFO_LATEST_READY_EXT)
          m_Flags &= ~SwapChainBits::LATEST_READY;
@@ -562,7 +567,15 @@ index 0029fc29..fa9da496 100644
  
      return Result::SUCCESS;
  }
-@@ -532,12 +592,34 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
+@@ -486,6 +546,7 @@ Result SwapChainVK::Create(const SwapChainVKDesc& swapChainVKDesc) {
+     m_Queue = (QueueVK*)swapChainVKDesc.queue;
+     m_Hwnd = swapChainVKDesc.window.hwnd;
+     m_Flags = swapChainVKDesc.flags;
++    m_Flags &= ~SwapChainBits::PRESENT_TIMING; // the timing queue and time domain are set up by the creator of the native swap chain
+ 
+     Result result = CreateTextures((VkFormat)swapChainVKDesc.vkFormat, swapChainVKDesc.vkImageUsageFlags, swapChainVKDesc.width, swapChainVKDesc.height, swapChainVKDesc.layerNum);
+ 
+@@ -599,12 +660,34 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
      presentInfo.pSwapchains = &m_Handle;
      presentInfo.pImageIndices = &m_TextureIndex;
  
@@ -598,7 +611,7 @@ index 0029fc29..fa9da496 100644
  
      if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0)
          SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_START_NV);
-@@ -548,6 +630,9 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
+@@ -615,6 +698,9 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
      if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0)
          SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_END_NV);
  
@@ -608,7 +621,7 @@ index 0029fc29..fa9da496 100644
      if (vkResult == VK_ERROR_OUT_OF_DATE_KHR)
          return Result::OUT_OF_DATE;
  
-@@ -556,6 +641,93 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
+@@ -623,6 +709,93 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
      return Result::SUCCESS;
  }
  
@@ -703,10 +716,10 @@ index 0029fc29..fa9da496 100644
      VkLatencySleepModeInfoNV sleepModeInfo = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
      sleepModeInfo.lowLatencyMode = latencySleepMode.lowLatencyMode;
 diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
-index 28ebc2d5..109637d9 100644
+index 0ae37752..323c65a5 100644
 --- a/Source/Validation/ImplVal.cpp
 +++ b/Source/Validation/ImplVal.cpp
-@@ -2234,6 +2234,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& releaseSemaphor
+@@ -2239,6 +2239,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& releaseSemaphor
      return ((SwapChainVal&)swapChain).Present(releaseSemaphore, presentId);
  }
  
@@ -717,19 +730,19 @@ index 28ebc2d5..109637d9 100644
  Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_IsExtSupported.swapChain)
          return Result::UNSUPPORTED;
-@@ -2245,6 +2249,7 @@ Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -2251,6 +2255,7 @@ Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;
  }
 diff --git a/Source/Validation/SwapChainVal.h b/Source/Validation/SwapChainVal.h
-index eaf1f76e..4f986358 100644
+index 780c27f6..87f9f80b 100644
 --- a/Source/Validation/SwapChainVal.h
 +++ b/Source/Validation/SwapChainVal.h
-@@ -27,6 +27,7 @@ struct SwapChainVal final : public ObjectVal {
+@@ -31,6 +31,7 @@ struct SwapChainVal final : public ObjectVal {
      Result AcquireNextTexture(Fence& acquireSemaphore, uint32_t& textureIndex);
      Result WaitForPresent(uint64_t presentId);
      Result Present(Fence& releaseSemaphore, uint64_t presentId);
@@ -759,10 +772,10 @@ index b9cb7b1c..0b576bd4 100644
      return GetSwapChainInterfaceImpl().GetDisplayDesc(*GetImpl(), displayDesc);
  }
 diff --git a/Source/WGPU/ImplWGPU.cpp b/Source/WGPU/ImplWGPU.cpp
-index 183fa267..10fb74e4 100644
+index 72a9ade1..d4412c63 100644
 --- a/Source/WGPU/ImplWGPU.cpp
 +++ b/Source/WGPU/ImplWGPU.cpp
-@@ -964,6 +964,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence&, uint64_t) {
+@@ -968,6 +968,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence&, uint64_t) {
      return ((SwapChainWGPU&)swapChain).Present();
  }
  
@@ -775,10 +788,10 @@ index 183fa267..10fb74e4 100644
  Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
      if (!m_Desc.features.swapChain)
          return Result::UNSUPPORTED;
-@@ -975,6 +981,7 @@ Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
-     table.AcquireNextTexture = ::AcquireNextTexture;
+@@ -980,6 +986,7 @@ Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
      table.WaitForPresent = ::WaitForPresent;
      table.QueuePresent = ::QueuePresent;
+     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 +    table.GetPresentTimings = ::GetPresentTimings;
  
      return Result::SUCCESS;

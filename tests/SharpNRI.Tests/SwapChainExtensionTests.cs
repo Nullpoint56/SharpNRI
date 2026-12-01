@@ -5,12 +5,13 @@
 // lifetime of the swap chain's non-owning textures and the disposal order. NONE is not validated
 // (AGENTS.md: Extensions), so nothing there says the calls themselves are legal.
 
+using System.Runtime.InteropServices;
 using SharpNRI.Native;
 using Xunit;
 
 namespace SharpNRI.Tests;
 
-public sealed class SwapChainExtensionTests
+public sealed partial class SwapChainExtensionTests
 {
     [Theory]
     [MemberData(nameof(TestDevice.AllBackends), MemberType = typeof(TestDevice))]
@@ -93,4 +94,70 @@ public sealed class SwapChainExtensionTests
         Assert.Equal(2, device.LiveObjects);
         Assert.DoesNotContain(messages, m => m.IsError);
     }
+
+    /// <summary>
+    /// <see cref="NriSwapChainDesc.HdrMetadata"/> reaches NRI: its validation refuses a chromaticity
+    /// outside [0, 1] with <c>INVALID_ARGUMENT</c> and names the field, and accepts HDR10 values (on
+    /// Windows NRI then ignores them: <c>VK_EXT_hdr_metadata</c> is applied outside Windows only).
+    /// D3D12, on a hidden window: creating a swap chain presents nothing.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void HDR_metadata_reaches_NRI_validation(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the test window is a Win32 window; no other window system here");
+        Assert.SkipWhen(backend.Api == GraphicsAPI.VK, "VK: a Vulkan swap chain stays out of the test process (presenting from Vulkan poisons later D3D12 devices, AGENTS.md: Extensions); NRI's validation of the metadata is the same on every backend");
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        Assert.SkipWhen(device.Desc.features.swapChain == 0, $"{backend}: features.swapChain is false");
+
+        var hwnd = CreateWindowExW(0, "STATIC", "SharpNRI HDR metadata", WS_POPUP, 0, 0, 64, 64, 0, 0, 0, 0);
+        Assert.SkipWhen(hwnd == 0, $"no desktop to create a window on (CreateWindowEx error {Marshal.GetLastPInvokeError()})");
+        try
+        {
+            var hdr10 = new HdrMetadata
+            {
+                redPrimary = new ChromaticityCoords { x = 0.708f, y = 0.292f },
+                greenPrimary = new ChromaticityCoords { x = 0.170f, y = 0.797f },
+                bluePrimary = new ChromaticityCoords { x = 0.131f, y = 0.046f },
+                whitePoint = new ChromaticityCoords { x = 0.3127f, y = 0.3290f },
+                minLuminance = 0.0001f,
+                maxLuminance = 1000,
+                maxContentLightLevel = 1000,
+                maxFrameAverageLightLevel = 400,
+            };
+            NriSwapChainDesc Desc(HdrMetadata metadata) => new()
+            {
+                Window = new NriWindow { Windows = new NriWindowsWindow(Hwnd: hwnd) },
+                Queue = device.GetQueue(QueueType.GRAPHICS),
+                Width = 64,
+                Height = 64,
+                TextureNum = 2,
+                Format = SwapChainFormat.BT2020_G2084_10BIT,
+                HdrMetadata = metadata,
+            };
+
+            var refused = Assert.ThrowsAny<NriException>(() => device.SwapChain.CreateSwapChain(Desc(hdr10 with { redPrimary = new ChromaticityCoords { x = 2, y = 0.292f } })).Dispose());
+            Assert.Equal(Result.INVALID_ARGUMENT, refused.Result);
+            Assert.Contains("'hdrMetadata.redPrimary' must be in [0; 1]", refused.Message, StringComparison.Ordinal);
+
+            using var swapChain = device.SwapChain.CreateSwapChain(Desc(hdr10));
+            Assert.NotEmpty(swapChain.Textures);
+        }
+        finally
+        {
+            DestroyWindow(hwnd);
+        }
+        Assert.Single(messages, m => m.IsError); // the refused metadata's report, nothing else
+    }
+
+    private const uint WS_POPUP = 0x80000000; // never shown
+
+    [LibraryImport("user32", EntryPoint = "CreateWindowExW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial nint CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+
+    [LibraryImport("user32", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DestroyWindow(nint hwnd);
 }

@@ -23,4 +23,7 @@ public unsafe partial struct WrapperD3D12Interface
 
     [NativeTypeName("Result (*)(Device &, const AccelerationStructureD3D12Desc &, AccelerationStructure *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, AccelerationStructureD3D12Desc*, AccelerationStructure**, Result> CreateAccelerationStructureD3D12;
+
+    [NativeTypeName("Result (*)(Device &, const SwapChainD3D12Desc &, SwapChain *&) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Device*, SwapChainD3D12Desc*, SwapChain**, Result> CreateSwapChainD3D12;
 }

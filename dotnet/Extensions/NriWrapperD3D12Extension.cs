@@ -130,6 +130,26 @@ public sealed unsafe class NriWrapperD3D12Extension
         return new NriAccelerationStructure(rayTracing, handle, type);
     }
 
+    /// <summary>
+    /// <c>CreateSwapChainD3D12</c>: a swap chain over an <c>IDXGISwapChain*</c> (at least
+    /// <c>IDXGISwapChain3</c>) created outside NRI on one of the device's queues; NRI wraps its
+    /// buffers as the swap chain's textures and never releases the swap chain: disposing the wrapper
+    /// leaves it to its creator. <paramref name="flags"/> describe it and do not reconfigure it: NRI
+    /// drops <c>ALLOW_TEARING</c> unless it was created windowed with tearing allowed, and
+    /// <c>WAITABLE</c> unless it has the frame-latency waitable object. <c>PRESENT_TIMING</c> works
+    /// (DXGI's frame statistics belong to every swap chain). <paramref name="queue"/> is the queue it
+    /// was created on, which DXGI does not report back; NRI ignores it, the binding keeps it as
+    /// <see cref="NriSwapChain.Queue"/>.
+    /// </summary>
+    public NriSwapChain CreateSwapChainD3D12(nint dxgiSwapChain, NriQueue queue, SwapChainBits flags = SwapChainBits.NONE)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        var desc = new SwapChainD3D12Desc { dxgiSwapChain = (IDXGISwapChain*)dxgiSwapChain, flags = flags };
+        SwapChain* handle = null;
+        NriException.Check(_table.CreateSwapChainD3D12(Device.Raw, &desc, &handle), "CreateSwapChainD3D12");
+        return new NriSwapChain(Device.SwapChain, handle, queue);
+    }
+
     /// <summary>Wraps an <c>ID3D12Fence*</c>.</summary>
     public NriFence CreateFenceD3D12(nint d3d12Fence)
     {

@@ -186,6 +186,37 @@ public sealed unsafe class NriWrapperVKExtension
         return new NriFence(Device, handle);
     }
 
+    /// <summary>
+    /// <c>CreateSwapChainVK</c>: a swap chain over a <c>VkSwapchainKHR</c> created outside NRI on the
+    /// device's <c>VkDevice</c>. NRI wraps its images as the swap chain's textures and never destroys
+    /// the swap chain itself: disposing the wrapper leaves it to its creator. Pass what it was created
+    /// with: <paramref name="vkFormat"/> (a <c>VkFormat</c>), <paramref name="vkImageUsageFlags"/>,
+    /// the extent and layer count, the queue it presents on, and the <paramref name="flags"/> that
+    /// describe it (they do not reconfigure it). <c>PRESENT_TIMING</c> is dropped: NRI sets present
+    /// timing up only on swap chains it creates. <paramref name="hwnd"/> is optional, for
+    /// <c>GetDisplayDesc</c> only.
+    /// </summary>
+    public NriSwapChain CreateSwapChainVK(ulong vkSwapChain, NriQueue queue, int vkFormat, uint vkImageUsageFlags, ushort width, ushort height,
+        SwapChainBits flags = SwapChainBits.NONE, ushort layerNum = 1, nint hwnd = 0)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        var desc = new SwapChainVKDesc
+        {
+            vkSwapChain = vkSwapChain,
+            queue = queue.Raw,
+            vkFormat = vkFormat,
+            vkImageUsageFlags = vkImageUsageFlags,
+            width = width,
+            height = height,
+            layerNum = layerNum,
+            flags = flags,
+            window = new WindowsWindow { hwnd = (void*)hwnd },
+        };
+        SwapChain* handle = null;
+        NriException.Check(_table.CreateSwapChainVK(Device.Raw, &desc, &handle), "CreateSwapChainVK");
+        return new NriSwapChain(Device.SwapChain, handle, queue);
+    }
+
     /// <summary>The Vulkan queue family index of <paramref name="queue"/>.</summary>
     public uint GetQueueFamilyIndexVK(NriQueue queue) => _table.GetQueueFamilyIndexVK(queue.Raw);
 
