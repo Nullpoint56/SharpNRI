@@ -314,20 +314,8 @@ index b2071bf0..15005552 100644
  
      return Result::SUCCESS;
  }
-diff --git a/Source/VK/DeviceVK.h b/Source/VK/DeviceVK.h
-index 5848dd8c..4a7199ae 100644
---- a/Source/VK/DeviceVK.h
-+++ b/Source/VK/DeviceVK.h
-@@ -134,6 +134,7 @@ struct IsSupported {
-     uint32_t videoEncodeAV1               : 1;
-     uint32_t descriptorHeap               : 1;
-     uint32_t imageView2DOn3D              : 1;
-+    uint32_t presentTiming                : 1;
- };
- 
- static_assert(sizeof(IsSupported) == sizeof(uint32_t), "4 bytes expected");
 diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
-index 7dfdfd8d..9dd66e3f 100644
+index 7dfdfd8d..4404b379 100644
 --- a/Source/VK/DeviceVK.hpp
 +++ b/Source/VK/DeviceVK.hpp
 @@ -636,6 +636,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
@@ -370,23 +358,15 @@ index 7dfdfd8d..9dd66e3f 100644
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, Robustness2, ROBUSTNESS_2);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT);
      PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat2, SHADER_ATOMIC_FLOAT_2);
-@@ -1061,6 +1066,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
-     m_IsSupported.pipelineRobustness = features14.pipelineRobustness;
-     m_IsSupported.swapChainMaintenance1 = SwapchainMaintenance1Features.swapchainMaintenance1;
-     m_IsSupported.fifoLatestReady = PresentModeFifoLatestReadyFeatures.presentModeFifoLatestReady;
-+    m_IsSupported.presentTiming = PresentTimingFeatures.presentTiming && PresentId2Features.presentId2 && IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts);
-     m_IsSupported.unifiedImageLayoutsVideo = UnifiedImageLayoutsFeatures.unifiedImageLayoutsVideo;
-     m_IsSupported.hostImageCopy = features14.hostImageCopy;
-     m_IsSupported.deviceFault = DeviceFaultFeatures.deviceFault;
-@@ -1600,6 +1606,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+@@ -1600,6 +1605,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
          m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentIdFeatures.presentId != 0 && PresentWaitFeatures.presentWait != 0;
          m_Desc.features.resizableSwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.swapChainMaintenance1 != 0;
          m_Desc.features.latestReadySwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.fifoLatestReady != 0;
-+        m_Desc.features.presentTiming = m_Desc.features.swapChain != 0 && m_IsSupported.presentTiming != 0 && m_CalibratedTimestampCPUTimeDomain != VK_TIME_DOMAIN_DEVICE_KHR;
++        m_Desc.features.presentTiming = m_Desc.features.swapChain != 0 && PresentTimingFeatures.presentTiming != 0 && PresentId2Features.presentId2 != 0 && IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts) && m_CalibratedTimestampCPUTimeDomain != VK_TIME_DOMAIN_DEVICE_KHR;
          m_Desc.features.layerBasedMultiview = features11.multiview;
          m_Desc.features.textureCompressionBC = features.features.textureCompressionBC;
          m_Desc.features.textureCompressionETC2 = features.features.textureCompressionETC2;
-@@ -2496,6 +2503,13 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2496,6 +2502,13 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
          GET_DEVICE_FUNC(GetSwapchainImagesKHR);
      }
  
