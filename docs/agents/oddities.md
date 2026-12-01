@@ -961,6 +961,26 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   `latestReadySwapChain` 1, no ERROR; positive control (wrapped device without the extension,
   support check removed): "presentMode is VK_PRESENT_MODE_FIFO_LATEST_READY_KHR, but feature
   presentModeFifoLatestReady is not enabled".
+- **Present timing (patch 0051).** `QueuePresent` takes a `presentId` and NRI v192 reports nothing back
+  about it. 0051 adds `SwapChainBits::PRESENT_TIMING` / `features.presentTiming` /
+  `GetPresentTimings`. Measured with a standalone Vulkan probe (NVIDIA 621.14, RTX 4070 SUPER,
+  2026-12-01): `VK_EXT_present_timing` rev 3, surface caps: present timing yes, relative target yes,
+  absolute no (the device feature says 1), stages `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`;
+  the only time domain is `PRESENT_STAGE_LOCAL`, and each stage has its own clock there: queue end
+  in Unix-epoch ns, first pixel out in QPC * 100, which calibrates to QPC within 200 ns
+  (`vkGetCalibratedTimestampsKHR` with `VkSwapchainCalibratedTimestampInfoEXT`). So NRI converts:
+  an application cannot relate the stages otherwise. `refreshDuration` 6060600-6060900 ns, varying
+  per query, `refreshInterval` equal (fixed refresh in a window). `VkPresentId2KHR` needs
+  `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` (VUID-VkPresentId2KHR-None-10820); chained beside
+  `VkPresentIdKHR` the Khronos layer is silent, so `WaitForPresent` and Reflex keep their
+  `VkPresentIdKHR`. A full timing queue fails the present (`VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`),
+  hence the pending count. A relative 10 ms target on that fixed 165 Hz display gave 12.12 ms
+  (two cycles), the reason targeting is not in the patch. D3D12: `GetFrameStatistics`'
+  `PresentCount` matches `GetLastPresentCount` after `Present`, measured by the test (178 of 180
+  presents mapped). The AMD iGPU (driver 25.10) has no `present_timing`, `present_id` or
+  `present_wait`. `PresentTimingTests` (child processes, a visible top-most window): every display
+  time inside Stopwatch readings around the run, consecutive presents 1.00 cycle apart on both
+  backends, no validation message; a swap chain without the bit is refused by NRI validation.
 - **Swap chain present modes (patch 0037)**: without `VkSwapchainPresentModesCreateInfoKHR` best
   practices report "[2429328340]
   BestPractices-vkCreateSwapchainKHR-no-VkSwapchainPresentModesCreateInfoKHR-provided" per swap

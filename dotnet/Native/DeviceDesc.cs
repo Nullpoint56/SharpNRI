@@ -64,10 +64,10 @@ public partial struct DeviceDesc
     [NativeTypeName("__AnonymousRecord_NRIDescs_L2286_C5")]
     public _features_e__Struct features;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2367_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2368_C5")]
     public _shaderFeatures_e__Struct shaderFeatures;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2415_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2416_C5")]
     public _videoFeatures_e__Struct videoFeatures;
 
     public partial struct _viewport_e__Struct
@@ -640,6 +640,9 @@ public partial struct DeviceDesc
         public byte latestReadySwapChain;
 
         [NativeTypeName("bool")]
+        public byte presentTiming;
+
+        [NativeTypeName("bool")]
         public byte flexibleMultiview;
 
         [NativeTypeName("bool")]
@@ -882,10 +885,10 @@ public partial struct DeviceDesc
 
     public partial struct _videoFeatures_e__Struct
     {
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2416_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2417_C9")]
         public _decode_e__Struct decode;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2422_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2423_C9")]
         public _encode_e__Struct encode;
 
         public partial struct _decode_e__Struct

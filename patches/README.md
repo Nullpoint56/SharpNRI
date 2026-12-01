@@ -9,7 +9,7 @@ a header changes the L0 layer and the ABI oracle measures the patched header. Bo
 that is already applied, so the submodule working tree normally sits with every patch applied and
 `git -C nri status` shows the patched files as modified. Listed and explained in `AGENTS.md` (Patches).
 
-The set for the pinned tag: six patches, all applying in order and alone and each passing the
+The set for the pinned tag: seven patches, all applying in order and alone and each passing the
 scripts' `-C0` reverse check (`AGENTS.md`: Patches). Patches dropped when upstream took the fix are
 in git log and `docs/upstream.md`.
 
@@ -21,3 +21,4 @@ in git log and `docs/upstream.md`.
 | `0037-vulkan-swapchain-present-modes-info` | with `swapchainMaintenance1`, the Vulkan swap chain is created with `VkSwapchainPresentModesCreateInfoKHR` listing its present mode | upstream chained the present-scaling info but not this, and the Khronos best-practices checks report `BestPractices-vkCreateSwapchainKHR-no-VkSwapchainPresentModesCreateInfoKHR-provided` for every swap chain (AGENTS.md: Extensions) |
 | `0044-vulkan-disabled-logic-op-valid-value` | a pipeline without a logic op passes `VK_LOGIC_OP_COPY` for the (ignored) `logicOp` | workaround for lavapipe on Windows, which converts the disabled value and jumps to a garbage address in MSVC builds; not an NRI defect, dropped once the pinned Mesa is fixed (AGENTS.md: Lavapipe) |
 | `0050-d3d12-pipeline-library-expected-messages` | `DeviceD3D12` also denies the debug-layer messages [963], [964] and [971]; `PipelineCacheD3D12::Create` reports why it refuses data as an INFO, still `OUT_OF_DATE` | NRI answers a cache blob from another driver or adapter with `OUT_OF_DATE` and looks every pipeline up before creating it, yet each drew a WARNING, and `OUT_OF_DATE` named no cause (AGENTS.md: Memory and resources) |
+| `0051-swapchain-present-timing` | `SwapChainBits::PRESENT_TIMING` (requires `features.presentTiming`) and `GetPresentTimings`: per tracked presentation, when its first pixel left for the display in the CPU clock of `GetCalibratedTimestamps`, and the refresh cycle; Vulkan through `VK_EXT_present_timing`, D3D12 through DXGI frame statistics | `QueuePresent` takes a `presentId` and nothing reports what became of it, so a frame loop cannot pace by the time frames are shown (AGENTS.md: Extensions) |

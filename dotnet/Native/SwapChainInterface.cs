@@ -27,4 +27,8 @@ public unsafe partial struct SwapChainInterface
     /// <summary>A non-zero "presentId" associates the presentation with a tracked frame. Use 0 for an untracked presentation. Non-zero "presentId" values must strictly increase across frames for each swap chain, i.e. gaps are allowed "releaseSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D)</summary>
     [NativeTypeName("Result (*)(SwapChain &, Fence &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, Fence*, ulong, Result> QueuePresent;
+
+    /// <summary>Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings D3D: reports the most recently displayed presentation only</summary>
+    [NativeTypeName("Result (*)(SwapChain &, PresentTiming *, uint32_t &) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<SwapChain*, PresentTiming*, uint*, Result> GetPresentTimings;
 }

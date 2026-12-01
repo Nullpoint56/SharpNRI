@@ -62,8 +62,8 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 | `master` | the latest NRI tag, `v$(NriVersion)`, exact pin | every patch that tag needs | releases: tags and packages are cut from master only |
 | `next` | a commit of NRI's main, moved on purpose | the patches still needed on that commit | integration with current NRI; upstream reports written against what upstream reads |
 
-- **State.** Master and `next` pin NRI v192 (cb3ab322) with six patches, 0007, 0013, 0015, 0037,
-  0044 and 0050: upstream took every other one (Patches). `next` moves to a commit of NRI's main
+- **State.** Master and `next` pin NRI v192 (cb3ab322) with seven patches, 0007, 0013, 0015, 0037,
+  0044, 0050 and 0051: upstream took every other one (Patches). `next` moves to a commit of NRI's main
   when there is NRI-side work to do.
 - **Direction.** Version-independent binding work lands on master and is merged forward into
   `next` often (`git merge master`), then L0 is regenerated on `next` rather than conflicts in
@@ -131,8 +131,8 @@ L0  dotnet/Native/       ClangSharp output. Never referenced above L1 except des
 NRI shape facts behind this: flat `nri*` exports plus function-pointer table structs filled by
 `nriGetInterface(device, "Name", sizeof(Name), &table)`; no reference counts; `Create*`
 free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v192 surface (without
-the D3D11/Metal/WebGPU wrappers): 13 tables with 233 functions plus the two caller-filled structs
-(`CallbackInterface`, `AllocationCallbacks`: 5), 238 function pointers; 19 flat exports; 95 enums
+the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
+(`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
 (58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`.
 
 ---
@@ -385,7 +385,8 @@ for after the release.
 
 The set for NRI v192 (cb3ab322): the four the owner holds back (a build option, two layer
 warnings, a message format; never filed), the lavapipe workaround 0044 (reported to the driver, not
-NRI) and 0050 (reported downstream, not filed). v192 carries every other patch the v191 set had:
+NRI), 0050 (reported downstream, not filed) and 0051 (present timing, a feature for a downstream
+frame pacer, not filed yet). v192 carries every other patch the v191 set had:
 0001, 0012, 0017, 0018, 0019, 0024, 0038, 0039, 0041, 0042, 0043 (PRs #313-#316; #310, #311, #312,
 #317 via PR #318), 0045, 0046, 0047, 0048 (PRs #319, #320, #322, #323) and 0049 (PR #324, reworked
 by the maintainer into `Result::EXT_ERROR`; Upscalers and vendor runtimes). Gaps in the numbering
@@ -399,6 +400,7 @@ are patches dropped when upstream took the fix (git log, `docs/upstream.md`).
 | 0037 vulkan-swapchain-present-modes-info | `SwapChainVK::Create` chains `VkSwapchainPresentModesCreateInfoKHR` listing the chosen `presentMode` only, with `swapchainMaintenance1` | upstream chains present scaling but not this, and best practices warn for every swap chain; one mode is what Vulkan assumes without the structure (Extensions) |
 | 0044 vulkan-disabled-logic-op-valid-value | a pipeline without a logic op passes `logicOp = VK_LOGIC_OP_COPY` (with `logicOpEnable = VK_FALSE`) instead of `VK_LOGIC_OP_MAX_ENUM` | a driver workaround, not an NRI defect: lavapipe on Windows converts the disabled value and its MSVC build jumps to a garbage address (Lavapipe; the exception under Rules) |
 | 0050 d3d12-pipeline-library-expected-messages | `DeviceD3D12` denies the debug-layer messages [963] `CREATEPIPELINELIBRARY_DRIVERVERSIONMISMATCH`, [964] `_ADAPTERVERSIONMISMATCH` and [971] `LOADPIPELINE_NAMENOTFOUND`, beside the [962] it already denied; `PipelineCacheD3D12::Create` reports why it refuses data as an INFO ("Pipeline cache data refused: made by another driver version (result = 0x887E0002)"), still `OUT_OF_DATE` | NRI answers a blob from another driver or adapter with `OUT_OF_DATE` and looks every pipeline up before creating it, yet each drew a WARNING: a stale cache after a driver update, and every first creation in a debug run; `OUT_OF_DATE` named no cause (reported downstream; Memory and resources) |
+| 0051 swapchain-present-timing | `SwapChainBits::PRESENT_TIMING` (requires `features.presentTiming`) and `SwapChainInterface::GetPresentTimings`: per tracked presentation the time its first pixel left for the display, in `GetCalibratedTimestamps`' CPU clock, and the refresh cycle. VK: `VK_EXT_present_timing` + `VK_KHR_present_id2` + `VK_KHR_calibrated_timestamps`, the first-pixel-out stage calibrated to the CPU clock; D3D12: DXGI frame statistics by present count; others unsupported | `presentId` goes in and nothing comes back, so a frame loop cannot pace by the time frames are shown; no target time (D3D12 has none, NVIDIA supports relative only) and no pacing policy (Extensions) |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

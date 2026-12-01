@@ -68,7 +68,7 @@ public sealed class SwapChainExtensionTests
             Height = 64,
             TextureNum = 2,
             Format = SwapChainFormat.BT709_G22_8BIT,
-            Flags = SwapChainBits.VSYNC | SwapChainBits.WAITABLE,
+            Flags = SwapChainBits.VSYNC | SwapChainBits.WAITABLE | SwapChainBits.PRESENT_TIMING,
         }))
         {
             Assert.Same(queue, swapChain.Queue);
@@ -85,6 +85,7 @@ public sealed class SwapChainExtensionTests
             Assert.InRange(index, 0u, (uint)textures.Count - 1);
             Assert.Equal(NriSwapChainStatus.Ok, ext.QueuePresent(swapChain, release, presentId: 1));
             ext.WaitForPresent(swapChain, 1);
+            Assert.Equal(0, ext.GetPresentTimings(swapChain, new PresentTiming[4])); // NONE presents nothing anywhere
             _ = ext.GetDisplayDesc(swapChain);
         }
 
