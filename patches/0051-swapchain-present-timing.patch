@@ -23,6 +23,9 @@ Re-cut on main 047da12a (2026-12-02): the function follows "GetSwapChainNativeOb
 interface and every table, and a wrapped Vulkan swap chain ("CreateSwapChainVK") drops
 "PRESENT_TIMING": its creator owns the timing queue and the time domain. A wrapped D3D12 swap
 chain keeps it, since DXGI's frame statistics belong to every swap chain.
+Review fixes (Codex on NRI PR #333): a disjoint frame-statistics sample also resets the measured
+D3D12 refresh cycle, and the calibrated timestamps functions are loaded by their KHR names when
+only "VK_KHR_calibrated_timestamps" is enabled.
 
 Measured on v192, RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 180 presentations: VK
 reported 180 (178 shown), D3D12 178, consecutive ones 1.00 refresh cycle (6062300 ns) apart on both,
@@ -183,10 +186,10 @@ index b15eb061..a65aee49 100644
      uint8_t m_Version = 0;
      SwapChainBits m_Flags = SwapChainBits::NONE;
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
-index a14a6b4a..c888a67e 100644
+index a14a6b4a..8f213161 100644
 --- a/Source/D3D12/SwapChainD3D12.hpp
 +++ b/Source/D3D12/SwapChainD3D12.hpp
-@@ -259,6 +259,87 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
+@@ -259,6 +259,88 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
          SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
  #endif
  
@@ -225,6 +228,7 @@ index a14a6b4a..c888a67e 100644
 +    // A gap in the statistics (i.e. a mode change), not an error
 +    if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
 +        m_SyncRefreshCount = 0;
++        m_RefreshDuration = 0; // the refresh cycle may have changed too
 +
 +        return Result::SUCCESS;
 +    }
@@ -325,7 +329,7 @@ index f2abc434..1966e7a2 100644
      return Result::SUCCESS;
  }
 diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
-index 73dd3b5a..be3c2a83 100644
+index 73dd3b5a..b34c79d5 100644
 --- a/Source/VK/DeviceVK.hpp
 +++ b/Source/VK/DeviceVK.hpp
 @@ -638,6 +638,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
@@ -390,6 +394,17 @@ index 73dd3b5a..be3c2a83 100644
      if (IsExtensionSupported(VK_KHR_PRESENT_WAIT_EXTENSION_NAME, desiredDeviceExts))
          GET_DEVICE_FUNC(WaitForPresentKHR);
  
+@@ -2575,6 +2588,10 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     if (IsExtensionSupported(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
+         GET_INSTANCE_FUNC(GetPhysicalDeviceCalibrateableTimeDomainsEXT);
+         GET_DEVICE_FUNC(GetCalibratedTimestampsEXT);
++    } else if (IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
++        // The KHR promotion has the same signatures
++        m_VK.GetPhysicalDeviceCalibrateableTimeDomainsEXT = (PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)m_VK.GetInstanceProcAddr(m_Instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR");
++        m_VK.GetCalibratedTimestampsEXT = (PFN_vkGetCalibratedTimestampsEXT)m_VK.GetDeviceProcAddr(m_Device, "vkGetCalibratedTimestampsKHR");
+     }
+ 
+     if (IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))
 diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
 index 6bae5527..5bee1cd2 100644
 --- a/Source/VK/DispatchTable.h
