@@ -164,6 +164,12 @@ foreach ($p in $patches) {
 }
 $patchHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($patchHashInput.ToString()))).Substring(0, 16)
 
+# No patches means nri/ is built exactly as pinned: a tree with changes left in it (patches of an earlier
+# checkout or another branch) would be built and labelled as the tag.
+if ($patches.Count -eq 0) {
+    $changed = @(git -C $nri status --porcelain | Where-Object { $_ -notmatch 'Include/NRIAgilitySDK\.h$' })
+    if ($changed) { throw "nri/ has changes and patches/ is empty; reset it (git -C nri checkout -- . ; git -C nri clean -fdq):`n$($changed -join "`n")" }
+}
 Write-Host "==> patches: $($patches.Count)"
 foreach ($p in $patches) {
     git -C $nri apply --check --reverse -C0 $p.FullName 2>$null  # -C0: a later patch may change a line within this one's context

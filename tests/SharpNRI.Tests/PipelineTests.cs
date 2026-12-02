@@ -144,6 +144,7 @@ public sealed class PipelineTests
         using (var pipeline = CreateFill(device, layout, empty))
         {
             data = empty.GetData();
+        Assert.DoesNotContain(messages, m => m.IsError);
         }
         Record($"{backend}: GetData after one compute pipeline returned {data.Length} bytes");
 
@@ -226,6 +227,7 @@ public sealed class PipelineTests
             var e = Assert.Throws<NriException>(() => device.CreatePipelineCache(stale).Dispose());
             foreach (var m in messages) Record($"D3D12, byte {offset} flipped: {m.Type} {m.Text}");
             Assert.Equal(Result.OUT_OF_DATE, e.Result);
+            Assert.DoesNotContain(messages, m => m.IsError);
         }
     }
 

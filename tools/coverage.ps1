@@ -123,8 +123,9 @@ $measurementJson = Join-Path $work "measurement.json"
 $testBin = Join-Path $root "tests" "SharpNRI.Tests" "bin" "Release" "net11.0"
 function Measurement {
     $sha = git -C $root rev-parse HEAD
-    # nri/ always carries the applied patches; only a different NRI commit counts (=dirty)
-    $dirty = [bool](git -C $root status --porcelain --ignore-submodules=dirty -- @inputPaths)
+    # With patches nri/ carries them, so only a different NRI commit counts (=dirty); without, any change does
+    $ignore = if (Get-ChildItem (Join-Path $root "patches") -Filter "*.patch") { "dirty" } else { "none" }
+    $dirty = [bool](git -C $root status --porcelain "--ignore-submodules=$ignore" -- @inputPaths)
     # The adapter each GPU backend's tests run on, as the test executable chooses it (TestAdapters.cs)
     $env:SHARPNRI_TEST_CHILD = "test-adapters"
     $PSNativeCommandUseErrorActionPreference = $false

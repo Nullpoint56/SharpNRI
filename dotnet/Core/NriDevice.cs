@@ -113,7 +113,7 @@ public sealed unsafe partial class NriDevice : NriObject
                     enableMemoryZeroInitialization = Bool(options.EnableMemoryZeroInitialization),
                     disableVKRayTracing = Bool(options.DisableVkRayTracing),
                     disableD3D12EnhancedBarriers = Bool(options.DisableD3D12EnhancedBarriers),
-                    // The debug layer's break follows MessageBridge's: a debugger only (patches/0018).
+                    // The debug layer's break follows MessageBridge's: a debugger only.
                     disableD3D12BreakOnError = Bool(!(options.BreakOnError && System.Diagnostics.Debugger.IsAttached)),
                 };
 

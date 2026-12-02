@@ -49,7 +49,7 @@ public sealed class NriDeviceOptions
     /// D3D12 debug layer's own break (<c>ID3D12InfoQueue::SetBreakOnSeverity</c> for ERROR and
     /// CORRUPTION, which NRI sets whenever <see cref="EnableGraphicsApiValidation"/> is on): NRI
     /// sets it only when this is true and a debugger is attached when the device is created
-    /// (<c>disableD3D12BreakOnError</c>, patches/0018). Otherwise a D3D12 debug-layer error arrives
+    /// (<c>disableD3D12BreakOnError</c>). Otherwise a D3D12 debug-layer error arrives
     /// as an error message (<c>[id] text</c>) instead of a <c>DebugBreak</c> that surfaces as an SEH
     /// exception out of the NRI call, or kills a process with no debugger.
     /// </summary>
@@ -76,7 +76,7 @@ public sealed class NriDeviceOptions
     /// <c>AgilitySDK</c> directory beside the SharpNRI assembly when it exists (the native package
     /// stages it there), otherwise the inbox runtime. An empty string forces the inbox runtime.
     /// A managed host cannot export <c>D3D12SDKVersion</c>, so this is the only way the SDK loads;
-    /// see AGENTS.md: D3D12 and the Agility SDK, and patches/0001.
+    /// see AGENTS.md: D3D12 and the Agility SDK.
     /// </summary>
     public string? D3D12AgilitySdkPath { get; init; }
 
@@ -93,7 +93,7 @@ public sealed class NriDeviceOptions
     /// <summary>
     /// Vulkan: the head of a <c>pNext</c> chain of Vulkan structures that NRI appends to
     /// <c>VkInstanceCreateInfo::pNext</c> when it creates the instance
-    /// (<c>vkInstanceCreateInfoNext</c>, patches/0038), after its own
+    /// (<c>vkInstanceCreateInfoNext</c>), after its own
     /// <c>VkDebugUtilsMessengerCreateInfoEXT</c> and, with <see cref="EnableGraphicsApiValidation"/>,
     /// <c>VkValidationFeaturesEXT</c>, which the chain must not repeat. The usual one is
     /// <c>VkLayerSettingsCreateInfoEXT</c> (<c>VK_EXT_layer_settings</c>): validation-layer settings
@@ -115,7 +115,7 @@ public sealed class NriDeviceOptions
     public bool EnableD3D12RayTracingValidation { get; init; }
 
     /// <summary>
-    /// D3D12: GPU-based validation (<c>ID3D12Debug1::SetEnableGPUBasedValidation</c>, patches/0019),
+    /// D3D12: GPU-based validation (<c>ID3D12Debug1::SetEnableGPUBasedValidation</c>),
     /// which checks descriptors and resource states while shaders execute. Slow. Needs
     /// <see cref="EnableGraphicsApiValidation"/>; ignored without it. Process-global like the debug
     /// layer and never switched off again: every D3D12 device created later in the process runs

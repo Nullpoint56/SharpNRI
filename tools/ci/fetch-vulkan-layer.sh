@@ -12,7 +12,7 @@
 #   export VK_ADD_LAYER_PATH=<dest>/share/vulkan/explicit_layer.d
 #
 # puts the layer in front of the system one. The loader itself stays the system's: that is the
-# configuration users have, and the one patches/0004 exists for.
+# configuration users have, and the one NRI's version cap exists for.
 set -euo pipefail
 dest="${1:?dest}"
 ver="${2:-${VULKAN_SDK_VERSION:-1.4.363.0}}"

@@ -41,7 +41,7 @@ $scan += git -C $root ls-files -- 'dotnet/*.cs' 'descs/*.cs' 'testing/*.cs' 'too
 foreach ($rel in $scan) {
     $lines = (Read-Text $rel) -split "`r?`n"
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        foreach ($m in [regex]::Matches($lines[$i], '\b[Pp]atch(?:es)? (\d{4})\b|`(\d{4})-[a-z0-9-]+`')) {
+        foreach ($m in [regex]::Matches($lines[$i], '\b[Pp]atch(?:es)?[ /](\d{4})\b|`(\d{4})-[a-z0-9-]+`')) {
             $n = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
             if ($patches -notcontains $n) { $findings.Add("${rel}:$($i + 1): patch $n is not in patches/") }
         }

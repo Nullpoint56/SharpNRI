@@ -76,7 +76,7 @@ if (-not $SkipTests) {
         $sha = git -C $root rev-parse HEAD
         $measurement = [pscustomobject]@{
             Commit = $sha
-            Dirty = [bool](git -C $root status --porcelain --ignore-submodules=dirty -- dotnet descs testing tests patches nri)
+            Dirty = [bool](git -C $root status --porcelain "--ignore-submodules=$(if (Get-ChildItem (Join-Path $root "patches") -Filter "*.patch") { "dirty" } else { "none" })" -- dotnet descs testing tests patches nri)
             Date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
             Nri = (git -C (Join-Path $root "nri") describe --tags --always)
             Patches = @(Get-ChildItem (Join-Path $root "patches") -Filter "*.patch").Count

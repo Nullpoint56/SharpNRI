@@ -50,6 +50,12 @@ if ($headerVersion -ne $NriVersion) { throw "nri/ is at NRI_VERSION $headerVersi
 # Patches first, the same way build-native.ps1 applies them: the L0 layer is generated from the
 # patched headers, because the native library is built from them and the ABI oracle measures them.
 $patches = @(Get-ChildItem (Join-Path $root "patches") -Filter "*.patch" -File -ErrorAction SilentlyContinue | Sort-Object Name)
+# No patches means nri/ is built exactly as pinned: a tree with changes left in it (patches of an earlier
+# checkout or another branch) would be built and labelled as the tag.
+if ($patches.Count -eq 0) {
+    $changed = @(git -C $nri status --porcelain | Where-Object { $_ -notmatch 'Include/NRIAgilitySDK\.h$' })
+    if ($changed) { throw "nri/ has changes and patches/ is empty; reset it (git -C nri checkout -- . ; git -C nri clean -fdq):`n$($changed -join "`n")" }
+}
 foreach ($p in $patches) {
     git -C $nri apply --check --reverse -C0 $p.FullName 2>$null  # -C0: a later patch may change a line within this one's context
     if ($LASTEXITCODE -eq 0) { Write-Host "==> patch $($p.Name): already applied"; continue }

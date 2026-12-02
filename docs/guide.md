@@ -340,7 +340,7 @@ queue.UploadData(
 
 - NRI creates an `EXCLUSIVE` texture (`TextureDesc.sharingMode`) with every active family's index, one
   per family `GetQueue` has handed out. Vulkan ignores them for `EXCLUSIVE`, and the Khronos
-  best-practices checks report `BestPractices-vkCreateImage-sharing-mode-exclusive` for every
+  best-practices checks warn ("while specifying multiple queues") for every
   such image on a device with more than one active family (measured with graphics, compute and
   copy queues on NVIDIA). Buffers have no sharing mode: they are `CONCURRENT` with more than one
   active family.
@@ -872,6 +872,7 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   ERROR message on every backend, D3D12 included, although D3D12 ignores the id and waits on the
   swap chain's frame-latency waitable object. Present with increasing non-zero ids and wait for the
   last one; a present with id 0 is untracked and cannot be waited for.
+
 ### MeshShader, DescriptorHeap, Imgui
 
 - Thin; NRI's semantics. `CreateImgui` needs ImGui 1.92.9+ with
@@ -1097,6 +1098,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 | Raw `NriApi` device creation with null `AbortExecution` | `DebugBreak()` kills the process on any report with a positive `Result` (every ERROR except `DEVICE_LOST`, `OUT_OF_DATE`, `INVALID_SDK`, `NOT_READY` and `EXT_ERROR`) | Wrappers |
 | `ConvertVKFormatToNRI` on BC1 RGB (131, 132) | `UNKNOWN` (NRI has BC1 RGBA only; other compressed formats map) | Flat exports |
 | Wrapped VK device without `VK_KHR_get_surface_capabilities2` | access violation in `CreateSwapChain` | SwapChain |
+| Vulkan on Mesa's lavapipe for Windows | the driver can crash the process on a pipeline without a logic op (25 tests here, mesa-dist-win 26.2.6); lavapipe on Linux is fine | Device creation |
 | Expecting `OUT_OF_DATE` on resize | none with present scaling (`features.resizableSwapChain`) | SwapChain |
 | DXGI conversions on Linux / macOS | 0 / `UNKNOWN` | Flat exports |
 | `Format.MAX_NUM` to a flat export | `ArgumentOutOfRangeException` | Flat exports |
