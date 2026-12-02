@@ -3,7 +3,7 @@
   <!--
     SharpNRI - managed bindings over NRI (NVIDIA Render Interface).
 
-    Pure managed: no native source in this repository beyond patches/, which are applied to the NRI
+    Pure managed: no native source in this repository; the native library is built from the NRI
     submodule before tools/build-native.ps1 builds the library. See AGENTS.md.
 
     Layout:

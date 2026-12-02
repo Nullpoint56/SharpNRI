@@ -169,7 +169,7 @@ ref readonly DeviceDesc caps = ref device.Desc;
 |---|---|
 | `NriDeviceOptions` | mirrors `DeviceCreationDesc` field for field |
 | `QueueFamilies` | empty means one graphics queue. Request every family up front: NRI trims the device's queue counts to what was created, so `Video` is `UNSUPPORTED` unless `VIDEO_DECODE` / `VIDEO_ENCODE` were requested |
-| `MessageHandler` | receives NRI and validation-layer messages. A throwing handler loses that one message. An `NriException` (and `NriDeviceLostException`, `NriUnsupportedException`, `NriExternalException`) carries the last error text reported on its own thread since the binding last checked a result there: the failing call's own, or that of a refused `Cmd*` before it (those return nothing, so nothing checks them); never another thread's, and none when nothing was reported; `device.LastError` holds the device's last error text, from any thread. A Khronos layer message arrives as `[id] name: text` (patch 0015 adds the name, e.g. `BestPractices-vkBindImageMemory-small-dedicated-allocation`; upstream forwards the number and the text, and current layers no longer embed the name in the text) |
+| `MessageHandler` | receives NRI and validation-layer messages. A throwing handler loses that one message. An `NriException` (and `NriDeviceLostException`, `NriUnsupportedException`, `NriExternalException`) carries the last error text reported on its own thread since the binding last checked a result there: the failing call's own, or that of a refused `Cmd*` before it (those return nothing, so nothing checks them); never another thread's, and none when nothing was reported; `device.LastError` holds the device's last error text, from any thread. A Khronos layer message arrives as `[id] text`, without the layer's name for it |
 | `BreakOnError` | breaks only when a debugger is attached; otherwise errors never terminate the process. Also decides the D3D12 debug layer's own break (`SetBreakOnSeverity` for ERROR and CORRUPTION), evaluated at device creation: on only with `BreakOnError` and a debugger attached then. Otherwise a D3D12 debug-layer error arrives as an error message, `[id] text` |
 | `EnableD3D12GpuBasedValidation` | D3D12 GPU-based validation: checks descriptors and resource states while shaders run. Slow; needs `EnableGraphicsApiValidation`. Process-global and never switched off: every D3D12 device created later in the process has it |
 | `Allocator` | `INriAllocator` for NRI's own host allocations; `NriCountingAllocator` counts them. It must not fail: a null (a throwing allocator returns one) fails an NRI object's creation with `OUT_OF_MEMORY`, but NRI's containers allocate through it too and crash on one, device creation's first allocation among them |
@@ -333,16 +333,13 @@ queue.UploadData(
   (`samplerMipLodBias = false`, VUID-VkSamplerCreateInfo-samplerMipLodBias-04467).
 - `device.CreatePipelineCache(bytes)`: a cache rebuilt from its own bytes reports the same size.
   Stale or foreign bytes throw `NriException` with `Result.OUT_OF_DATE` and create nothing (no
-  leak, measured); catch it and create an empty cache. On D3D12 the message callback gets an INFO
-  with the cause: "Pipeline cache data refused: made by another driver version (result = 0x887E0002)"
-  (a driver update), "made on another adapter", or "not a pipeline library". With the debug layer,
-  neither that path nor a pipeline not yet in the cache (its first creation, so any changed shader)
-  warns: the shipped `NRI.dll` denies the [963], [964] and [971] that NRI's own lookups draw
-  (patch 0050).
+  leak, measured); catch it and create an empty cache. With the D3D12
+  debug layer NRI's own lookups also warn on expected paths: [971] for a pipeline not in the cache yet
+  (its first creation, so any changed shader), [963] and [964] for a blob from another driver or
+  adapter, which NRI then answers with `OUT_OF_DATE`.
 
-- An `EXCLUSIVE` texture (`TextureDesc.sharingMode`) is created with no queue family indices
-  (patch 0013). Upstream passes every active family's index, one per family `GetQueue` has
-  handed out, whatever the sharing mode; Vulkan ignores them for `EXCLUSIVE`, and the Khronos
+- NRI creates an `EXCLUSIVE` texture (`TextureDesc.sharingMode`) with every active family's index, one
+  per family `GetQueue` has handed out. Vulkan ignores them for `EXCLUSIVE`, and the Khronos
   best-practices checks report `BestPractices-vkCreateImage-sharing-mode-exclusive` for every
   such image on a device with more than one active family (measured with graphics, compute and
   copy queues on NVIDIA). Buffers have no sharing mode: they are `CONCURRENT` with more than one
@@ -875,28 +872,6 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   ERROR message on every backend, D3D12 included, although D3D12 ignores the id and waits on the
   swap chain's frame-latency waitable object. Present with increasing non-zero ids and wait for the
   last one; a present with id 0 is untracked and cannot be waited for.
-- **When frames reach the display: `SwapChainBits.PRESENT_TIMING` and `GetPresentTimings`.** On a
-  device with `features.presentTiming`, a swap chain created with the bit reports, per tracked
-  present (non-zero `presentId`), when its first pixel left for the display:
-  `GetPresentTimings(swapChain, span)` fills `PresentTiming` entries for the presents whose timing
-  became known since the previous call, oldest first, returns how many, never waits and allocates
-  nothing. `displayTime` is in `Stopwatch.GetTimestamp()` units (QPC ticks on Windows,
-  `CLOCK_MONOTONIC` nanoseconds on Linux: NRI's `GetCalibratedTimestamps` CPU clock), so compare it
-  with your own `Stopwatch` readings; 0 means that image was never shown (a later one replaced it).
-  `refreshDuration` is the display's refresh cycle in nanoseconds (0 when not known yet) and
-  `isVariableRefresh` marks it as the shortest cycle of a variable refresh display. Call it once a
-  frame. Vulkan reports every tracked present (`VK_EXT_present_timing`; up to 64 unread, later
-  presents go untimed until a call returns some); D3D12 reports at most one per call, the present on
-  screen at the last vblank, so read every frame or presents are skipped, and `isVariableRefresh` is
-  always false there. A surface without support drops the bit silently on Vulkan, and the call then
-  throws `NriUnsupportedException`; without the bit NRI validation refuses the call. NRI picks no
-  pacing and offers no target time: when to render and present stays yours. Measured on NVIDIA
-  (RTX 4070 SUPER, 165 Hz, windowed, `VSYNC`): both backends reported consecutive presents exactly
-  one refresh cycle (6.06 ms) apart. The AMD iGPU on the same machine has no `VK_EXT_present_timing`.
-  Timing needs a display that shows the frames: with the display asleep (or none, as on a CI
-  runner) D3D12 reports nothing, since DXGI has no vblank time, and Vulkan reports every present
-  with `displayTime` 0.
-
 ### MeshShader, DescriptorHeap, Imgui
 
 - Thin; NRI's semantics. `CreateImgui` needs ImGui 1.92.9+ with
@@ -1051,7 +1026,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 ### macOS
 
 - Vulkan through MoltenVK only; `libNRI.dylib` needs macOS 15+.
-- The library links only system libraries (patch 0007) and `dlopen`s `libvulkan.1.dylib` at device
+- The library links only system libraries and `dlopen`s `libvulkan.1.dylib` at device
   creation. Ship or install the Vulkan loader and MoltenVK (Homebrew `vulkan-loader` +
   `molten-vk`, or the LunarG SDK) on a path dyld searches. `NriDeviceOptions` has no loader path.
 - Homebrew's `/opt/homebrew/lib` is not on dyld's default fallback path: set

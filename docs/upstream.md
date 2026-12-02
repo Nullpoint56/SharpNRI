@@ -43,6 +43,12 @@ upstream's code equals 0045-0048 (each reverse-applies), no L0 drift (one header
 694 tests, 0 failed, 152 skipped (NVIDIA RTX 4070 SUPER, VK and D3D12; the skips are the upscaler
 cases on the Base payload), the RivaTuner test green under RTSS without the patch.
 
+2026-12-03 (owner): no patch ships. Master builds the pinned tag unmodified; 0007, 0013, 0015, 0037,
+0044 and 0050 are dropped from both branches (build option, layer warnings, message formats, a driver
+workaround), and 0051 from master: NRI PR #333 merged it into main (560996c9) on 2026-12-02. The engine
+takes NRI main and real bug fixes from `next` through a local feed. The sections below on dropped
+patches stay as the record; "Patch attached" in them names files in git history.
+
 2026-11-12: NRI v192 (cb3ab322) tagged, carrying every filed fix: the twelve of 2026-11-06, 0045-0048,
 #321, and PR #324 (0049), which the maintainer reworked on the fork's branch into
 `Result::EXT_ERROR = -5` (a failed third-party call, reported without `AbortExecution`; vendor codes
@@ -168,7 +174,7 @@ dedicated allocations, so they need a capability check first.
 | 0048 `CreateStreamer` validation refuses the default constant-buffer location without a constant buffer | bug | patched on master 2026-11-07; filed 2026-11-07 against main b90cfb57 as [PR #323](https://github.com/NVIDIA-RTX/NRI/pull/323); merged 2026-11-07 (8f89a03c, ours); dropped on `next` at a20efc8f |
 | 0049 Failed vendor upscaler calls are not reported | bug | patched on master 2026-11-07; filed 2026-11-07 against main b90cfb57 as [PR #324](https://github.com/NVIDIA-RTX/NRI/pull/324); the maintainer asked how to avoid `AbortExecution` and proposed `Result::EXT_ERROR`; the fork's second commit (5e120912) applied it to every 3rd-party call, he reworked it (13e510d1, 395237f2) and merged it 2026-11-12 (afc52763), in v192; dropped at v192 |
 | 0050 D3D12 pipeline-library lookups draw debug-layer warnings [963], [964], [971]; a refused cache blob's `OUT_OF_DATE` names no cause | nitpick (layer warnings, a message) | patched on master 2026-11-08 (reported downstream); not filed, held back like 0013, 0015 and 0037; re-cut for v192 (offsets) |
-| 0051 No way to learn when a tracked presentation reached the display (`presentId` goes in, nothing comes back) | proposal | patched on master 2026-12-01 for a downstream frame pacer; not filed yet. Candidate PR (opinionated item): the patch argues in NRI's terms (a frame loop that paces by display time), against main it needs a re-cut: on 047da12a it fails in 12 files, all at moved context (`GetSwapChainNativeObject`, #308, now follows `QueuePresent` in the header and in every backend's table; HDR metadata in the Vulkan dispatch table and device; the reworked Vulkan swap chain); main's Vulkan `IsSupported` has no free bit, so 0051 adds none. Points the maintainer may reshape: the D3D12 present-count history (state NRI keeps), the 64-entry timing queue, the time in CPU ticks of `GetCalibratedTimestamps` |
+| 0051 No way to learn when a tracked presentation reached the display (`presentId` goes in, nothing comes back) | proposal | filed as NRI PR #333, merged 2026-12-02 (560996c9) with the maintainer's follow-ups; not on master. Live notes: `next` |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 

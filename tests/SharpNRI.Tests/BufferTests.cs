@@ -171,9 +171,9 @@ public sealed class BufferTests
             control.ZeroBuffer(buffer, 0, size);
             control.CopyBuffer(readback, 0, buffer, 0, size);
             control.End();
-            var hazards = messages.Skip(start).Where(m => m.Text.Contains("SYNC-HAZARD", StringComparison.Ordinal)).ToList();
+            var hazards = messages.Skip(start).Where(m => m.Text.Contains("hazard detected", StringComparison.Ordinal)).ToList();
             foreach (var m in hazards) Record("control, no barrier: " + m.Text);
-            Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no SYNC-HAZARD for a zero and a copy with no barrier between)");
+            Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no hazard for a zero and a copy with no barrier between)");
             messages.Clear();
         }
 
