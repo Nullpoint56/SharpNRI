@@ -144,7 +144,6 @@ public sealed class PipelineTests
         using (var pipeline = CreateFill(device, layout, empty))
         {
             data = empty.GetData();
-        Assert.DoesNotContain(messages, m => m.IsError);
         }
         Record($"{backend}: GetData after one compute pipeline returned {data.Length} bytes");
 
@@ -218,6 +217,7 @@ public sealed class PipelineTests
         using (var empty = device.CreatePipelineCache())
         using (var miss = CreateFill(device, layout, empty))
             data = empty.GetData();
+        Assert.DoesNotContain(messages, m => m.IsError);
 
         foreach (var offset in new[] { 16, 28, 0 })
         {
