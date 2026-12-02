@@ -25,7 +25,8 @@ interface and every table, and a wrapped Vulkan swap chain ("CreateSwapChainVK")
 chain keeps it, since DXGI's frame statistics belong to every swap chain.
 Review fixes (Codex on NRI PR #333): a disjoint frame-statistics sample also resets the measured
 D3D12 refresh cycle, and the calibrated timestamps functions are loaded by their KHR names when
-only "VK_KHR_calibrated_timestamps" is enabled.
+only "VK_KHR_calibrated_timestamps" is enabled. With "PRESENT_TIMING", D3D12 takes "Present", its present
+count and the mapping update under one lock, so two threads presenting cannot swap counts.
 
 Measured on v192, RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 180 presentations: VK
 reported 180 (178 shown), D3D12 178, consecutive ones 1.00 refresh cycle (6062300 ns) apart on both,
@@ -148,7 +149,7 @@ index 8f7e88fc..63b7f0d6 100644
      return Result::SUCCESS;
  }
 diff --git a/Source/D3D12/SwapChainD3D12.h b/Source/D3D12/SwapChainD3D12.h
-index b15eb061..a65aee49 100644
+index b15eb061..4aa1bf44 100644
 --- a/Source/D3D12/SwapChainD3D12.h
 +++ b/Source/D3D12/SwapChainD3D12.h
 @@ -4,6 +4,11 @@
@@ -171,42 +172,54 @@ index b15eb061..a65aee49 100644
  
      Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
      Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
-@@ -56,6 +62,13 @@ private:
+@@ -56,6 +62,14 @@ private:
      ComPtr<IDXGISwapChainBest> m_SwapChain;
      Vector<TextureD3D12*> m_Textures;
      HANDLE m_FrameLatencyWaitableObject = nullptr;
 +    std::array<PresentCountD3D12, 64> m_PresentCounts = {}; // "presentId" to "GetLastPresentCount", for "PRESENT_TIMING"
 +    uint32_t m_PresentCountNum = 0;
 +    uint64_t m_ReportedPresentId = 0;
-+    uint64_t m_SyncQPCTime = 0;     // the last vblank sample
++    uint64_t m_SyncQPCTime = 0; // the last vblank sample
 +    uint32_t m_SyncRefreshCount = 0;
 +    uint64_t m_RefreshDuration = 0; // QPC ticks, measured between vblank samples
-+    Lock m_Lock; // "Present" and "GetPresentTimings" may be called from different threads
++    Lock m_Lock;                    // "Present" and "GetPresentTimings" may be called from different threads
++    Lock m_PresentLock;             // "Present" and its present count, taken together with "PRESENT_TIMING"
      void* m_Hwnd = nullptr;
      uint8_t m_Version = 0;
      SwapChainBits m_Flags = SwapChainBits::NONE;
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
-index a14a6b4a..8f213161 100644
+index a14a6b4a..f265fe70 100644
 --- a/Source/D3D12/SwapChainD3D12.hpp
 +++ b/Source/D3D12/SwapChainD3D12.hpp
-@@ -259,6 +259,88 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
-         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
- #endif
- 
-+    // Present timing: frame statistics identify presentations by "present count"
-+    if ((m_Flags & SwapChainBits::PRESENT_TIMING) && presentId != 0) {
-+        uint32_t presentCount = 0;
-+        hr = m_SwapChain->GetLastPresentCount(&presentCount);
+@@ -251,7 +251,23 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
+     bool vsync = (m_Flags & SwapChainBits::VSYNC) != 0;
+     bool allowTearing = (m_Flags & SwapChainBits::ALLOW_TEARING) != 0;
+     uint32_t flags = (!vsync && allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+-    HRESULT hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
 +
-+        if (SUCCEEDED(hr)) {
++    // Present timing: frame statistics identify presentations by "present count", which must be the one of this "Present"
++    HRESULT hr = S_OK;
++
++    if (m_Flags & SwapChainBits::PRESENT_TIMING) {
++        ExclusiveScope presentLock(m_PresentLock);
++        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
++
++        uint32_t presentCount = 0;
++
++        if (SUCCEEDED(hr) && presentId != 0 && SUCCEEDED(m_SwapChain->GetLastPresentCount(&presentCount))) {
 +            ExclusiveScope lock(m_Lock);
 +            m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
 +        }
-+    }
++    } else
++        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
 +
-+    return Result::SUCCESS;
-+}
-+
+     NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::Present");
+ 
+ #if NRI_ENABLE_NVAPI
+@@ -262,6 +278,77 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
+     return Result::SUCCESS;
+ }
+ 
 +NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
 +    if (!(m_Flags & SwapChainBits::PRESENT_TIMING)) {
 +        presentTimingNum = 0;
@@ -275,9 +288,12 @@ index a14a6b4a..8f213161 100644
 +        }
 +    }
 +
-     return Result::SUCCESS;
- }
- 
++    return Result::SUCCESS;
++}
++
+ NRI_INLINE Result SwapChainD3D12::SetLatencySleepMode(const LatencySleepMode& latencySleepMode) {
+ #if NRI_ENABLE_NVAPI
+     NV_SET_SLEEP_MODE_PARAMS params = {NV_SET_SLEEP_MODE_PARAMS_VER};
 diff --git a/Source/Metal/ImplMetal.cpp b/Source/Metal/ImplMetal.cpp
 index af91aba4..ff320ec9 100644
 --- a/Source/Metal/ImplMetal.cpp
