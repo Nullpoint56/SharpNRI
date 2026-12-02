@@ -143,7 +143,8 @@ the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two call
 
 Decided; not reopened as a side effect of other work.
 
-- **No patch ships** (owner, 2026-12-03). Master and every package carry the pinned NRI tag unmodified.
+- **No patch ships** (owner, 2026-12-03). Master builds the pinned NRI tag unmodified, and so
+  does every package released from it (v193 on; 192.0.0-beta.1, the newest listed one, has six patches).
   Patches live on `next` only, as `patches/*.patch` with a prose header, and only as real bug fixes and
   features: no layer warning, message format, build option or driver workaround. Report text for upstream lives
   in `docs/upstream.md`, which also records what was filed and where.
