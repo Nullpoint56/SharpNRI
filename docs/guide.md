@@ -322,6 +322,9 @@ queue.UploadData(
 - **No host barrier on buffers.** NRI's validation rejects `HOST_READ` / `HOST_WRITE` in any buffer
   barrier ("not supported by the usage mask of the buffer"). For a `HOST_READBACK` buffer the fence
   wait is the host visibility. Host access belongs to textures created with `HOST_TRANSFER`.
+- **No buffer barrier on a readback buffer after a copy into it in the same command list (D3D12).**
+  The debug layer reports error 1351. Use a global barrier, or leave the barrier out: the fence wait
+  is the host visibility. A buffer barrier before the copy, or one in the next command list, is fine.
 - **`HOST_TRANSFER` textures on the Apple Paravirtual device** (GitHub macOS VMs): `vkBindImageMemory`
   segfaults inside the Metal driver (`EXC_BAD_ACCESS address=0xc`), no Vulkan error first, although
   the device advertises `hostImageCopy`. Avoid there; physical Apple GPUs not measured.
@@ -1063,6 +1066,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 | Disposing the device first | throws, device stays usable | Lifetime |
 | Disposing memory with a bound resource | `InvalidOperationException` naming the count, the memory kept, for resources bound or placed through `Bind*Memory` / `CreatePlaced*`; an `AllocateAndBindMemory` allocation refuses while any resource of its call is alive. Freed first, it would be a validation error, a leak, and on D3D12 every later `D3D12CreateDevice` in the process failing 0x887A0007 | Lifetime |
 | `HOST_READ` / `HOST_WRITE` in a buffer barrier | validation error; fence wait is the visibility | Memory |
+| Buffer barrier on a readback buffer after a copy in the same list | D3D12 debug error 1351; use a global barrier or none | Memory |
 | `UploadData` on NV12 | VK VUID-...-07981, D3D12 error 1417 | Memory |
 | `HOST_TRANSFER` on Apple Paravirtual | segfault in `vkBindImageMemory` | Memory |
 | Sampler `mipBias` on MoltenVK | VUID-...-04467; `samplerLodBiasMax` is 0 | Memory |
