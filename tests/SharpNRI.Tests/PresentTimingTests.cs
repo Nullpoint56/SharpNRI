@@ -84,24 +84,30 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
         for (var i = 1; i < shown.Count; i++)
             Assert.True(shown[i].DisplayTime >= shown[i - 1].DisplayTime, $"presentId {shown[i].PresentId} shown before {shown[i - 1].PresentId}");
 
-        var refresh = shown[^1].RefreshDuration;
-        Assert.True(refresh > 0, "the refresh cycle is unknown at the end of the run");
+        // The median over the settled second half: right after the display was idle the driver's cycle
+        // settles for some 30 presents (6.8 to 6.06 ms, 2026-12-03), and one sample is noise (the last
+        // one was 5.47 ms in that run, every other 6.06)
+        Assert.All(shown.Where(t => t.RefreshDuration != 0), t => Assert.InRange(t.RefreshDuration, 1_000_000UL, 100_000_000UL));
+        var settled = shown.Skip(shown.Count / 2).ToList();
+        var known = settled.Select(t => t.RefreshDuration).Where(r => r != 0).Order().ToList();
+        Assert.True(known.Count > 0, "the refresh cycle is unknown at the end of the run");
+        var refresh = known[known.Count / 2];
 
         // Consecutive presents, both shown: a whole number of refresh cycles apart. Not "at least
         // one": NVIDIA's Vulkan driver reported the same first-pixel time for two consecutive
         // presents (a standalone probe, windowed FIFO, 2026-12-01). How many are one cycle apart
         // depends on the load on the GPU, so it is recorded, not asserted.
         var cycles = new List<double>();
-        for (var i = 1; i < shown.Count; i++)
+        for (var i = 1; i < settled.Count; i++)
         {
-            if (shown[i].PresentId != shown[i - 1].PresentId + 1) continue;
-            var ns = (shown[i].DisplayTime - shown[i - 1].DisplayTime) * 1e9 / Stopwatch.Frequency;
+            if (settled[i].PresentId != settled[i - 1].PresentId + 1) continue;
+            var ns = (settled[i].DisplayTime - settled[i - 1].DisplayTime) * 1e9 / Stopwatch.Frequency;
             cycles.Add(ns / refresh);
         }
         var list = string.Join(' ', cycles.Select(c => c.ToString("0.00", CultureInfo.InvariantCulture)));
         GpuWork.Record($"{backend}: {timings.Count} timings, {shown.Count} shown, refresh {refresh} ns, "
             + $"{cycles.Count(c => Math.Round(c) == 1)} of {cycles.Count} consecutive presents one cycle apart: {list}");
-        Assert.True(cycles.Count >= FrameNum / 8, $"only {cycles.Count} pairs of consecutive presents were both shown");
+        Assert.True(cycles.Count >= FrameNum / 16, $"only {cycles.Count} pairs of consecutive presents were both shown");
         Assert.True(cycles.All(c => Math.Abs(c - Math.Round(c)) < 0.15), $"refresh cycles between consecutive presents, not all whole: {list}");
     }
 
