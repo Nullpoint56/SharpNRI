@@ -3,25 +3,22 @@ D3D12: present timing ignores frame-statistics samples that go backward.
 "SwapChainD3D12::GetPresentTimings" measures the refresh cycle as the difference of two "SyncQPCTime"
 samples over the difference of their "SyncRefreshCount". The time can go backward while the count
 advances: the unsigned difference wraps, "refreshDuration" becomes 2^63 and "displayTime" goes before
-one already reported. Such a sample is now skipped for as long as it is returned, and the refresh cycle estimate restarts.
+one already reported. Such a sample is now skipped, the last time kept, and the refresh cycle estimate restarts.
 
 Measured once (RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 2026-12-02): 8 of 120 reported
 presentations, 7 to 11 ms back, each after a sample 24 to 29 ms ahead of the one before it (median 19);
 not reproduced in 297 later runs. Against NRI main 560996c9.
 
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
-index e13a9e32..d1ba5c37 100644
+index e13a9e32..ddcd612e 100644
 --- a/Source/D3D12/SwapChainD3D12.hpp
 +++ b/Source/D3D12/SwapChainD3D12.hpp
-@@ -309,6 +309,17 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
+@@ -309,6 +309,14 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
      if (syncQPCTime == 0)
          return Result::SUCCESS;
  
-+    // A sync time that goes backward invalidates the sample: skip it until the statistics advance and restart the refresh-period estimate
-+    bool isRejected = m_SyncRefreshCount == 0 ? syncQPCTime == m_SyncQPCTime : syncQPCTime < m_SyncQPCTime;
-+
-+    if (isRejected) {
-+        m_SyncQPCTime = syncQPCTime;
++    // A sync time that goes backward invalidates the sample and the refresh-period estimate
++    if (syncQPCTime < m_SyncQPCTime) {
 +        m_SyncRefreshCount = 0;
 +        m_RefreshDuration = 0;
 +
