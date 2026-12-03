@@ -24,7 +24,7 @@ public unsafe partial struct SwapChainInterface
     [NativeTypeName("Result (*)(SwapChain &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, ulong, Result> WaitForPresent;
 
-    /// <summary>A non-zero "presentId" associates the presentation with a tracked frame. Use 0 for an untracked presentation. Non-zero "presentId" values must strictly increase across frames for each swap chain, i.e. gaps are allowed "releaseSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D)</summary>
+    /// <summary>Use a non-zero "presentId" to track a frame, or 0 for an untracked presentation Non-zero "presentId" values must strictly increase across frames for each swap chain, i.e. gaps are allowed "releaseSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D)</summary>
     [NativeTypeName("Result (*)(SwapChain &, Fence &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, Fence*, ulong, Result> QueuePresent;
 
@@ -32,7 +32,7 @@ public unsafe partial struct SwapChainInterface
     [NativeTypeName("uint64_t (*)(const SwapChain *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, ulong> GetSwapChainNativeObject;
 
-    /// <summary>Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings D3D: reports the most recently displayed presentation only</summary>
+    /// <summary>Returns newly available timings in presentation order without waiting "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings Timing storage is finite: poll regularly; presentations can be omitted when storage is full D3D12: reports the most recently displayed presentation only. METAL: refresh duration and variable-refresh status are unknown</summary>
     [NativeTypeName("Result (*)(SwapChain &, PresentTiming *, uint32_t &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<SwapChain*, PresentTiming*, uint*, Result> GetPresentTimings;
 }

@@ -1,0 +1,49 @@
+D3D12: present timing skips a frame-statistics sample older than the last one.
+
+"SwapChainD3D12::GetPresentTimings" measures the refresh cycle as the difference of two "SyncQPCTime"
+samples over the difference of their "SyncRefreshCount". The time can go backward while the count
+advances: the unsigned difference wraps, "refreshDuration" becomes 2^63 and "displayTime" goes before
+one already reported. Such a sample is now skipped and the last good one kept; a statistics gap, no
+vblank time or a restarted refresh count drops the measured cycle.
+
+Measured once (RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 2026-12-02): 8 of 120 reported
+presentations, 7 to 11 ms back; not reproduced in 20 later runs. Against NRI main 560996c9.
+
+diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
+index e13a9e32..2166bd52 100644
+--- a/Source/D3D12/SwapChainD3D12.hpp
++++ b/Source/D3D12/SwapChainD3D12.hpp
+@@ -296,6 +296,7 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
+ 
+     // A mode change invalidates the refresh-period estimate
+     if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
++        m_SyncQPCTime = 0;
+         m_SyncRefreshCount = 0;
+         m_RefreshDuration = 0;
+ 
+@@ -306,10 +307,23 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
+ 
+     uint64_t syncQPCTime = (uint64_t)frameStatistics.SyncQPCTime.QuadPart;
+ 
+-    if (syncQPCTime == 0)
++    if (syncQPCTime == 0) {
++        m_SyncQPCTime = 0;
++        m_SyncRefreshCount = 0;
++        m_RefreshDuration = 0;
++
++        return Result::SUCCESS;
++    }
++
++    // A sample can be older than the last one, even with an advanced refresh count: it tells nothing, the last good one stays
++    bool isRefreshCountChanged = frameStatistics.SyncRefreshCount != m_SyncRefreshCount;
++
++    if (syncQPCTime < m_SyncQPCTime || (syncQPCTime == m_SyncQPCTime && isRefreshCountChanged))
+         return Result::SUCCESS;
+ 
+-    if (m_SyncRefreshCount != 0 && frameStatistics.SyncRefreshCount > m_SyncRefreshCount)
++    if (frameStatistics.SyncRefreshCount < m_SyncRefreshCount)
++        m_RefreshDuration = 0; // restarted
++    else if (m_SyncRefreshCount != 0 && isRefreshCountChanged)
+         m_RefreshDuration = (syncQPCTime - m_SyncQPCTime) / (frameStatistics.SyncRefreshCount - m_SyncRefreshCount);
+ 
+     m_SyncQPCTime = syncQPCTime;

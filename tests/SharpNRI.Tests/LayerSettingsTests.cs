@@ -13,7 +13,7 @@ namespace SharpNRI.Tests;
 public sealed unsafe class LayerSettingsTests
 {
     private const string BestPracticesSetting = "VK_KHRONOS_VALIDATION_VALIDATE_BEST_PRACTICES";
-    private const string Marker = "small-dedicated-allocation";
+    private const string Marker = "fully consumed by the buffer";
     private const int VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT = 1000496000;
     private const int VK_LAYER_SETTING_TYPE_BOOL32_EXT = 0;
 
@@ -39,7 +39,7 @@ public sealed unsafe class LayerSettingsTests
     /// <summary>
     /// A VkLayerSettingsCreateInfoEXT setting the Khronos layer's "validate_best_practices", passed
     /// as the instance chain, switches the best-practices checks on for that device: a committed
-    /// 64 KiB buffer then draws the layer's "small-dedicated-allocation" warning. A device created
+    /// 64 KiB buffer then draws the layer's small-dedicated-allocation warning. A device created
     /// right before it without the chain is the control (no warning), so the checks are not on for
     /// some other reason. Upstream NRI has no such field; with this patch's header but NRI's
     /// instance creation unchanged the setting is ignored and no warning comes.
@@ -80,7 +80,6 @@ public sealed unsafe class LayerSettingsTests
         }
         foreach (var text in withSetting) GpuWork.Record("with the layer setting: " + text);
         Assert.True(withSetting.Count > 0, $"no '{Marker}' warning for a committed 64 KiB buffer on a device whose instance chain sets validate_best_practices: the setting did not reach the layer");
-        Assert.Contains("] BestPractices-", withSetting[0]); // the id name, forwarded by patch 0015
     }
 
     /// <summary>The marker warnings of one committed 64 KiB buffer on a validated VK device; fails on any ERROR.</summary>

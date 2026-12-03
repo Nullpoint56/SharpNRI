@@ -1,13 +1,13 @@
 namespace SharpNRI.Native;
 
-/// <summary>Times are CPU timestamps, i.e. "timestampCPU" of "GetCalibratedTimestamps" (QPC ticks on Windows, "CLOCK_MONOTONIC" nanoseconds otherwise)</summary>
+/// <summary>"displayTime" uses the CPU clock of "GetCalibratedTimestamps": QPC ticks on Windows, uptime nanoseconds on METAL, monotonic nanoseconds on VK</summary>
 public partial struct PresentTiming
 {
     /// <summary>the non-zero "presentId" passed to "QueuePresent"</summary>
     [NativeTypeName("uint64_t")]
     public ulong presentId;
 
-    /// <summary>when the first pixel of the image left for the display (0 - the image has not been displayed)</summary>
+    /// <summary>when the first pixel of the image left for the display (0 - not displayed or timing unavailable)</summary>
     [NativeTypeName("uint64_t")]
     public ulong displayTime;
 
@@ -15,7 +15,7 @@ public partial struct PresentTiming
     [NativeTypeName("uint64_t")]
     public ulong refreshDuration;
 
-    /// <summary>the display has a variable refresh rate and "refreshDuration" is its shortest refresh cycle (D3D: always false)</summary>
+    /// <summary>the display has a variable refresh rate and "refreshDuration" is its shortest refresh cycle (false if unknown)</summary>
     [NativeTypeName("bool")]
     public byte isVariableRefresh;
 }

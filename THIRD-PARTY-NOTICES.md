@@ -18,7 +18,7 @@ NRI with no upscaler SDK compiled in. MIT throughout, plus Apache-2.0 alternativ
 
 | Component | Version | In the package as | Licence | Platforms |
 |---|---|---|---|---|
-| [NRI](https://github.com/NVIDIA-RTX/NRI) (NVIDIA Render Interface) | the pinned tag (`Nri.NriVersion`) + `patches/` | `NRI.dll` / `libNRI.so` / `libNRI.dylib` | MIT | all |
+| [NRI](https://github.com/NVIDIA-RTX/NRI) (NVIDIA Render Interface) | the pinned tag (`Nri.NriVersion`) | `NRI.dll` / `libNRI.so` / `libNRI.dylib` | MIT | all |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | commit 0f1a757 | compiled into NRI | MIT | all |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | v1.4.369 | compiled into NRI (headers only; no Vulkan runtime is shipped) | Apache-2.0 OR MIT | all |
 | [NVTX](https://github.com/NVIDIA/NVTX) | v3.7.0 | compiled into NRI (header-only) | Apache-2.0 with LLVM exceptions | all |
@@ -73,8 +73,7 @@ does not download the DLSS repository at all.
 - **FSR / XeSS / DLSS** are the vendor temporal upscalers behind NRI's upscaler extension.
 - **Agility SDK runtime** is Microsoft's redistributable D3D12 runtime that unlocks newer D3D12
   features (enhanced barriers etc.) on older Windows builds. No SharpNRI package ships it. An
-  application that wants it takes Microsoft's `Microsoft.Direct3D.D3D12` package; patch 0001 makes
-  NRI load it from a directory beside the application at device creation. Without it D3D12 runs on
+  application that wants it takes Microsoft's `Microsoft.Direct3D.D3D12` package; NRI loads it from a directory beside the application at device creation. Without it D3D12 runs on
   the inbox runtime.
 
 Never shipped (build-time only): DXC (`dxc.exe`, used by ShaderMake), the ShaderMake executable,

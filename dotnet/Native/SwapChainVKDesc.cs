@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Borrows native objects; release NRI views and wrapper before replacing them WAITABLE requires present-ID/wait; ALLOW_LOW_LATENCY requires latencyModeEnable at native creation</summary>
+/// <summary>Borrows native objects; release NRI views and wrapper before replacing them WAITABLE requires enabled presentId2/presentWait2 features, surface support, and VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR ALLOW_LOW_LATENCY requires enabled presentId2, surface support, VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR, and latencyModeEnable at native creation PRESENT_TIMING is unsupported for wrapped swap chains</summary>
 public unsafe partial struct SwapChainVKDesc
 {
     [NativeTypeName("VKNonDispatchableHandle")]

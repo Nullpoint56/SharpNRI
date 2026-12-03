@@ -161,7 +161,7 @@ public sealed class IndirectTests
     /// INDIRECT_COMMAND_READ at DRAW_INDIRECT: with the Khronos synchronization validation switched
     /// on for this device (and its shader-access heuristic, which sees the compute shader's
     /// descriptor write), the dispatch and the draw recorded with no barrier between, never
-    /// submitted, draw a SYNC-HAZARD; recorded with the barrier, submitted, they draw none, and the
+    /// submitted, draw a hazard message; recorded with the barrier, submitted, they draw none, and the
     /// image is right. The layer reads its settings from the process environment at instance
     /// creation, which .NET on Unix does not update, so without the control's hazard the test skips.
     /// </summary>
@@ -198,9 +198,9 @@ public sealed class IndirectTests
 
         canvas.Render(before: cmd => computed.Write(cmd, barrier: false), inside: DrawRecords, pool: computed.Pool, submit: false);
         List<NriMessage> hazards;
-        lock (messages) hazards = messages.Where(m => m.Text.Contains("SYNC-HAZARD", StringComparison.Ordinal)).ToList();
+        lock (messages) hazards = messages.Where(m => m.Text.Contains("hazard detected", StringComparison.Ordinal)).ToList();
         foreach (var m in hazards) Record("control, no barrier: " + m.Text);
-        Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no SYNC-HAZARD for a dispatch and an indirect draw with no barrier between)");
+        Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no hazard for a dispatch and an indirect draw with no barrier between)");
         Assert.Contains(hazards, m => m.Text.Contains("vkCmdDrawIndirect", StringComparison.Ordinal));
         lock (messages) messages.Clear();
 

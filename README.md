@@ -75,8 +75,7 @@ resolution and ray reconstruction on Vulkan and D3D12): render resolutions, accu
 per mode. CI cannot run those, since no package ships the vendor runtimes.
 
 Each release pins one NRI release, the major of its version number (`N.x.y` is NRI vN), built
-from source with a small set of [patches](patches/README.md): fixes not yet upstream and a few
-additions.
+from source, unmodified.
 
 ## Building from source
 

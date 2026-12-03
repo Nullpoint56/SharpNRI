@@ -126,9 +126,11 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   Vulkan device: `dxgi.dll` only; unfiltered enumeration: all three. A bare `vkCreateInstance`
   without NRI loads `dxgi.dll` (Khronos loader 1.4.341, even with all drivers and implicit layers
   disabled), so the test holds NRI to adding nothing to that.
-- **Khronos messages carry the id name (patch 0015)**: `[1809909096]
-  BestPractices-vkCreateImage-sharing-mode-exclusive: vkCreateImage(): ...`. The 1.4.3xx layer's
-  `pMessage` no longer starts with "Validation Warning: [ name ]". NRI drops id-0 (loader) messages.
+- **Khronos messages come without the id name**: `[3839452274] vkCmdCopyBuffer2(): READ_AFTER_WRITE
+  hazard detected. ...`. NRI forwards the number and `pMessage`; the 1.4.3xx layer keeps the VUID or
+  check name only in `pMessageIdName`, and `pMessage` no longer starts with "Validation Warning: [ name ]".
+  So tests match a message by its text ("hazard detected", "fully consumed by the buffer"), never by
+  `SYNC-HAZARD` or `BestPractices-`. NRI drops id-0 (loader) messages.
 - **NONE is never validated** (NRI wraps only when `enableNRIValidation && graphicsAPI != NONE`).
   NONE answers `{size=1}` for every buffer, one static texture desc, `MapBuffer` null, 0
   allocations from `AllocateAndBindMemory` (`ImplNONE.cpp`).
@@ -261,12 +263,11 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   all six orders at their sorted packing size and expects one allocation each (VK buffers 1,008 B at
   16, 1,024 B at 64, 1,008 B at 128 = 3,056 B; D3D12 textures 16 KiB and 4 KiB at 4 KiB, 64 KiB at
   64 KiB = 128 KiB). Sorted is not always tightest (scratch, constant, vertex fit 3,040 bytes).
-- **EXCLUSIVE images get no queue family indices (patch 0013).** `DeviceVK::FillCreateInfo` sets one
+- **EXCLUSIVE images get queue family indices.** `DeviceVK::FillCreateInfo` sets one
   index per family `GetQueue` handed out whatever the sharing mode; best practices then report
   `BestPractices-vkCreateImage-sharing-mode-exclusive` "while specifying multiple queues
   (queueFamilyIndexCount of 3)" per image. NRI buffers have no sharing mode (CONCURRENT with more
   than one active family); the swap chain passes one index, which the check (count > 1) ignores.
-  `TextureTests.An_EXCLUSIVE_texture_is_created_without_queue_family_indices`.
 - **Layout `shaderStages = ALL`** (fixed upstream, #302, 9764221e): `StageBits::ALL` is 0, and v190's
   validation masked ranges with it, refusing every explicit range and shader. `ALL` and
   `ALL_SHADERS` now resolve to the layout's stages; a mask with non-shader bits is refused.
@@ -289,7 +290,7 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   size. Stale or foreign bytes (`PipelineTests`, 4,096 random): `CreatePipelineCache` throws
   `NriException` with `OUT_OF_DATE`, hands nothing back (NRI destroys the half-made object), and the
   allocator balances. NRI never returns `OUT_OF_DATE` with a usable cache.
-  **D3D12 debug-layer warnings on the expected paths (patch 0050).** NRI creates a pipeline by
+  **D3D12 debug-layer warnings on the expected paths.** NRI creates a pipeline by
   looking it up in the `ID3D12PipelineLibrary` first (`PipelineD3D12.hpp:447`, `:492`), so each
   miss, every first creation, drew "[971] ID3D12PipelineLibrary::Load*Pipeline: This library does
   not have a pipeline stored with name ...". A blob from another driver or adapter drew "[963] ...
@@ -297,12 +298,11 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   `OUT_OF_DATE`; NRI's deny list (`DeviceD3D12.hpp`) had only [962], the same refusal of a blob that
   is no library. Measured 2026-11-08 (Agility 1.620, NVIDIA): one byte flipped in a real
   serialization gave [962] (filtered) at offsets 0-15 and 24-27, [963] at 16-23, [964] at 28-59,
-  and a usable cache from 60 on. `OUT_OF_DATE` named no cause though `CreatePipelineLibrary`'s result
-  does: the patch also reports it as an INFO in every build ("Pipeline cache data refused: made by
+  and a usable cache from 60 on. `OUT_OF_DATE` names no cause though `CreatePipelineLibrary`'s result
+  does (patched until 192.0.0-beta.2: the cause as an INFO ("Pipeline cache data refused: made by
   another driver version (result = 0x887E0002)"; 0x887E0001 another adapter, 0x80070057 no library).
-  `PipelineTests.D3D12_pipeline_cache_misses_and_stale_blobs_draw_no_debug_layer_warning`: red
-  without the patch ([971], then no INFO), green with it. Reported downstream; not filed (a layer
-  warning plus a message; main a20efc8f denies only [962] and drops the result).
+  `PipelineTests.D3D12_stale_pipeline_cache_blobs_are_out_of_date` holds the result. Reported
+  downstream; not filed (a layer warning plus a message).
 - **UNORM rounding**: clear `0.1` -> 25 on NVIDIA Vulkan, 26 elsewhere. `TriangleTests` clears
   `(0.2, 0.4, 0.6)` and allows +-1; VK and D3D12 differ at edges, so it logs each SHA-256.
 - **`UploadData`** (`NriQueue.UploadData`): managed records; short data throws `ArgumentException`
@@ -629,8 +629,7 @@ Measured by `DebugAidTests`.
   the two concurrent-image tests skip naming it.
 - `GALLIUM_OVERRIDE_CPU_CAPS=avx` or `sse4.1` kills lavapipe with an illegal instruction before any
   test runs.
-- **Lavapipe on Windows (Windows CI's Vulkan device) jumps to a garbage address for a disabled logic
-  op; patch 0044 works around it.** NRI creates a pipeline without a logic op with `logicOpEnable =
+- **Lavapipe on Windows jumps to a garbage address for a disabled logic op.** NRI creates a pipeline without a logic op with `logicOpEnable =
   VK_FALSE` and `logicOp = VK_LOGIC_OP_MAX_ENUM` (legal: VUID-VkPipelineColorBlendStateCreateInfo-
   logicOpEnable-00607 asks for a valid value only when enabled; the layer is silent). Lavapipe
   converts it anyway (`lvp_execute.c:1045`, Mesa 26.2.6, `handle_graphics_pipeline`), and
@@ -641,19 +640,16 @@ Measured by `DebugAidTests`.
   line): 25 tests crashed the process (depth and stencil state, blending, multisampling and
   resolves, indirect draws, mesh shaders, ImGui, occlusion), another one with 0xC0000409; Linux
   builds of the same code take the undefined path without crashing. Proof: with `VK_LOGIC_OP_COPY`
-  in that one place the whole Vulkan suite runs on lavapipe for Windows. Patch 0044 passes
-  `VK_LOGIC_OP_COPY` whenever the logic op is off (a value every driver ignores there); it is a
-  driver workaround, the one exception to the patch rule (Rules), to be dropped when the pinned
-  Mesa converts the logic op only when enabled. Not reported to Mesa yet: revisited on 2027-01-07
-  against the then-current mesa-dist-win (owner).
+  in that one place the whole Vulkan suite runs on lavapipe for Windows. Nothing
+  works around it here (a driver's bug is not patched: Rules), so Windows CI runs no Vulkan. Not
+  reported to Mesa yet: revisited on 2027-01-07 against the then-current mesa-dist-win (owner).
 - **Lavapipe on Windows has no external handles** (`features.sharedResources` and `sharedFences` 0):
   the Win32 import proofs skip naming the bits.
 
 ## WARP
 
-- D3D12 software adapter on the Windows runner. The runner has no Vulkan ICD of its own; since
-  2026-11-06 the Windows leg installs the Khronos loader, the SDK layer and Mesa's lavapipe
-  (`tools/ci/fetch-vulkan-windows.ps1`), so Windows CI runs D3D12 on WARP, Vulkan on lavapipe and NONE.
+- D3D12 software adapter on the Windows runner. The runner has no Vulkan ICD, and lavapipe
+  for Windows crashes on NRI's pipelines (Lavapipe), so Windows CI runs D3D12 on WARP and NONE.
 - RT works: one-triangle BLAS 65,536 B; build scratch 120 B, **update scratch 0 B**; identifier 32
   B, SBT alignment 64. `UploadData`, import wrappers, RT pipelines pass.
 
@@ -667,7 +663,8 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
 - **NRI links the Vulkan loader on Apple**: the dylib got a load-time dependency on
   `/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib` (the build machine's install name) while
   still `dlopen`ing at device creation, so without that loader it would not load at all, NONE
-  included. Patch 0007 + OFF; the script records the `otool` link list and refuses anything outside
+  included. The script answers `find_package(Vulkan)` with `-lSystem` (`Vulkan_LIBRARY:STRING`, an untyped
+  value becomes a path), so nothing is linked and no loader is needed at build time; it records the `otool` link list and refuses anything outside
   the system. Without a deployment target the dylib is stamped `minos 26.0`; the script passes
   `CMAKE_OSX_DEPLOYMENT_TARGET=15.0` (Decisions).
 - **Homebrew paths**: dyld's default fallback lacks `/opt/homebrew`, and NRI and Vortice `dlopen` by
@@ -961,8 +958,7 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   `latestReadySwapChain` 1, no ERROR; positive control (wrapped device without the extension,
   support check removed): "presentMode is VK_PRESENT_MODE_FIFO_LATEST_READY_KHR, but feature
   presentModeFifoLatestReady is not enabled".
-- **Present timing (patch 0051).** `QueuePresent` takes a `presentId` and NRI v192 reports nothing back
-  about it. 0051 adds `SwapChainBits::PRESENT_TIMING` / `features.presentTiming` /
+- **Present timing (NRI PR #333, 560996c9, ours with the maintainer's follow-ups).** It adds `SwapChainBits::PRESENT_TIMING` / `features.presentTiming` /
   `GetPresentTimings`. Measured with a standalone Vulkan probe (NVIDIA 621.14, RTX 4070 SUPER,
   2026-12-01): `VK_EXT_present_timing` rev 3, surface caps: present timing yes, relative target yes,
   absolute no (the device feature says 1), stages `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`;
@@ -972,24 +968,24 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   an application cannot relate the stages otherwise. `refreshDuration` 6060600-6060900 ns, varying
   per query, `refreshInterval` equal (fixed refresh in a window). `VkPresentId2KHR` needs
   `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` (VUID-VkPresentId2KHR-None-10820); chained beside
-  `VkPresentIdKHR` the Khronos layer is silent, so `WaitForPresent` and Reflex keep their
-  `VkPresentIdKHR`. A full timing queue fails the present (`VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`),
+  `VkPresentIdKHR` the Khronos layer is silent, and the spec gives both one id namespace (Mesa asserts on the pair in debug builds); main uses
+  `VkPresentId2KHR` alone since 8ce93847. A full timing queue fails the present (`VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`),
   hence the pending count. A relative 10 ms target on that fixed 165 Hz display gave 12.12 ms
   (two cycles), the reason targeting is not in the patch. D3D12: `GetFrameStatistics`'
   `PresentCount` matches `GetLastPresentCount` after `Present`, measured by the test (178 of 180
   presents mapped). The AMD iGPU (driver 25.10) has no `present_timing`, `present_id` or
   `present_wait`. `PresentTimingTests` (child processes, a visible top-most window): every display
   time inside Stopwatch readings around the run, consecutive presents 1.00 cycle apart on both
-  backends, $1 A display that shows nothing (asleep, or the CI
+  backends. A display that shows nothing (asleep, or the CI
   runner's Basic Display adapter under WARP): DXGI's statistics keep `SyncQPCTime` and the refresh
-  counts at 0 while `PresentCount` advances, so 0051 reports nothing on D3D12 (the first CI run,
+  counts at 0 while `PresentCount` advances, so NRI reports nothing on D3D12 (the first CI run,
   before that, reported 162 presents with time 0); NVIDIA Vulkan with the display asleep reported
   174 of 180 with first pixel 0 and a 6951800 ns refresh. The test skips naming that; woken, the
   same build gave 175 of 175 (VK) and 174 of 174 (D3D12) consecutive presents one cycle apart.
 - **NRI main 047da12a on `next` (2026-12-02), measured on NVIDIA (RTX 4070 SUPER).**
   - Wrapped swap chains (#308): a swap chain wrapped from the native object of an NRI swap chain
     has the same native object and images, presents, and once disposed leaves the original
-    presenting, on both backends (`SwapChainWrapTests`). 0051 on main drops `PRESENT_TIMING` on a
+    presenting, on both backends (`SwapChainWrapTests`). Main drops `PRESENT_TIMING` on a
     wrapped Vulkan swap chain (no timing queue or time domain of NRI's): `GetPresentTimings`
     answers `UNSUPPORTED`, validation silent since it records the caller's flags; D3D12 answers.
   - `HdrMetadata`: validation refuses `redPrimary.x = 2` with `INVALID_ARGUMENT` "'hdrMetadata.redPrimary'
@@ -1002,13 +998,16 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   - `NRI.dll` imports `GDI32.dll` at load time (f3bb4aeb links gdi32 for `D3DKMTOpenAdapterFromLuid` /
     `D3DKMTQueryAdapterInfo`, skipping display-only adapters): a system library, in the contract.
   - Main moved Vulkan-Headers to v1.4.369 and ShaderMake to d7550f0 (THIRD-PARTY-NOTICES).
-- **Swap chain present modes (patch 0037)**: without `VkSwapchainPresentModesCreateInfoKHR` best
-  practices report "[2429328340]
-  BestPractices-vkCreateSwapchainKHR-no-VkSwapchainPresentModesCreateInfoKHR-provided" per swap
-  chain. `SwapChainResizeTests.A_Vulkan_swap_chain_with_present_scaling_lists_its_present_modes` (a
-  child with best practices on) fails only on that warning and errors; also seen there, not NRI's:
-  `suboptimal-swapchain-image-count` (two images) and, with implicit layers, an overlay's
-  `ImageBarrierAccessLayout` from `vkCmdPipelineBarrier` (NRI records only `...Barrier2`).
+- **D3D12 present timing, samples that go backward (patch 0052).** DXGI can report a `SyncQPCTime` 7 to
+  11 ms earlier than the previous sample while `SyncRefreshCount` advances by one: one run of 2026-12-02
+  (8 of 120 reported presents; cycles of 0.7 to 38.6 ms between the others), not reproduced in 20 later
+  runs (idle, two presenters, CPU load); the display state behind it is not known. NRI main (560996c9)
+  subtracts unsigned and reports a `refreshDuration` of 2^63; 0052 skips a sample older than the last one
+  (no timing from it). The noise between good samples stays. No test provokes it; replaying the recorded
+  120 samples through a model of the old and new logic gives 8 wrapped cycles and 0.
+- **Swap chain present modes**: without `VkSwapchainPresentModesCreateInfoKHR` best practices report
+  "[2429328340] vkCreateSwapchainKHR(): No VkSwapchainPresentModesCreateInfoKHR was provided" per swap
+  chain. One mode is what Vulkan assumes without the structure.
 - **A streamer without a constant buffer (patch 0048 until v192; upstream since PR #323, 8f89a03c).** `constantBufferMemoryLocation` and
   `constantBufferSize` are `NriOptional`, and `StreamerImpl::Create` creates the constant buffer
   only for a non-zero size, but validation (`ImplVal.cpp:2057`) demanded an UPLOAD location
@@ -1199,7 +1198,7 @@ query pool returns `UNSUPPORTED`.
 - `SHARPNRI_TRACE=1` when a test host dies: the message stream is the only record.
 - Expected skip shape (counts move as tests are added): Windows hardware skips almost nothing
   beyond the upscaler tests, which skip on the Base payload (every CI leg too) and run only through
-  `tools/upscalers.ps1`, and RenderDoc without `renderdoccmd.exe`; Windows CI (WARP, lavapipe) skips RenderDoc and what
+  `tools/upscalers.ps1`, and RenderDoc without `renderdoccmd.exe`; Windows CI (WARP) skips Vulkan, RenderDoc and what
   the software adapters lack; Linux skips D3D12, Agility, NIS, shared fences, the import proofs and CUDA, the
   environment-variable layer checks; macOS additionally skips shared handles, RT, mesh, video,
   descriptor heaps, shading rate, PE imports, the Windows swap-chain window, payload contracts for
