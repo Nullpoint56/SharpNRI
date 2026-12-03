@@ -7,7 +7,7 @@ one already reported. Such a sample is now skipped and the refresh cycle estimat
 
 Measured once (RTX 4070 SUPER, driver 621.14, 165 Hz, windowed, VSYNC, 2026-12-02): 8 of 120 reported
 presentations, 7 to 11 ms back, each after a sample 24 to 29 ms ahead of the one before it (median 19);
-not reproduced in 20 later runs. Against NRI main 560996c9.
+not reproduced in 297 later runs. Against NRI main 560996c9.
 
 diff --git a/Source/D3D12/SwapChainD3D12.hpp b/Source/D3D12/SwapChainD3D12.hpp
 index e13a9e32..f999e49c 100644
