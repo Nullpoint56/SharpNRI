@@ -64,7 +64,7 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 560996c9 (2026-12-02) with one patch, 0052, and binds
+  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with no patch, and binds
   main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
   `waveLaneNum`, `instanceStepRate`, `unknownFeatures`.
 - **Local feed.** The engine takes packages built from `next` on the owner's machine, never from
@@ -390,12 +390,8 @@ for after the release.
 
 ## Patches
 
-One on `next` (NRI main 560996c9); none on master. Patches of earlier releases (up to 192.0.0-beta.2) are
+None on `next` (NRI main 9880826b: it carries every bug fix and feature patch we had) and none on master. Patches of earlier releases (up to 192.0.0-beta.2) are
 in git log and `docs/upstream.md`.
-
-| Patch | What | Why |
-|---|---|---|
-| 0052 d3d12-present-timing-stale-sample | `SwapChainD3D12::GetPresentTimings` skips a frame-statistics sample whose time goes backward and restarts the refresh cycle estimate | NRI subtracts two `SyncQPCTime` samples unsigned, and a sample can go backward while `SyncRefreshCount` advances: `refreshDuration` 2^63 and a `displayTime` before one already reported (measured once, 8 of 120 presents, RTX 4070 SUPER; Extensions) |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

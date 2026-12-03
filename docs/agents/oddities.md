@@ -1012,12 +1012,12 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   - `NRI.dll` imports `GDI32.dll` at load time (f3bb4aeb links gdi32 for `D3DKMTOpenAdapterFromLuid` /
     `D3DKMTQueryAdapterInfo`, skipping display-only adapters): a system library, in the contract.
   - Main moved Vulkan-Headers to v1.4.369 and ShaderMake to d7550f0 (THIRD-PARTY-NOTICES).
-- **D3D12 present timing, samples that go backward (patch 0052).** DXGI can report a `SyncQPCTime` 7 to
+- **D3D12 present timing, samples that go backward (fixed upstream, PR #335, f32e3500).** DXGI can report a `SyncQPCTime` 7 to
   11 ms earlier than the previous sample while `SyncRefreshCount` advances by one: one run of 2026-12-02
-  (8 of 120 reported presents; cycles of 0.7 to 38.6 ms between the others), not reproduced in 20 later
-  runs (idle, two presenters, CPU load); the display state behind it is not known. NRI main (560996c9)
-  subtracts unsigned and reports a `refreshDuration` of 2^63; 0052 skips a sample older than the last one
-  (no timing from it) and restarts the estimate: in all 8 events the sample before was the one ahead. The noise between good samples stays. No test provokes it; replaying the recorded
+  (8 of 120 reported presents; cycles of 0.7 to 38.6 ms between the others), not reproduced in 297 later
+  runs (one and two monitors, beside other presenters, CPU load); the display state behind it is not known. NRI 560996c9
+  subtracted unsigned and reported a `refreshDuration` of 2^63; since f32e3500 a sample older than the last
+  one is skipped (no timing from it), the last time kept, and the estimate restarts. The noise between good samples stays. No test provokes it; replaying the recorded
   120 samples through a model of the old and new logic gives 8 wrapped cycles and 0.
 - **Swap chain present modes**: without `VkSwapchainPresentModesCreateInfoKHR` best practices report
   "[2429328340] vkCreateSwapchainKHR(): No VkSwapchainPresentModesCreateInfoKHR was provided" per swap
