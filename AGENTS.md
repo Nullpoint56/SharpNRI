@@ -395,7 +395,7 @@ in git log and `docs/upstream.md`.
 
 | Patch | What | Why |
 |---|---|---|
-| 0052 d3d12-present-timing-stale-sample | `SwapChainD3D12::GetPresentTimings` skips a frame-statistics sample older than the last one; the next one starts a new measurement | NRI subtracts two `SyncQPCTime` samples unsigned, and a sample can go backward while `SyncRefreshCount` advances: `refreshDuration` 2^63 and a `displayTime` before one already reported (measured once, 8 of 120 presents, RTX 4070 SUPER; Extensions) |
+| 0052 d3d12-present-timing-stale-sample | `SwapChainD3D12::GetPresentTimings` skips a frame-statistics sample whose time goes backward and restarts the refresh cycle estimate | NRI subtracts two `SyncQPCTime` samples unsigned, and a sample can go backward while `SyncRefreshCount` advances: `refreshDuration` 2^63 and a `displayTime` before one already reported (measured once, 8 of 120 presents, RTX 4070 SUPER; Extensions) |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a
