@@ -48,7 +48,7 @@ $props = "-p:SharpNRIVersion=$version", "-p:SharpNRIDescsVersion=$version"
 Write-Host "==> $version of $(git -C $root rev-parse --short HEAD), NRI $(git -C (Join-Path $root 'nri') rev-parse --short HEAD)"
 
 Invoke-Step 'native library' { pwsh (Join-Path $PSScriptRoot 'build-native.ps1') }
-Invoke-Step 'build' { dotnet build (Join-Path $root 'SharpNRI.slnx') -c Release @props }
+Invoke-Step 'build' { dotnet build (Join-Path $root 'SharpNRI.slnx') -c Release } # as committed: the version tests hold the assemblies to Directory.Build.props
 if (-not $NoTest) {
     $exe = Join-Path $root "tests/SharpNRI.Tests/bin/Release/net11.0/SharpNRI.Tests$(if ($IsWindows) { '.exe' })"
     $filter = @($Class | ForEach-Object { if ($_) { '-class'; "SharpNRI.Tests.$_" } })
