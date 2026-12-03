@@ -312,6 +312,20 @@ v191; they stay for the test that holds the fix and to recognise a regression.
 
 ## Barriers
 
+- **A buffer barrier on a readback buffer after a copy in the same list: D3D12 debug error 1351.** "Resources
+  assigned legacy states by barriers or at create time must be transitioned to common state before
+  switching to enhanced barriers" (`BARRIER_INTEROP_INVALID_STATE`), from `ID3D12GraphicsCommandList7::Barrier`.
+  Measured 2026-12-03 with the NuGet 192.0.0-beta.2 package and NRI main 560996c9, NVIDIA RTX 4070
+  SUPER, driver 621.14, Windows runtime; the first also with Agility 1.620. `HOST_READBACK` buffers,
+  committed and placed, GRAPHICS and COPY queue: copy then `NriBufferBarrier` (any after-access) 1351,
+  also after a global barrier and after two copies; a buffer barrier before the copy, a
+  `GlobalBarrierDesc` after it, or the barrier in the next command list draw nothing. The same on a
+  `DEVICE` buffer draws nothing. NRI creates ordinary readback buffers the enhanced way
+  (`BufferD3D12.hpp:46`, `:94`; the legacy path only for `VIDEO_*` usage, a device below
+  version 10, or enhanced barriers off), and a barrier with no copy before it draws nothing, so it
+  is not a buffer created in a legacy state. Whether the debug layer is right is not known. Rule: use a
+  global barrier, or none (the fence wait is the host visibility). A `VIDEO_*` buffer in upload or
+  readback memory draws 741 for a transition those heaps do not allow.
 - **A texture barrier side with access `NONE` and a defined layout (D3D12).** The debug layer's
   texture rule: a side with `NO_ACCESS` and a layout other than `UNDEFINED` must have `SYNC_NONE`
   (1331, `INCOMPATIBLE_BARRIER_VALUES`). v190 derived sync from the stages and broke it ("[1331] ...
