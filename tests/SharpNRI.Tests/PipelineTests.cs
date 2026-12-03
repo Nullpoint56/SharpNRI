@@ -271,6 +271,7 @@ public sealed class PipelineTests
         using (var empty = device.CreatePipelineCache())
         using (var miss = CreateFill(device, layout, empty))
             data = empty.GetData();
+        Assert.DoesNotContain(messages, m => m.IsError);
 
         foreach (var offset in new[] { 16, 28, 0 })
         {
@@ -280,6 +281,7 @@ public sealed class PipelineTests
             var e = Assert.Throws<NriException>(() => device.CreatePipelineCache(stale).Dispose());
             foreach (var m in messages) Record($"D3D12, byte {offset} flipped: {m.Type} {m.Text}");
             Assert.Equal(Result.OUT_OF_DATE, e.Result);
+            Assert.DoesNotContain(messages, m => m.IsError);
         }
     }
 

@@ -41,8 +41,7 @@ public sealed unsafe class LayerSettingsTests
     /// as the instance chain, switches the best-practices checks on for that device: a committed
     /// 64 KiB buffer then draws the layer's small-dedicated-allocation warning. A device created
     /// right before it without the chain is the control (no warning), so the checks are not on for
-    /// some other reason. Upstream NRI has no such field; with this patch's header but NRI's
-    /// instance creation unchanged the setting is ignored and no warning comes.
+    /// some other reason.
     /// </summary>
     [Fact]
     public void A_layer_setting_chained_into_the_instance_switches_on_best_practices_for_that_device()
