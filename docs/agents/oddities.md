@@ -1003,7 +1003,7 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   (8 of 120 reported presents; cycles of 0.7 to 38.6 ms between the others), not reproduced in 20 later
   runs (idle, two presenters, CPU load); the display state behind it is not known. NRI main (560996c9)
   subtracts unsigned and reports a `refreshDuration` of 2^63; 0052 skips a sample older than the last one
-  (no timing from it). The noise between good samples stays. No test provokes it; replaying the recorded
+  (no timing from it) and the next one starts a new measurement. The noise between good samples stays. No test provokes it; replaying the recorded
   120 samples through a model of the old and new logic gives 8 wrapped cycles and 0.
 - **Swap chain present modes**: without `VkSwapchainPresentModesCreateInfoKHR` best practices report
   "[2429328340] vkCreateSwapchainKHR(): No VkSwapchainPresentModesCreateInfoKHR was provided" per swap
