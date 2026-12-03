@@ -74,9 +74,8 @@ upscaler tests measured on a local payload with the vendor runtimes (NIS, FSR, X
 resolution and ray reconstruction on Vulkan and D3D12): render resolutions, accuracy and GPU time
 per mode. CI cannot run those, since no package ships the vendor runtimes.
 
-Each release pins one NRI release, the major of its version number (`N.x.y` is NRI vN), built
-from source with a small set of [patches](patches/README.md): fixes not yet upstream and a few
-additions.
+Each release pins one NRI release, the major of its version number (`N.x.y` is NRI vN).
+`master` builds it from source, unmodified.
 
 ## Building from source
 

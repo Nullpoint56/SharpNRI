@@ -37,8 +37,7 @@ public sealed class NriSwapChainDesc
     /// <c>features.latestReadySwapChain</c> is set: the display changes image only at vblank, without
     /// tearing, and shows the newest ready image, dropping older ones, so rendering is not capped at
     /// the refresh rate. Ignored otherwise (FIFO, or FIFO_RELAXED with <c>ALLOW_TEARING</c>). NRI never
-    /// reports the present mode it chose. <c>PRESENT_TIMING</c> (with <c>features.presentTiming</c>)
-    /// enables <see cref="NriSwapChainExtension.GetPresentTimings"/>.
+    /// reports the present mode it chose.
     /// </summary>
     public SwapChainBits Flags { get; init; }
 
@@ -245,31 +244,6 @@ public sealed unsafe class NriSwapChainExtension
         if (result == Result.OUT_OF_DATE) return NriSwapChainStatus.OutOfDate;
         NriException.Check(result, "QueuePresent");
         return NriSwapChainStatus.Ok;
-    }
-
-    /// <summary>
-    /// <c>GetPresentTimings</c>: when tracked presentations (a non-zero <c>presentId</c> passed to
-    /// <see cref="QueuePresent"/>) reached the display, for those whose timing became known since the
-    /// previous call, oldest first. Never waits. Fills <paramref name="presentTimings"/> and returns how
-    /// many entries it wrote; 0 when nothing new is known. <c>displayTime</c> is the moment the first
-    /// pixel left for the display (0: the image was never shown, a later one replaced it), in the units
-    /// of <c>timestampCPU</c> of <c>GetCalibratedTimestamps</c>, which are
-    /// <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>'s: QPC ticks on Windows,
-    /// <c>CLOCK_MONOTONIC</c> nanoseconds on Linux. <c>refreshDuration</c> is in nanoseconds (0 when
-    /// unknown); <c>isVariableRefresh</c> marks it as the shortest cycle of a variable refresh display.
-    /// Requires a swap chain created with <c>PRESENT_TIMING</c> on a device with
-    /// <c>features.presentTiming</c>, and a surface that supports it: Vulkan drops the flag
-    /// silently otherwise, and this then throws <see cref="NriUnsupportedException"/>. Vulkan reports
-    /// every tracked presentation (up to 64 not yet returned; later ones are not timed until a call
-    /// returns some); D3D12 reports at most one per call, the presentation on screen at the last
-    /// vblank, so a presentation replaced between two calls is not reported. Allocates nothing.
-    /// </summary>
-    public int GetPresentTimings(NriSwapChain swapChain, Span<PresentTiming> presentTimings)
-    {
-        var num = (uint)presentTimings.Length;
-        fixed (PresentTiming* timings = presentTimings)
-            NriException.Check(_table.GetPresentTimings(swapChain.Raw, timings, &num), "GetPresentTimings");
-        return (int)num;
     }
 }
 

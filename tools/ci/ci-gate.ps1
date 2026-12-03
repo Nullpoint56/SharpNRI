@@ -131,7 +131,7 @@ $noResult = '*.md', 'docs/*', '.idea/*', '.github/workflows/release.yml', '.gith
             'tools/ci/check-packages.ps1', 'tools/ci/release-body.ps1', 'tools/ci/upscaler-runtimes.ps1', 'tools/ci/verify-linux.sh'
 # The tools ci.yml's jobs do run (directly, or build-native.ps1's CMake include): a change runs the jobs
 $ciTools = 'tools/build-native.ps1', 'tools/cmake/*', 'tools/ci/ci-gate.ps1', 'tools/ci/apply-patches.ps1',
-           'tools/ci/descs-version.ps1', 'tools/ci/fetch-vulkan-layer.sh', 'tools/ci/fetch-vulkan-windows.ps1'
+           'tools/ci/descs-version.ps1', 'tools/ci/fetch-vulkan-layer.sh'
 
 # Keeping the two lists true: a tool in neither runs every job (the safe side) and is named here, and
 # ci.yml's paths-ignore must be this list

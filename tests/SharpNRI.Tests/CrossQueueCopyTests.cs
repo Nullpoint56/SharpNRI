@@ -222,8 +222,8 @@ public sealed class CrossQueueCopyTests
 
         static NriTextureBarrier HandOff(NriTexture t, NriQueue copy, NriQueue graphics) => new(t, TextureCopyDestination, TextureCopyDestination, SrcQueue: copy, DstQueue: graphics);
         var (provoked, equal) = UploadOnCopyReadOnGraphics(device, messages, SharingMode.CONCURRENT, HandOff, HandOff, TextureCopyDestination, TextureUsageBits.SHADER_RESOURCE);
-        var qfot = provoked.Where(m => m.Text.Contains("unneeded-QFOT", StringComparison.Ordinal)).ToList();
-        Record($"VK, CONCURRENT, SHADER_RESOURCE only, best practices on: {qfot.Count} 'unneeded-QFOT' message(s), {provoked.Count(m => m.IsError)} error(s); " +
+        var qfot = provoked.Where(m => m.Text.Contains("maintenance9", StringComparison.Ordinal)).ToList(); // the layer's text: "not required, because maintenance9 is enabled"
+        Record($"VK, CONCURRENT, SHADER_RESOURCE only, best practices on: {qfot.Count} unneeded ownership transfer message(s), {provoked.Count(m => m.IsError)} error(s); " +
             $"readback {(equal ? "equals" : "differs from")} the upload");
 
         Assert.Empty(qfot);

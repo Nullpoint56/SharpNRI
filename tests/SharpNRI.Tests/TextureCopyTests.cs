@@ -419,7 +419,7 @@ public sealed class TextureCopyTests
     /// source follows, and the copy reads the words the dispatch wrote. On Vulkan the Khronos
     /// synchronization validation is switched on for this device (as in
     /// BufferTests.ZeroBuffer_is_ordered_by_a_COPY_barrier), and the same dispatch and copy with no
-    /// barrier, recorded and never submitted, is the positive control: it draws a SYNC-HAZARD, the
+    /// barrier, recorded and never submitted, is the positive control: it draws a hazard message, the
     /// global barrier draws none.
     /// </summary>
     [Theory]
@@ -480,9 +480,9 @@ public sealed class TextureCopyTests
             Dispatch(control);
             control.CopyBuffer(readback, 0, output, 0, size);
             control.End();
-            var hazards = messages.Skip(start).Where(m => m.Text.Contains("SYNC-HAZARD", StringComparison.Ordinal)).ToList();
+            var hazards = messages.Skip(start).Where(m => m.Text.Contains("hazard detected", StringComparison.Ordinal)).ToList();
             foreach (var m in hazards) Record("control, no barrier: " + m.Text);
-            Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no SYNC-HAZARD for a dispatch and a copy with no barrier between)");
+            Assert.SkipWhen(hazards.Count == 0, $"the Khronos synchronization validation did not activate ({settings[0]} is read from the process environment at instance creation; no hazard for a dispatch and a copy with no barrier between)");
             messages.Clear();
         }
 
@@ -496,7 +496,7 @@ public sealed class TextureCopyTests
         var words = MemoryMarshal.Cast<byte, uint>(readback.Map()).ToArray();
         readback.Unmap();
         foreach (var m in messages.Where(m => m.IsError || m.IsWarning)) Record("message: " + m.Text);
-        Assert.DoesNotContain(messages, m => m.Text.Contains("SYNC-HAZARD", StringComparison.Ordinal));
+        Assert.DoesNotContain(messages, m => m.Text.Contains("hazard detected", StringComparison.Ordinal));
         for (var i = 0; i < threads; i++) Assert.Equal(0xC0FFEE00u + (uint)i, words[i]);
         Assert.DoesNotContain(messages, m => m.IsError);
     }

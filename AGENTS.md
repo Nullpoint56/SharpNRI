@@ -33,8 +33,8 @@ integer-versioned, breaks between versions and promises no ABI. .NET 11 / C# 14,
 
 | Path | What |
 |---|---|
-| `nri/` | submodule at tag `v$(NriVersion)` on master, at a commit of NRI's main on `next` (Branches). Never edit; never stage. Normally sits with every patch applied (`git -C nri status` shows modified files; expected) |
-| `patches/` | `git diff`s against the tag, applied in name order (Patches). Changed only as deliberate patch work |
+| `nri/` | submodule at tag `v$(NriVersion)` on master, at a commit of NRI's main on `next` (Branches). Never edit; never stage. On master unmodified; on `next` with the patches applied (`git -C nri status` shows modified files; expected) |
+| `patches/` | empty on master, always; on `next`, `git diff`s against its NRI commit, applied in name order (Patches) |
 | `dotnet/Native/` | L0, generated. Never edit by hand |
 | `dotnet/Interop/`, `dotnet/Core/`, `dotnet/Extensions/` | L1, L2, L3 (Layers) |
 | `descs/` | `SharpNRI.Descs` project + hand-written managed desc forms that need no device (`NriPipelineLayoutDesc`, `NriShaderDesc`, `NriVertexInputDesc`, `NriWindow`, video descs, `NriQueueFamilyD3D12Desc`) |
@@ -59,21 +59,23 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 | Branch | `nri/` | `patches/` | For |
 |---|---|---|---|
-| `master` | the latest NRI tag, `v$(NriVersion)`, exact pin | every patch that tag needs | releases: tags and packages are cut from master only |
-| `next` | a commit of NRI's main, moved on purpose | the patches still needed on that commit | integration with current NRI; upstream reports written against what upstream reads |
+| `master` | the latest NRI tag, `v$(NriVersion)`, exact pin, unmodified | none | releases: tags and packages are cut from master only |
+| `next` | a commit of NRI's main, moved on purpose | real bug fixes and features main lacks, nothing else | fast iteration for a downstream engine, as local packages (Local feed); upstream reports written against what upstream reads |
 
-- **State.** Master and `next` pin NRI v192 (cb3ab322) with seven patches, 0007, 0013, 0015, 0037,
-  0044, 0050 and 0051: upstream took every other one (Patches). `next` moves to a commit of NRI's main
-  when there is NRI-side work to do.
+- **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
+  NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
+  one library cannot do both). `next` is described by its own copy of this file.
+- **Local feed.** The engine takes packages built from `next` on the owner's machine, never from
+  NuGet.org or CI: no release, no tag, win-x64 only. Nothing on `next` is ever published.
 - **Direction.** Version-independent binding work lands on master and is merged forward into
   `next` often (`git merge master`), then L0 is regenerated on `next` rather than conflicts in
-  `dotnet/Native` resolved by hand. NRI-side work (patches, re-cuts, upstream reports) starts on
-  `next`; a patch reaches master only when needed before the next tag. `docs/upstream.md` on master
-  describes master's tag; between tags the live copy is `next`'s.
+  `dotnet/Native` resolved by hand. NRI-side work (patches, re-cuts, upstream reports) stays on `next`; nothing of it reaches master but
+  the next NRI tag. `docs/upstream.md` on master describes master's tag; between tags the live copy is
+  `next`'s.
 - **Adopting a tag** (owner, 2026-11-12: a tag is adopted on master directly). On a branch off
-  master: merge `next` in (its upstream notes and dropped patches), point `nri` at the tag, set
-  `<NriVersion>`, the package versions and `<AgilitySdkVersion>`, drop the patches the tag carries
-  (each test must pass without its patch), re-cut the rest (Patches), regenerate, run both legs
+  master: merge `next` in (its upstream notes), point `nri` at the tag, set
+  `<NriVersion>`, the package versions and `<AgilitySdkVersion>`, drop every patch
+  (a test of behaviour the tag lacks stays on `next`), regenerate, run both legs
   (Windows, WSL) on fresh build trees and the upscaler run (Build and test), update the docs
   (Releases: before a release). Merge through a pull request; `next` then fast-forwards to master.
   Release from master.
@@ -141,12 +143,15 @@ the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two call
 
 Decided; not reopened as a side effect of other work.
 
-- **Patches are in-repo.** NRI changes are `patches/*.patch` with a prose header; report text for
-  upstream lives in `docs/upstream.md`, which also records what was filed and where.
+- **No patch ships** (owner, 2026-12-03). Master builds the pinned NRI tag unmodified, and so
+  does every package released from it (v193 on; 192.0.0-beta.1, the newest listed one, has six patches).
+  Patches live on `next` only, as `patches/*.patch` with a prose header, and only as real bug fixes and
+  features: no layer warning, message format, build option or driver workaround. Report text for upstream lives
+  in `docs/upstream.md`, which also records what was filed and where.
 - **Upstream reports.** One per defect, with the fix attached, naming the line, the commit that
   introduced it and one measurement. Filing is not an agent's or contributor's step: nothing is
-  posted upstream without the repository owner approving the exact text. A patch stays in the set
-  whether filed or not, and is dropped at the next tag that carries the fix.
+  posted upstream without the repository owner approving the exact text. A patch stays on `next`
+  whether filed or not, and is dropped once NRI main carries the fix.
 - **A patch is NRI-shaped**: a field on an existing desc, a new desc, or a new interface struct in
   NRI's style, comment in NRI's voice; or a bug fix. Never a semantic change to an existing call.
   Every patch must apply cleanly to the next upstream tag. It follows NRI's own standard
@@ -161,17 +166,13 @@ Decided; not reopened as a side effect of other work.
   `while`, `switch` in touched code; compound `?:` conditions parenthesized; no trailing period on
   a single-sentence comment; `Include/` edited by hand, never clang-formatted; `git diff --check`
   clean, line endings kept.
-- **Every NRI defect found is patched on master, test first.** The test asserts the right answer
-  and is run red against the unpatched build; the patch makes it green. Never a test shaped around
-  the defect, a workaround or a skip with a "to fix" note. Every defect is also recorded here
-  (measured) and in `next`'s `docs/upstream.md`, filed or not. The patch is dropped (on `next`
-  first) when upstream carries a fix.
-- **Third-party defects are worked around, not patched, with one exception.** A layer's or a
-  driver's bug is not NRI's. RivaTuner's layer is not one of these: it broke on a leftover in NRI
-  (device-group enumeration after mGPU was dropped), which patch 0045 removed and upstream took (PR #319; Device creation and
-  callbacks). The exception is patch 0044 (owner, 2026-11-06), a
-  one-line value change that lets lavapipe on Windows run at all, harmless on every driver and
-  dropped once the pinned Mesa is fixed (Lavapipe). It is reported to the driver, not to NRI.
+- **Every NRI defect found is recorded** here (measured) and in `next`'s `docs/upstream.md`, filed or not.
+  A real bug that matters downstream is patched on `next`, test first: the test asserts the right answer
+  and is run red against the unpatched build; the patch makes it green. On master the test is not
+  shaped around the defect: behaviour the tag lacks is not tested there. Never a workaround or a skip with a "to fix" note.
+- **Third-party defects are worked around, not patched.** A layer's or a driver's bug is not NRI's.
+  RivaTuner's layer is not one of these: it broke on a leftover in NRI (device-group enumeration after
+  mGPU was dropped), which upstream removed (PR #319; Device creation and callbacks).
 - **The library knows nothing about any consumer.** No project, test, package or doc references a
   downstream project; downstream bindings reference `SharpNRI.Descs` / `SharpNRI.Testing`, never
   the reverse. No probe or test targets an application.
@@ -383,24 +384,9 @@ for after the release.
 
 ## Patches
 
-The set for NRI v192 (cb3ab322): the four the owner holds back (a build option, two layer
-warnings, a message format; never filed), the lavapipe workaround 0044 (reported to the driver, not
-NRI), 0050 (reported downstream, not filed) and 0051 (present timing, a feature for a downstream
-frame pacer, not filed yet). v192 carries every other patch the v191 set had:
-0001, 0012, 0017, 0018, 0019, 0024, 0038, 0039, 0041, 0042, 0043 (PRs #313-#316; #310, #311, #312,
-#317 via PR #318), 0045, 0046, 0047, 0048 (PRs #319, #320, #322, #323) and 0049 (PR #324, reworked
-by the maintainer into `Result::EXT_ERROR`; Upscalers and vendor runtimes). Gaps in the numbering
-are patches dropped when upstream took the fix (git log, `docs/upstream.md`).
-
-| Patch | What | Why |
-|---|---|---|
-| 0007 cmake-vulkan-loader-link-option | `NRI_ENABLE_VULKAN_LOADER_LINKING` (default ON) wraps the Apple `find_package(Vulkan)` + link; the build passes OFF | the shipped dylib otherwise needs the build machine's loader path; NRI PR 134 added the link for an IDE case, upstream: "just not needed" (MoltenVK and the paravirtual Mac) |
-| 0013 vulkan-exclusive-image-no-family-indices | `DeviceVK::FillCreateInfo` passes `queueFamilyIndexCount = 0` and null indices for `VK_SHARING_MODE_EXCLUSIVE` images | upstream passes every active family's index whatever the sharing mode; best practices report `BestPractices-vkCreateImage-sharing-mode-exclusive` per image (Memory and resources) |
-| 0015 vulkan-message-id-name | the debug-utils callback forwards `pMessageIdName` as `[id] name: text` when the layer provides one | upstream forwards number and text; current Khronos layers keep the VUID / check name only in `pMessageIdName` (Device creation and callbacks) |
-| 0037 vulkan-swapchain-present-modes-info | `SwapChainVK::Create` chains `VkSwapchainPresentModesCreateInfoKHR` listing the chosen `presentMode` only, with `swapchainMaintenance1` | upstream chains present scaling but not this, and best practices warn for every swap chain; one mode is what Vulkan assumes without the structure (Extensions) |
-| 0044 vulkan-disabled-logic-op-valid-value | a pipeline without a logic op passes `logicOp = VK_LOGIC_OP_COPY` (with `logicOpEnable = VK_FALSE`) instead of `VK_LOGIC_OP_MAX_ENUM` | a driver workaround, not an NRI defect: lavapipe on Windows converts the disabled value and its MSVC build jumps to a garbage address (Lavapipe; the exception under Rules) |
-| 0050 d3d12-pipeline-library-expected-messages | `DeviceD3D12` denies the debug-layer messages [963] `CREATEPIPELINELIBRARY_DRIVERVERSIONMISMATCH`, [964] `_ADAPTERVERSIONMISMATCH` and [971] `LOADPIPELINE_NAMENOTFOUND`, beside the [962] it already denied; `PipelineCacheD3D12::Create` reports why it refuses data as an INFO ("Pipeline cache data refused: made by another driver version (result = 0x887E0002)"), still `OUT_OF_DATE` | NRI answers a blob from another driver or adapter with `OUT_OF_DATE` and looks every pipeline up before creating it, yet each drew a WARNING: a stale cache after a driver update, and every first creation in a debug run; `OUT_OF_DATE` named no cause (reported downstream; Memory and resources) |
-| 0051 swapchain-present-timing | `SwapChainBits::PRESENT_TIMING` (requires `features.presentTiming`) and `SwapChainInterface::GetPresentTimings`: per tracked presentation the time its first pixel left for the display, in `GetCalibratedTimestamps`' CPU clock, and the refresh cycle. VK: `VK_EXT_present_timing` + `VK_KHR_present_id2` + `VK_KHR_calibrated_timestamps`, the first-pixel-out stage calibrated to the CPU clock; D3D12: DXGI frame statistics by present count; others unsupported | `presentId` goes in and nothing comes back, so a frame loop cannot pace by the time frames are shown; no target time (D3D12 has none, NVIDIA supports relative only) and no pacing policy (Extensions) |
+None on master: NRI v192 (cb3ab322) is built unmodified. `next` has its own set, listed in its copy of this
+file. Patches of earlier releases (up to 192.0.0-beta.2) are in git log and `docs/upstream.md`. What
+follows is for `next`.
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a
@@ -417,15 +403,13 @@ are patches dropped when upstream took the fix (git log, `docs/upstream.md`).
 - **A comment is knowledge, not a patch.** A wrong upstream header comment is recorded here and in
   the binding's docs (Streamer ring under Extensions). A wrong comment in one of our own patches is
   fixed in the patch (0001's order rule, under D3D12 and the Agility SDK).
-- Patch 0007 inserts three lines at `CMakeLists.txt:126`; upstream line numbers past that are three
-  lower than the patched tree's.
 
 ---
 
 ## Decisions
 
 - **Pure managed, no C++ of our own.** NRI has no prebuilt releases; the library is built from the
-  submodule, and the repo's native content is the patch set.
+  submodule, unmodified on master.
 - **L0 in C++ mode, not C mode.** C mode (`NRI_FORCE_C`) erases every enum to an integer typedef
   (`byte`/`ushort` fields, `Result` as `sbyte`); fixing it would be ~95 hand remaps, the
   silent-layout-corruption class of edit. C++ mode keeps `enum class Format : byte` and typed

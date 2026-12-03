@@ -164,6 +164,12 @@ foreach ($p in $patches) {
 }
 $patchHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($patchHashInput.ToString()))).Substring(0, 16)
 
+# No patches means nri/ is built exactly as pinned: a tree with changes left in it (patches of an earlier
+# checkout or another branch) would be built and labelled as the tag.
+if ($patches.Count -eq 0) {
+    $changed = @(git -C $nri status --porcelain | Where-Object { $_ -notmatch 'Include/NRIAgilitySDK\.h$' })
+    if ($changed) { throw "nri/ has changes and patches/ is empty; reset it (git -C nri checkout -- . ; git -C nri clean -fdq):`n$($changed -join "`n")" }
+}
 Write-Host "==> patches: $($patches.Count)"
 foreach ($p in $patches) {
     git -C $nri apply --check --reverse -C0 $p.FullName 2>$null  # -C0: a later patch may change a line within this one's context
@@ -271,10 +277,11 @@ if ($targetLinux -and -not $env:CXX -and (Get-Command clang++ -ErrorAction Silen
 # written against. The architecture is pinned so a pwsh running under Rosetta, or a universal
 # default, cannot produce anything but an arm64 library for an arm64 RID.
 if ($targetMac) { $cmakeArgs += "-DCMAKE_OSX_ARCHITECTURES=$(if ($targetArm64) { 'arm64' } else { 'x86_64' })" }
-# The loader is loaded at runtime like everywhere else (patch 0007), never linked: a library that
-# links Homebrew's loader by absolute path does not load on a Mac without it. The deployment
+# NRI links the Vulkan loader on Apple (find_package(Vulkan REQUIRED), PR 134) but loads it at runtime
+# like everywhere else, and a library that links Homebrew's loader by absolute path does not load on a
+# Mac without it. So the find is answered here: the "loader" is libSystem, which everything links. The deployment
 # target is .NET 11's oldest macOS (15); MoltenVK asks for 12, NRI pins nothing (AGENTS.md: Decisions).
-if ($targetMac) { $cmakeArgs += @("-DNRI_ENABLE_VULKAN_LOADER_LINKING=OFF", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0") }
+if ($targetMac) { $cmakeArgs += @("-DVulkan_LIBRARY:STRING=-lSystem", "-DVulkan_INCLUDE_DIR=$(& $fwd $nri)", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0") }
 if (-not $targetWindows -or $Generator) { $cmakeArgs += "-DCMAKE_BUILD_TYPE=$Configuration" }  # single-config generators
 $cmakeArgs += @(
     "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(& $fwd $binRoot)"      # NRI defaults these to nri/_Bin
@@ -381,9 +388,9 @@ if ($targetWindows) {
     }
 }
 # macOS: NRI's CMakeLists would link the Vulkan loader into the library on Apple by the absolute
-# install name of whatever loader the build machine had (AGENTS.md: MoltenVK and the paravirtual Mac); patch 0007 turns that off
+# install name of whatever loader the build machine had (AGENTS.md: MoltenVK and the paravirtual Mac); the find is answered above
 # and the loader is dlopened at device creation as on Linux. So the library may link nothing but
-# the system: a loader link means the option was lost, MoltenVK linked directly would bypass the
+# the system: a loader link means the flag was lost, MoltenVK linked directly would bypass the
 # loader and with it the validation layer. The minimum macOS version stamped into the library is
 # the deployment target above.
 if ($targetMac) {

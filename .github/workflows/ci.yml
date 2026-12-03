@@ -70,8 +70,6 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
   VULKAN_SDK_VERSION: "1.4.363.0"   # tools/ci/fetch-vulkan-layer.sh; the layer must know every struct NRI's 1.4.365 headers chain
-  MESA_WIN_VERSION: "26.2.6"        # tools/ci/fetch-vulkan-windows.ps1: lavapipe for the Windows leg (mesa-dist-win)
-  MESA_WIN_SHA256: "B2E00615FEABA45942343C265CC8C5F576142CA682C1AC6661922D4B72492877"
 
 jobs:
   # full | skip per platform, and the payload cache key; the reasoning is in the run summary.
@@ -172,44 +170,9 @@ jobs:
         shell: pwsh
         run: ./tools/ci/apply-patches.ps1
 
-      # Vulkan on Windows (owner, 2026-11-06): the runner has no Vulkan driver, so the loader and the
-      # validation layer come from the Vulkan SDK of VULKAN_SDK_VERSION and the device is Mesa's
-      # lavapipe (tools/ci/fetch-vulkan-windows.ps1), cached per version pair. The tests then run both
-      # backends here: D3D12 on WARP, Vulkan on lavapipe.
-      - name: Cache Vulkan for Windows
-        if: needs.gate.outputs.win == 'full'
-        id: vkwin
-        uses: actions/cache@v4
-        with:
-          path: _tools/vk-win
-          key: vk-win-${{ env.VULKAN_SDK_VERSION }}-mesa-${{ env.MESA_WIN_VERSION }}
-
-      - name: Fetch Vulkan for Windows
-        if: needs.gate.outputs.win == 'full' && steps.vkwin.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: ./tools/ci/fetch-vulkan-windows.ps1 -Dest _tools/vk-win
-
-      # The runner's processes are elevated, and an elevated process's Vulkan loader ignores
-      # VK_DRIVER_FILES and VK_ADD_LAYER_PATH (a loader security rule): with only those, the first run
-      # skipped every Vulkan case. So lavapipe and the layer are registered as an installer would,
-      # under HKLM\SOFTWARE\Khronos\Vulkan (Drivers, ExplicitLayers); the variables stay for a
-      # non-elevated process. The loader directory goes on PATH (NRI loads vulkan-1.dll by name).
-      - name: Put Vulkan for Windows in place
-        if: needs.gate.outputs.win == 'full'
-        shell: pwsh
-        run: |
-          $vk = Join-Path $env:GITHUB_WORKSPACE '_tools\vk-win'
-          $icd = Join-Path $vk 'lvp\lvp_icd.x86_64.json'
-          $layer = Join-Path $vk 'layers\VkLayer_khronos_validation.json'
-          foreach ($entry in @(@{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'; Json = $icd }, @{ Key = 'HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers'; Json = $layer })) {
-            New-Item -Path $entry.Key -Force | Out-Null
-            New-ItemProperty -Path $entry.Key -Name $entry.Json -PropertyType DWord -Value 0 -Force | Out-Null
-            Get-Item $entry.Key | Select-Object -ExpandProperty Property | ForEach-Object { "$($entry.Key): $_" }
-          }
-          Join-Path $vk 'bin' | Add-Content -Path $env:GITHUB_PATH
-          "VK_ADD_LAYER_PATH=$(Join-Path $vk 'layers')" | Add-Content -Path $env:GITHUB_ENV
-          "VK_DRIVER_FILES=$icd" | Add-Content -Path $env:GITHUB_ENV
-
+      # The Windows runner has no Vulkan driver, so Vulkan skips here and D3D12 runs on WARP. lavapipe on
+      # Windows needs a patched NRI (AGENTS.md: Lavapipe), and no patch ships (AGENTS.md: Rules); Vulkan
+      # is tested on lavapipe by linux-x64 and on hardware locally.
       - uses: actions/setup-dotnet@v4
         if: needs.gate.outputs.win == 'full'
         with:
@@ -239,7 +202,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.linux != 'skip'
     # Pinned: ubuntu-latest becomes Ubuntu 26 from 2026-10-19, whose loader is 1.4. The suite is
-    # measured on 24.04's stock 1.3 loader, the pairing patches/0004 exists for (AGENTS.md: Vulkan
+    # measured on 24.04's stock 1.3 loader, the pairing NRI's version cap exists for (AGENTS.md: Vulkan
     # loader and validation layers). Moving is a decision, not an image update.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -317,7 +280,7 @@ jobs:
       # The Khronos validation layer that matches NRI's Vulkan headers. Ubuntu's package is 1.3.275
       # and reports every 1.4-era struct NRI chains as an ERROR; LunarG's apt packages stop at
       # 1.4.313. tools/ci/fetch-vulkan-layer.sh takes the layer out of the SDK tarball. The loader
-      # stays the distribution's 1.3 one on purpose: patches/0004 is for exactly that pairing.
+      # stays the distribution's 1.3 one on purpose: NRI's version cap is for exactly that pairing.
       - name: Cache Khronos validation layer
         if: needs.gate.outputs.linux == 'full'
         id: vvl
@@ -431,7 +394,7 @@ jobs:
       # vulkan-tools only for the vulkaninfo summary below. NRI's Metal backend is off
       # (build-native.ps1), so Xcode's Metal toolchain is not needed, and the native build itself
       # needs only Ninja: the Vulkan headers come through NRI's FetchContent and the loader is not
-      # linked (patches/0007).
+      # linked (build-native.ps1).
       - name: Install system packages
         if: needs.gate.outputs.osx == 'full'
         run: brew install molten-vk vulkan-loader vulkan-validationlayers vulkan-tools
