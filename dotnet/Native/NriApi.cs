@@ -43,6 +43,10 @@ public static unsafe partial class NriApi
 
     [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
     [return: NativeTypeName("nri::Result")]
+    public static extern Result nriSetD3D12AgilitySdkPath([NativeTypeName("const char *")] sbyte* d3d12AgilitySdkPath);
+
+    [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
+    [return: NativeTypeName("nri::Result")]
     public static extern Result nriCreateDevice([NativeTypeName("const DeviceCreationDesc &")] DeviceCreationDesc* deviceCreationDesc, [NativeTypeName("Device *&")] Device** device);
 
     [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]

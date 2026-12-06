@@ -30,10 +30,11 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
     private const string ChildVariable = "SHARPNRI_TEST_CHILD";
     private const string GbvOn = "d3d12-gbv-on";
     private const string GbvOff = "d3d12-gbv-off";
+    private const string GbvOnThenOff = "d3d12-gbv-on-then-off";
     private const int ThreadCount = 64; // [numthreads(64, 1, 1)] in GpuValidation.hlsl
 
     /// <summary>Why the device has no debug layer (no ID3D12InfoQueue), or null when it has one.</summary>
-    private static string? NoDebugLayer(NriDevice device)
+    internal static string? NoDebugLayer(NriDevice device)
     {
         System.Runtime.InteropServices.Marshal.AddRef(device.GetNativeObject()); // released by the Vortice wrapper's Dispose
         using var d3d = new V12.ID3D12Device(device.GetNativeObject());
@@ -109,10 +110,32 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
         Assert.All(onErrors, l => Assert.Contains("[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor accessed", l, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// GPU-based validation follows each device's request, not the first one's (patch 0054): in one
+    /// process a device with it on is created and destroyed, then the same dispatch runs on a device
+    /// with it off and must draw no [938]. NRI called SetEnableGPUBasedValidation(true) for a device
+    /// that asked and nothing for one that did not, and the setting is process-global, so every later
+    /// device was instrumented: slower shaders, and pipelines that miss a cache made without it.
+    /// </summary>
+    [Fact]
+    public void GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
+
+        var lines = RunChild(GbvOnThenOff);
+        var skip = lines.FirstOrDefault(l => l.StartsWith("SKIP ", StringComparison.Ordinal));
+        Assert.SkipWhen(skip is not null, skip?[5..] ?? "");
+
+        foreach (var line in lines.Where(l => l.StartsWith("RESULT ", StringComparison.Ordinal))) Record(line);
+        var errors = lines.Where(l => l.StartsWith("ERROR ", StringComparison.Ordinal)).ToList();
+        Assert.True(errors.Count == 0, "GPU-based validation off for the second device, yet: " + string.Join(" | ", errors));
+    }
+
     // ---------------------------------------------------------------- what the debug layer refuses in barriers and recording
 
     private static AccessLayoutStage Triple(AccessBits access, Layout layout, StageBits stages) => new() { access = access, layout = layout, stages = stages };
     private static readonly AccessLayoutStage ShaderRead = Triple(AccessBits.SHADER_RESOURCE, Layout.SHADER_RESOURCE, StageBits.ALL_SHADERS);
+    private static readonly AccessLayoutStage StorageCompute = Triple(AccessBits.SHADER_RESOURCE_STORAGE, Layout.SHADER_RESOURCE_STORAGE, StageBits.COMPUTE_SHADER);
 
     /// <summary>The six texture barriers measured against message 1331 (AGENTS.md: Barriers), by name.</summary>
     private static readonly Dictionary<string, (AccessLayoutStage Before, AccessLayoutStage After)> NoAccessBarriers = new()
@@ -123,6 +146,10 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
         ["after NONE access, SHADER_RESOURCE layout, NONE stages"] = (TextureCopyDestination, Triple(AccessBits.NONE, Layout.SHADER_RESOURCE, StageBits.NONE)),
         ["before NONE access, GENERAL layout, COPY stages; GENERAL after"] = (Triple(AccessBits.NONE, Layout.GENERAL, StageBits.COPY), Triple(AccessBits.SHADER_RESOURCE, Layout.GENERAL, StageBits.ALL_SHADERS)),
         ["before NONE access, SHADER_RESOURCE layout, ALL_SHADERS stages; SHADER_RESOURCE after"] = (Triple(AccessBits.NONE, Layout.SHADER_RESOURCE, StageBits.ALL_SHADERS), ShaderRead),
+        ["before NONE access, SHADER_RESOURCE_STORAGE layout, CLEAR_STORAGE stages; storage after"] = (Triple(AccessBits.NONE, Layout.SHADER_RESOURCE_STORAGE, StageBits.CLEAR_STORAGE), StorageCompute),
+        ["after NONE access, SHADER_RESOURCE_STORAGE layout, CLEAR_STORAGE stages"] = (StorageCompute, Triple(AccessBits.NONE, Layout.SHADER_RESOURCE_STORAGE, StageBits.CLEAR_STORAGE)),
+        ["before NONE access, GENERAL layout, CLEAR_STORAGE stages; GENERAL after"] = (Triple(AccessBits.NONE, Layout.GENERAL, StageBits.CLEAR_STORAGE), Triple(AccessBits.SHADER_RESOURCE, Layout.GENERAL, StageBits.ALL_SHADERS)),
+        ["before NONE access, UNDEFINED layout, CLEAR_STORAGE stages; storage after"] = (Triple(AccessBits.NONE, Layout.UNDEFINED, StageBits.CLEAR_STORAGE), StorageCompute),
     };
 
     public static TheoryData<Backend, string> NoAccessBarrierCases
@@ -170,7 +197,7 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
         using var texture = device.CreateCommittedTexture(MemoryLocation.DEVICE, new TextureDesc
         {
             type = TextureType.TEXTURE_2D,
-            usage = TextureUsageBits.SHADER_RESOURCE,
+            usage = TextureUsageBits.SHADER_RESOURCE | TextureUsageBits.SHADER_RESOURCE_STORAGE,
             format = Format.RGBA8_UNORM,
             width = 4,
             height = 4,
@@ -357,11 +384,11 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
     internal static void RunChildIfAsked()
     {
         var name = Environment.GetEnvironmentVariable(ChildVariable);
-        if (name is not (GbvOn or GbvOff)) return;
+        if (name is not (GbvOn or GbvOff or GbvOnThenOff)) return;
         int code;
         try
         {
-            code = Child(name == GbvOn);
+            code = Child(name == GbvOn, validatedDeviceFirst: name == GbvOnThenOff);
         }
         catch (Exception e)
         {
@@ -372,10 +399,21 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
         Environment.Exit(code);
     }
 
-    private static int Child(bool gpuBasedValidation)
+    private static int Child(bool gpuBasedValidation, bool validatedDeviceFirst = false)
     {
         var messages = new List<NriMessage>();
         var adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12);
+        if (validatedDeviceFirst)
+        {
+            using var first = NriDevice.Create(new NriDeviceOptions
+            {
+                GraphicsApi = GraphicsAPI.D3D12,
+                Adapter = adapter,
+                EnableGraphicsApiValidation = true,
+                EnableD3D12GpuBasedValidation = true,
+            });
+            Console.WriteLine("RESULT a device with GPU-based validation created and destroyed first");
+        }
         using var device = NriDevice.Create(new NriDeviceOptions
         {
             GraphicsApi = GraphicsAPI.D3D12,

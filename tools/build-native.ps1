@@ -150,8 +150,16 @@ if ($nriCmake -notmatch 'NRI_AGILITY_SDK_VERSION_MAJOR\s+"(\d+)"' ) { throw "NRI
 $agilityMajor = $Matches[1]
 if ($nriCmake -notmatch 'NRI_AGILITY_SDK_VERSION_MINOR\s+"(\d+)"' ) { throw "NRI_AGILITY_SDK_VERSION_MINOR not found in nri/CMakeLists.txt" }
 $nriAgility = "1.$agilityMajor.$($Matches[1])"
+# "next" may build a later Agility SDK than NRI pins, through NRI's own cache variables, when the props
+# say so (AgilitySdkOverridesNri): a runtime fix NRI main has not taken yet. Never on master.
+$agilityCmakeArgs = @()
 if ($nriAgility -ne $agilityVersion) {
-    throw "nri/CMakeLists.txt pins the Agility SDK $nriAgility but Directory.Build.props has AgilitySdkVersion ${agilityVersion}: set it to $nriAgility"
+    if ($props -notmatch '<AgilitySdkOverridesNri>\s*true\s*</AgilitySdkOverridesNri>') {
+        throw "nri/CMakeLists.txt pins the Agility SDK $nriAgility but Directory.Build.props has AgilitySdkVersion ${agilityVersion}: set it to $nriAgility"
+    }
+    if ($agilityVersion -notmatch '^1\.(\d+)\.(\d+)$') { throw "AgilitySdkVersion $agilityVersion is not 1.<major>.<minor>" }
+    $agilityCmakeArgs = @("-DNRI_AGILITY_SDK_VERSION_MAJOR=$($Matches[1])", "-DNRI_AGILITY_SDK_VERSION_MINOR=$($Matches[2])")
+    Write-Host "==> Agility SDK $agilityVersion instead of NRI's $nriAgility (AgilitySdkOverridesNri)"
 }
 
 # ------------------------------------------------------------------------------------------ 2. patches
@@ -254,7 +262,7 @@ $optString = (@($opt.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" 
 # NRI_VERSION alone does not identify the sources: NRI's main moves its dependency pins (VMA, D3D12MA)
 # without bumping it, and the "next" branch builds such commits (AGENTS.md: Branches).
 $nriCommit = (git -C $nri rev-parse HEAD 2>$null) -join ""
-$depsKey = "nri=$NriVersion;commit=$nriCommit;patches=$patchHash;rid=$Rid;$optString$(if ($dlssDir) { ";ngx=$dlssDir" })"
+$depsKey = "nri=$NriVersion;commit=$nriCommit;patches=$patchHash;agility=$agilityVersion;rid=$Rid;$optString$(if ($dlssDir) { ";ngx=$dlssDir" })"
 $depsMarker = Join-Path $deps ".sharpnri-deps"
 $offline = (Test-Path $depsMarker) -and ((Get-Content $depsMarker -Raw).Trim() -eq $depsKey)
 
@@ -296,6 +304,7 @@ $cmakeArgs += @(
     "-DCMAKE_PROJECT_NRI_INCLUDE=$(if ($delayLoad) { & $fwd $delayLoadFragment })"
 )
 # Only the -WithDlss build tree ever has NGX on, so this never needs clearing elsewhere.
+$cmakeArgs += $agilityCmakeArgs
 if ($dlssDir) { $cmakeArgs += "-DFETCHCONTENT_SOURCE_DIR_NGX=$(& $fwd $dlssDir)" }
 if ($crt) { $cmakeArgs += @("-DCMAKE_MSVC_RUNTIME_LIBRARY=$crt", "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW") }
 foreach ($kv in $opt.GetEnumerator()) { $cmakeArgs += "-D$($kv.Key)=$($kv.Value)" }

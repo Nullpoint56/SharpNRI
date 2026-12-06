@@ -64,9 +64,12 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with no patch, and binds
+  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with patches 0053-0056 (Patches) and binds
   main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
-  `waveLaneNum`, `instanceStepRate`, `unknownFeatures`.
+  `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, and 0056's `nriSetD3D12AgilitySdkPath`. It builds
+  the Agility SDK 1.621.0 where NRI main pins 1.620.2 (`AgilitySdkOverridesNri` in `Directory.Build.props`,
+  NRI's own cache variables, no patch; owner, 2026-12-07): 1.621 fixes the debug layer's GPU-based
+  validation removing the device once a ray tracing pipeline is bound (NVIDIA; microsoft/DirectX-Specs #291).
 - **Local feed.** The engine takes packages built from `next` on the owner's machine, never from
   NuGet.org or CI: no release, no tag, win-x64 only. `pwsh tools/pack-local.ps1` builds, tests and packs
   `192.0.0-next.N`, a new number every time (NuGet keeps a version once restored), into a folder the
@@ -141,7 +144,8 @@ free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v1
 the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
 (58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 047da12a (on `next`): 242 function
-pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK` and `CreateSwapChainD3D12`.
+pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK` and `CreateSwapChainD3D12`;
+`next` with 0056: 20 flat exports (`nriSetD3D12AgilitySdkPath`).
 
 ---
 
@@ -390,8 +394,16 @@ for after the release.
 
 ## Patches
 
-None on `next` (NRI main 9880826b: it carries every bug fix and feature patch we had) and none on master. Patches of earlier releases (up to 192.0.0-beta.2) are
+None on master. On `next`, against NRI main 9880826b, each with its test (red without it, measured) and
+its report text in `docs/upstream.md`; none filed yet. Patches of earlier releases (up to 192.0.0-beta.2) are
 in git log and `docs/upstream.md`.
+
+| Patch | Kind | What | Test |
+|---|---|---|---|
+| 0053 | bug | D3D12: a global or buffer barrier side with stages and access `NONE` gets `COMMON` access instead of `NO_ACCESS`; a side whose stages include `CLEAR_STORAGE` gets `SYNC_ALL`; a global barrier with `COMMON` before gets `COMMON` after (oddities: Barriers) | `ExecutionDependencyTests`, `D3D12DebugLayerTests.A_texture_barrier_whose_side_has_no_access_records_on_both_backends` |
+| 0054 | bug | D3D12: `SetEnableGPUBasedValidation` follows each device's request, not only `true` (oddities: D3D12 and the Agility SDK) | `D3D12DebugLayerTests.GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it` |
+| 0055 | bug | D3D12: `nriCreateDevice` with an Agility path and no adapter applies the path before its enumeration; `InitializeFromGlobalState`'s `INVALID_REDIST` in a process with no D3D12 use yet means nothing to preserve | `AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime` |
+| 0056 | feature | `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an enumeration; `NriAdapter.Enumerate` calls it | the same test, its enumerate-first child |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

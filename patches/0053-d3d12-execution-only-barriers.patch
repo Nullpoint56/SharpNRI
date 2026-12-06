@@ -1,0 +1,80 @@
+D3D12: global and buffer barrier sides with stages and no access keep their execution dependency.
+
+A side with "AccessBits::NONE" and stages, the execution dependency a write after a read needs, became
+"D3D12_BARRIER_ACCESS_NO_ACCESS" with the stages' sync. "NO_ACCESS" means the resource is not accessed
+on that side in the same "ExecuteCommandLists" scope: the debug layer refuses it with the clear's sync
+([1331] "SyncAfter bits D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW are incompatible with AccessAfter
+bits D3D12_BARRIER_ACCESS_NO_ACCESS", then "Close" fails), a buffer barrier makes the buffer inaccessible
+to the copy after it ([1332]), and a driver may drop the ordering (NVIDIA ran a clear while an earlier
+pass still sampled the memory, with no debug-layer message). Such a side now gets conservative "COMMON"
+access, as texture sides already do since 48a14c3, with three rules the debug layer enforces:
+- "COMMON" is incompatible with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW" (texture sides included), so a side
+  without accesses whose stages include "CLEAR_STORAGE" gets "SYNC_ALL";
+- a global barrier with "COMMON" before must have "COMMON" after;
+- "UNORDERED_ACCESS" instead would be refused with "SYNC_COPY" and with the "COMMON" texture layout.
+
+Measured on NRI main 9880826b (RTX 4070 SUPER, Agility 1.620 and 1.621, 2026-12-07): every single stage
+on either side of an execution-only global and buffer barrier, mixed with a real access on the other
+side, texture sides with "CLEAR_STORAGE" stages, and a dispatch reading a buffer, the barrier, then a
+clear or a copy of that buffer: the errors above without the fix, all clean and in order with it.
+
+diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
+index 0946959d..5547f15d 100644
+--- a/Source/D3D12/CommandBufferD3D12.hpp
++++ b/Source/D3D12/CommandBufferD3D12.hpp
+@@ -130,6 +130,10 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
+     if (stageBits == StageBits::NONE)
+         return D3D12_BARRIER_SYNC_NONE;
+ 
++    // A side without accesses gets conservative "COMMON" access, which is incompatible with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW"
++    if (accessBits == AccessBits::NONE && (stageBits & StageBits::CLEAR_STORAGE))
++        return D3D12_BARRIER_SYNC_ALL;
++
+     // Gather bits
+     D3D12_BARRIER_SYNC flags = D3D12_BARRIER_SYNC_NONE; // = 0
+ 
+@@ -279,6 +283,14 @@ static inline D3D12_BARRIER_ACCESS GetTextureBarrierAccessFlags(const AccessLayo
+     return GetBarrierAccessFlags(state.access);
+ }
+ 
++static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state) {
++    // "NO_ACCESS" means "not accessed" and is incompatible with most sync values, preserve execution dependencies by using conservative access instead
++    if (state.access == AccessBits::NONE && state.stages != StageBits::NONE)
++        return D3D12_BARRIER_ACCESS_COMMON;
++
++    return GetBarrierAccessFlags(state.access);
++}
++
+ constexpr std::array<D3D12_BARRIER_LAYOUT, (size_t)Layout::MAX_NUM> g_BarrierLayouts = {
+     D3D12_BARRIER_LAYOUT_UNDEFINED,           // UNDEFINED
+     D3D12_BARRIER_LAYOUT_COMMON,              // GENERAL
+@@ -2680,8 +2692,16 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                 out = {};
+                 out.SyncBefore = GetGlobalBarrierSyncFlags(in.before.stages, in.before.access);
+                 out.SyncAfter = GetGlobalBarrierSyncFlags(in.after.stages, in.after.access);
+-                out.AccessBefore = GetBarrierAccessFlags(in.before.access);
+-                out.AccessAfter = GetBarrierAccessFlags(in.after.access);
++                out.AccessBefore = GetBarrierAccessFlags(in.before);
++                out.AccessAfter = GetBarrierAccessFlags(in.after);
++
++                // Global barriers require "COMMON" access after "COMMON" access, which is incompatible with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW"
++                if (out.AccessBefore == D3D12_BARRIER_ACCESS_COMMON && out.SyncAfter != D3D12_BARRIER_SYNC_NONE) {
++                    out.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
++
++                    if (out.SyncAfter & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW)
++                        out.SyncAfter = D3D12_BARRIER_SYNC_ALL;
++                }
+             }
+         }
+ 
+@@ -2718,8 +2738,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                 out = {};
+                 out.SyncBefore = GetBarrierSyncFlags(in.before.stages, in.before.access);
+                 out.SyncAfter = GetBarrierSyncFlags(in.after.stages, in.after.access);
+-                out.AccessBefore = GetBarrierAccessFlags(in.before.access);
+-                out.AccessAfter = GetBarrierAccessFlags(in.after.access);
++                out.AccessBefore = GetBarrierAccessFlags(in.before);
++                out.AccessAfter = GetBarrierAccessFlags(in.after);
+                 out.pResource = buffer;
+                 out.Offset = 0;
+                 out.Size = UINT64_MAX;

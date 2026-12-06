@@ -130,10 +130,21 @@ public sealed class NriTestDevice : IDisposable
     public static bool IsAvailable(GraphicsAPI api) => Unavailable(api) is null;
 
     /// <summary>The adapter a device on <paramref name="api"/> is created on, or null for NONE or when none supports it.</summary>
-    public static NriAdapter? AdapterFor(GraphicsAPI api)
+    public static NriAdapter? AdapterFor(GraphicsAPI api) => api == GraphicsAPI.NONE ? null : Pick(api, AdaptersFor(api));
+
+    /// <summary>
+    /// <see cref="AdapterFor(GraphicsAPI)"/> from an enumeration of its own (not cached) that selects
+    /// the D3D12 runtime as <paramref name="d3d12AgilitySdkPath"/> says
+    /// (<see cref="NriAdapter.Enumerate(GraphicsAPI, string)"/>): <c>""</c> keeps the process's
+    /// runtime, for a device on the inbox runtime, which an enumeration selecting the Agility SDK
+    /// would make unreachable.
+    /// </summary>
+    public static NriAdapter? AdapterFor(GraphicsAPI api, string? d3d12AgilitySdkPath) =>
+        api == GraphicsAPI.NONE ? null : Pick(api, NriAdapter.Enumerate(api, d3d12AgilitySdkPath));
+
+    private static NriAdapter? Pick(GraphicsAPI api, IReadOnlyList<NriAdapter> adapters)
     {
-        if (api == GraphicsAPI.NONE) return null;
-        var candidates = AdaptersFor(api).Where(a => a.Supports(api)).ToList();
+        var candidates = adapters.Where(a => a.Supports(api)).ToList();
         if (candidates.Count == 0) return null;
         if (PreferSoftware && candidates.FirstOrDefault(a => a.IsSoftware) is { } software) return software;
         return candidates.FirstOrDefault(a => !a.IsSoftware) ?? candidates[0];

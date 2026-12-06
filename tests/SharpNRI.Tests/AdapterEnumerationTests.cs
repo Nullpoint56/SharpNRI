@@ -28,6 +28,8 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
     private const string ChildAll = "adapters-all";
     private const string ChildLoader = "adapters-vk-loader";
     private const string ChildTestingProbe = "adapters-testing-vk-probe";
+    private const string ChildD3D12NoAdapter = "adapters-d3d12-agility-no-adapter";
+    private const string ChildD3D12EnumerateFirst = "adapters-d3d12-agility-enumerate-first";
     private static readonly string[] D3DModules = ["d3d12.dll", "dxgi.dll", "D3D12Core.dll"];
 
     /// <summary>
@@ -86,6 +88,29 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
         var modules = probe.Single(l => l.StartsWith("RESULT modules after the Vulkan probe: ", StringComparison.Ordinal))["RESULT modules after the Vulkan probe: ".Length..].Split(", ");
         Assert.DoesNotContain("d3d12.dll", modules, StringComparer.OrdinalIgnoreCase);
         Assert.DoesNotContain("D3D12Core.dll", modules, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A process that uses the Agility SDK loads one D3D12 runtime, the SDK's D3D12Core.dll, whether
+    /// NRI enumerates the adapters itself (a D3D12 device created with no adapter, patch 0055) or the
+    /// application enumerates first (NriAdapter.Enumerate selects the SDK through
+    /// nriSetD3D12AgilitySdkPath, patch 0056). Before, the enumeration's D3D12 probes loaded the
+    /// system's D3D12Core.dll first and the device then loaded the SDK's beside it: overlays and
+    /// capture tools that hook the first runtime miss the one the device runs on.
+    /// </summary>
+    [Fact]
+    public void A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
+        Assert.SkipWhen(NriDevice.DefaultAgilitySdkPath is null, $"no AgilitySDK{Path.DirectorySeparatorChar}D3D12Core.dll beside the tests (build-native.ps1 stages it)");
+        foreach (var name in new[] { ChildD3D12NoAdapter, ChildD3D12EnumerateFirst })
+        {
+            var lines = RunChild(name);
+            var cores = lines.Single(l => l.StartsWith("RESULT D3D12Core.dll: ", StringComparison.Ordinal))["RESULT D3D12Core.dll: ".Length..].Split(" | ");
+            GpuWork.Record($"{name}: {string.Join(" | ", cores)}");
+            Assert.True(cores.Length == 1, $"{name}: {cores.Length} D3D12 runtimes loaded: {string.Join(" | ", cores)}");
+            Assert.StartsWith(NriDevice.DefaultAgilitySdkPath!, cores[0], StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Theory]
@@ -189,11 +214,19 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
     internal static void RunChildIfAsked()
     {
         var name = Environment.GetEnvironmentVariable(ChildVariable);
-        if (name is not (ChildVulkanOnly or ChildAll or ChildLoader or ChildTestingProbe)) return;
+        if (name is not (ChildVulkanOnly or ChildAll or ChildLoader or ChildTestingProbe or ChildD3D12NoAdapter or ChildD3D12EnumerateFirst)) return;
         int code;
         try
         {
-            code = name switch { ChildVulkanOnly => VulkanOnly(), ChildAll => All(), ChildTestingProbe => TestingProbe(), _ => LoaderOnly() };
+            code = name switch
+            {
+                ChildVulkanOnly => VulkanOnly(),
+                ChildAll => All(),
+                ChildTestingProbe => TestingProbe(),
+                ChildD3D12NoAdapter => D3D12OnAgility(enumerateFirst: false),
+                ChildD3D12EnumerateFirst => D3D12OnAgility(enumerateFirst: true),
+                _ => LoaderOnly(),
+            };
         }
         catch (Exception e)
         {
@@ -268,6 +301,26 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
         Console.WriteLine($"RESULT unfiltered enumeration: {first.Count} adapter(s), first call {first.Milliseconds:0.0} ms, second {second.Milliseconds:0.0} ms");
         Console.WriteLine($"RESULT modules after the unfiltered enumeration: {LoadedD3DModules()}");
         return 0;
+    }
+
+    /// <summary>A D3D12 device on the default Agility SDK, with no adapter or with the first one an enumeration of D3D12 lists; prints the D3D12Core.dll files loaded.</summary>
+    private static int D3D12OnAgility(bool enumerateFirst)
+    {
+        var adapter = enumerateFirst ? NriAdapter.Enumerate(GraphicsAPI.D3D12).First(a => a.Supports(GraphicsAPI.D3D12) && !a.IsSoftware) : null;
+        var messages = new List<NriMessage>();
+        using (var device = NriDevice.Create(new NriDeviceOptions
+        {
+            GraphicsApi = GraphicsAPI.D3D12,
+            Adapter = adapter,
+            MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
+        }))
+        {
+            using var process = Process.GetCurrentProcess();
+            var cores = process.Modules.Cast<ProcessModule>().Where(m => m.ModuleName.Equals("D3D12Core.dll", StringComparison.OrdinalIgnoreCase)).Select(m => m.FileName);
+            Console.WriteLine($"RESULT D3D12Core.dll: {string.Join(" | ", cores)}");
+        }
+        foreach (var m in messages.Where(m => m.IsError)) Console.WriteLine("FAIL NRI error: " + m.Text);
+        return messages.Any(m => m.IsError) ? 1 : 0;
     }
 
     [StructLayout(LayoutKind.Sequential)]

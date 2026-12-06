@@ -194,7 +194,7 @@ public sealed unsafe partial class RenderDocTests(ITestOutputHelper output)
         using var device = NriDevice.Create(new NriDeviceOptions
         {
             GraphicsApi = GraphicsAPI.D3D12,
-            Adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12),
+            Adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12, agility ? null : ""), // "": the enumeration must not select the Agility SDK either
             EnableNriValidation = true,
             EnableGraphicsApiValidation = false,
             D3D12AgilitySdkPath = agility ? null : "",

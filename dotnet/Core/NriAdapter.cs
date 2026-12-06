@@ -70,10 +70,37 @@ public sealed class NriAdapter
     /// APIs' bits in <see cref="SupportedGraphicsApis"/> (plus <c>NONE</c>), so it cannot be handed
     /// to another API's device creation. For D3D11/D3D12 the desc comes from DXGI (queue counts a
     /// fixed 4 per type, DXGI's memory sizes); the unfiltered enumeration gives an adapter the
-    /// Vulkan pass also lists the Vulkan pass's desc.
+    /// Vulkan pass also lists the Vulkan pass's desc. When the D3D12 pass runs, the Agility SDK that
+    /// <see cref="NriDevice.Create"/> would use by default (<see cref="NriDevice.DefaultAgilitySdkPath"/>)
+    /// is selected first; see <see cref="Enumerate(GraphicsAPI, string)"/>.
     /// </summary>
-    public static unsafe IReadOnlyList<NriAdapter> Enumerate(GraphicsAPI graphicsApis)
+    public static IReadOnlyList<NriAdapter> Enumerate(GraphicsAPI graphicsApis) => Enumerate(graphicsApis, d3d12AgilitySdkPath: null);
+
+    /// <summary>
+    /// <see cref="Enumerate(GraphicsAPI)"/>, selecting the D3D12 runtime first when the D3D12 pass
+    /// runs: <paramref name="d3d12AgilitySdkPath"/> as <see cref="NriDeviceOptions.D3D12AgilitySdkPath"/>
+    /// takes it (null: the <c>AgilitySDK</c> directory beside the application when present; <c>""</c>:
+    /// none, the process keeps the runtime it has; otherwise that directory), applied to the process
+    /// through <c>nriSetD3D12AgilitySdkPath</c>. Without it the D3D12 probes load the system's
+    /// <c>D3D12Core.dll</c>, which stays loaded beside the SDK's once a device applies the SDK: tools
+    /// that hook the first runtime (overlays, capture tools) miss the one the device runs on. The
+    /// selection is process-wide, as the device's is; a failure is not reported here but by the
+    /// D3D12 device created with the same path. Pass <c>""</c> here as well to create a device on the
+    /// inbox runtime after enumerating.
+    /// </summary>
+    public static unsafe IReadOnlyList<NriAdapter> Enumerate(GraphicsAPI graphicsApis, string? d3d12AgilitySdkPath)
     {
+        if (graphicsApis == GraphicsAPI.ALL || (graphicsApis & GraphicsAPI.D3D12) != 0)
+        {
+            var agility = new NriDeviceOptions { GraphicsApi = GraphicsAPI.D3D12, D3D12AgilitySdkPath = d3d12AgilitySdkPath };
+            if (NriDevice.ResolveAgilitySdkPath(agility, NriDevice.DefaultAgilitySdkPath, required: false) is { } path)
+            {
+                using var native = new Utf8.Scoped(path);
+                try { _ = NriApi.nriSetD3D12AgilitySdkPath(native); }
+                catch (DllNotFoundException e) { throw NativeLibraryHint.Explain(e); } // the first call into NRI
+            }
+        }
+
         // NRI itself sees at most 32 adapters (Creation.cpp), so the buffer is never short; it
         // returns min(count, found).
         var descs = new AdapterDesc[32];

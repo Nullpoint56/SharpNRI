@@ -172,7 +172,7 @@ ref readonly DeviceDesc caps = ref device.Desc;
 | `QueueFamilies` | empty means one graphics queue. Request every family up front: NRI trims the device's queue counts to what was created, so `Video` is `UNSUPPORTED` unless `VIDEO_DECODE` / `VIDEO_ENCODE` were requested |
 | `MessageHandler` | receives NRI and validation-layer messages. A throwing handler loses that one message. An `NriException` (and `NriDeviceLostException`, `NriUnsupportedException`, `NriExternalException`) carries the last error text reported on its own thread since the binding last checked a result there: the failing call's own, or that of a refused `Cmd*` before it (those return nothing, so nothing checks them); never another thread's, and none when nothing was reported; `device.LastError` holds the device's last error text, from any thread. A Khronos layer message arrives as `[id] text`, without the layer's name for it |
 | `BreakOnError` | breaks only when a debugger is attached; otherwise errors never terminate the process. Also decides the D3D12 debug layer's own break (`SetBreakOnSeverity` for ERROR and CORRUPTION), evaluated at device creation: on only with `BreakOnError` and a debugger attached then. Otherwise a D3D12 debug-layer error arrives as an error message, `[id] text` |
-| `EnableD3D12GpuBasedValidation` | D3D12 GPU-based validation: checks descriptors and resource states while shaders run. Slow; needs `EnableGraphicsApiValidation`. Process-global and never switched off: every D3D12 device created later in the process has it |
+| `EnableD3D12GpuBasedValidation` | D3D12 GPU-based validation: checks descriptors and resource states while shaders run. Slow; needs `EnableGraphicsApiValidation`. Process-global: set for every device created with `EnableGraphicsApiValidation`, on or off as that device asks; a device created without API validation keeps whatever the process has |
 | `Allocator` | `INriAllocator` for NRI's own host allocations; `NriCountingAllocator` counts them. It must not fail: a null (a throwing allocator returns one) fails an NRI object's creation with `OUT_OF_MEMORY`, but NRI's containers allocate through it too and crash on one, device creation's first allocation among them |
 | `ForwardAllocatorToThirdParty` | also routes VMA / D3D12MA host allocations; off by default (chatty) |
 | `D3D12AgilitySdkPath` | null: the `AgilitySDK` directory beside the assembly when present (`NriDevice.DefaultAgilitySdkPath`), else inbox. `""`: force inbox |
@@ -190,6 +190,12 @@ Caveats:
   `d3d12AgilitySdkPath`); success logs `Using Agility SDK v1.620 from '...'`.
 - **Agility is process-wide.** Once applied, the inbox runtime is not reachable again in that
   process, and switching to another runtime fails while devices remain.
+- **Enumerating selects the runtime too.** `NriAdapter.Enumerate` runs D3D12 probes when the D3D12
+  pass runs; it first applies the Agility SDK `NriDevice.Create` would use (the `AgilitySDK`
+  directory beside the application, or the path given to `Enumerate(graphicsApis, d3d12AgilitySdkPath)`),
+  so the process loads one D3D12 runtime, the SDK's. A device created with no adapter does the same
+  inside NRI. For a device on the inbox runtime after an enumeration, pass `""` to the enumeration
+  as well: once the SDK is applied the inbox runtime is unreachable.
 - **Agility through your own device:** create the `ID3D12Device` from your own device factory and
   pass it to `NriDevice.CreateFromD3D12`. Works, but loses `Robustness`, `DeviceLostInfoLevel`, D3D12
   ray tracing validation and debug-layer message filtering.
@@ -213,8 +219,8 @@ Caveats:
 - **Enumerate once, for the backend you use, and pass the adapter.** An unfiltered
   `NriAdapter.Enumerate()` creates and destroys a Vulkan instance (API 1.2, every implicit layer
   loaded and unloaded), creates a DXGI factory, runs a null-device `D3D12CreateDevice` probe per
-  adapter and creates real inbox D3D12 devices for adapters Vulkan did not list, which loads
-  `D3D12Core.dll` for the rest of the process. `NriAdapter.Enumerate(GraphicsAPI.VK)` runs only
+  adapter and creates real D3D12 devices for adapters Vulkan did not list, which loads
+  `D3D12Core.dll` for the rest of the process (the Agility SDK's when one is selected, see Device creation). `NriAdapter.Enumerate(GraphicsAPI.VK)` runs only
   the Vulkan pass: measured on NVIDIA 5 ms against 69 ms warm,
   and no D3D12 runtime in the process (`NRI.dll` delay-loads `d3d12.dll` and `dxgi.dll`, so a
   Vulkan-only process loads neither through NRI; the Windows Vulkan loader loads `dxgi.dll` itself).
@@ -448,7 +454,10 @@ fence.Wait(1);
 - **A texture barrier side with access `NONE` and a defined layout, on D3D12** (NRI 48a14c3):
   with stages it is recorded with the conservative `COMMON` access and the stages' sync, so the
   dependency on those stages holds and the barrier may flush caches; with stages `NONE` it is
-  layout-only (`SYNC_NONE`, `NO_ACCESS`). A layout-only side says "nothing touched this subresource
+  layout-only (`SYNC_NONE`, `NO_ACCESS`). Global and buffer barrier sides with stages and access
+  `NONE` are recorded the same way (`COMMON` with the stages' sync; `SYNC_ALL` when the stages
+  include `CLEAR_STORAGE`, whose sync D3D12 refuses with `COMMON`), so a write after a read needs
+  only stages, as on Vulkan. A layout-only side says "nothing touched this subresource
   earlier in this submit": after an access in the same command list (an upload, say) the debug
   layer refuses it with 1417 ("has been accessed before, a barrier that specifies
   D3D12_BARRIER_SYNC_NONE as SyncBefore is invalid"). On Vulkan either side is an execution
@@ -1103,6 +1112,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 |---|---|---|
 | D3D12 under `dotnet` without `D3D12AgilitySdkPath` / an `AgilitySDK` directory | inbox runtime, `options22` warning | Device creation |
 | Agility applied once | inbox runtime unreachable for the rest of the process | Device creation |
+| Enumerating adapters before an inbox-runtime D3D12 device | the enumeration applied the Agility SDK: the device runs on it; enumerate with `""` too | Device creation |
 | `Microsoft.Direct3D.D3D12` of another version than NRI's (the release's Bound libraries) | `INVALID_SDK` on every D3D12 device; with `SharpNRI.AgilitySDK` a build error, `SHARPNRI011` | Agility SDK |
 | A stale `NRI.dll` or `SharpNRI.Descs` of another NRI version | `INVALID_SDK` at device creation naming both versions | Packages and install |
 | A direct `SharpNRI.Descs` reference of another version than `SharpNRI` depends on | only `NU1608` from NuGet; a build error, `SHARPNRI005`; `INVALID_SDK` at device creation | Packages and install |

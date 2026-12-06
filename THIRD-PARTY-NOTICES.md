@@ -23,7 +23,7 @@ NRI with no upscaler SDK compiled in. MIT throughout, plus Apache-2.0 alternativ
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | v1.4.369 | compiled into NRI (headers only; no Vulkan runtime is shipped) | Apache-2.0 OR MIT | all |
 | [NVTX](https://github.com/NVIDIA/NVTX) | v3.7.0 | compiled into NRI (header-only) | Apache-2.0 with LLVM exceptions | all |
 | [D3D12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) | commit 6009492 | compiled into NRI | MIT | Windows |
-| [DirectX 12 Agility SDK](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) headers | 1.620.2 | compiled into NRI (headers only; the runtime is not shipped) | MIT (`LICENSE-CODE.txt`) | Windows |
+| [DirectX 12 Agility SDK](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.621.0) headers | 1.621.0 | compiled into NRI (headers only; the runtime is not shipped) | MIT (`LICENSE-CODE.txt`) | Windows |
 | [NVAPI](https://github.com/NVIDIA/nvapi) | commit 51e5aae | static lib linked into NRI (no DLL; the driver provides `nvapi64.dll`) | MIT | Windows |
 | [AMD AGS](https://github.com/GPUOpen-LibrariesAndSDKs/AGS_SDK) | v6.3.1 | `amd_ags_x64.dll` (loaded at run time) | MIT | win-x64 |
 
@@ -1562,7 +1562,7 @@ SOFTWARE.
 
 ### DirectX Agility SDK: Microsoft Software License Terms
 
-`LICENSE.txt` in Microsoft's `Microsoft.Direct3D.D3D12` 1.620.2 package (the runtime; not shipped by
+`LICENSE.txt` in Microsoft's `Microsoft.Direct3D.D3D12` 1.621.0 package (the runtime; not shipped by
 SharpNRI, kept here for applications that ship it)
 
 ```text

@@ -337,7 +337,31 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   would drop the execution dependency Vulkan needs after a semaphore wait.)
   `D3D12DebugLayerTests.A_texture_barrier_whose_side_has_no_access_records_on_both_backends`: six
   shapes clean on both backends, not even a warning for `COMMON` as a before-access. NRI validation
-  does not check the rule; buffer and global barriers have no layout.
+  does not check the rule; buffer and global barriers have no layout. A texture side whose stages
+  include `CLEAR_STORAGE` was refused even so (patch 0053, below).
+- **Global and buffer barrier sides with stages and access `NONE` (D3D12; patch 0053 on `next`).** Vulkan's
+  execution dependency, all a write after a read needs. NRI main 9880826b records it as
+  `D3D12_BARRIER_ACCESS_NO_ACCESS` with the stages' sync, and `NO_ACCESS` means "not accessed in this
+  `ExecuteCommandLists` scope" (enhanced barriers specification). Measured 2026-12-07 (RTX 4070 SUPER,
+  Agility 1.620, debug layer): a buffer barrier makes the buffer unusable to the copy after it ("[1332]
+  CopyBufferRegion: ... subresource [0] is inaccessible, possibly pending an incomplete split
+  barrier"); with the clear's sync any side is refused ("[1331] SyncAfter bits
+  D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW are incompatible with AccessAfter bits
+  D3D12_BARRIER_ACCESS_NO_ACCESS", then `Close` `E_INVALIDARG`); a global barrier before a copy is
+  clean and kept its order here (a dispatch reading a buffer 4096 x 64 threads after a 4096-step
+  spin, 8 attempts, 0 words overtaken). A downstream renderer reported NVIDIA running a clear while an
+  earlier pass still sampled the memory behind such a global barrier, with no debug-layer message
+  (2026-12-05; not reproduced here). The layer's rules, measured per single stage on either side
+  (`ExecutionDependencyTests.Execution_only_global_and_buffer_barriers_record_clean`): `COMMON` is
+  accepted with every sync but `SYNC_CLEAR_UNORDERED_ACCESS_VIEW` ("incompatible with AccessAfter
+  bits D3D12_BARRIER_ACCESS_COMMON", though the specification lists `COMMON` with any sync);
+  `UNORDERED_ACCESS` is refused with `SYNC_COPY` and with the `COMMON` texture layout (`GENERAL`); a
+  global barrier with `COMMON` before must have `COMMON` after ("Global barriers must set AccessAfter
+  to D3D12_BARRIER_ACCESS_COMMON when AccessBefore is D3D12_BARRIER_ACCESS_COMMON"). Hence 0053:
+  `COMMON` for such a side, `SYNC_ALL` when its stages include `CLEAR_STORAGE` (also on texture
+  sides), and `COMMON` after `COMMON` on global barriers. `COMMON` on a buffer holding acceleration
+  structures, which the specification refuses as an after-access, recorded clean. Caller's rule
+  without 0053: name the real access on the side before a write.
 - **The limit of a layout-only side.** Stages `NONE` say the subresource was not accessed earlier in
   the same submit, and the D3D12 layer checks the list
   (`D3D12DebugLayerTests.After_an_access_in_the_same_list_only_a_before_side_without_stages_is_refused_on_D3D12`):
@@ -563,7 +587,24 @@ Measured by `DebugAidTests`.
 - `ApplyToGlobalState`, not device-from-factory, so the debug layer, DRED and AGS's
   `agsDriverExtensionsDX12_CreateDevice` see the same SDK. **Process-wide**: once applied, the
   inbox runtime is unreachable (`AgilityTests`). The adapter probe in `nriEnumerateAdapters` stays
-  on the inbox runtime on purpose.
+  on the inbox runtime on purpose upstream, and a process then holds two D3D12 runtimes (patches
+  0055 and 0056 on `next`, below).
+- **Two D3D12 runtimes in one process (patches 0055 and 0056 on `next`).** On NRI main 9880826b a
+  D3D12 device created with a path and no adapter loads `C:\WINDOWS\SYSTEM32\D3D12Core.dll` (the
+  enumeration's probes) and then the SDK's (`AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime`,
+  measured 2026-12-07); so does an application that enumerates first. Tools that hook the first
+  runtime miss the device's: a downstream renderer saw RivaTuner hook the system one (2026-12-02).
+  0055 applies the path in `nriCreateDevice` before its enumeration; 0056 adds
+  `nriSetD3D12AgilitySdkPath` for an application that enumerates first, and `NriAdapter.Enumerate`
+  calls it with the path `NriDevice.Create` would use (`""`: none). In a process where nothing D3D12
+  has run, `CreateDeviceFactory` and `ApplyToGlobalState` succeed but `InitializeFromGlobalState`
+  fails with `D3D12_ERROR_INVALID_REDIST` (0x887E0003); after any D3D12 use, even
+  `D3D12GetDebugInterface`, it succeeds (measured 2026-12-07, Agility 1.621). Upstream's apply works only
+  because the probes ran first: with a path and an adapter that did not come from a D3D12
+  enumeration, device creation fails with `INVALID_SDK`. 0055 reads that error from that call as
+  "nothing to preserve". `d3d12.dll` may not be loaded yet either (the build delay-loads it), so
+  the helper loads it for `D3D12GetInterface`. Caller's rule: a device on the inbox runtime after an
+  enumeration needs `""` for the enumeration too (`NriTestDevice.AdapterFor(api, "")`).
 - **Patch 0001's order rule: the first device the process keeps.** The comment used to say "Must be
   called before any other D3D12 entry point in this process", stricter than the truth, and Codex's
   review of NRI PR #314 reasoned from it (P1: "Apply the factory before adapter probing"). With no
@@ -607,6 +648,19 @@ Measured by `DebugAidTests`.
   only slot 0 written reports "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor
   accessed ..." only with the option; dispatch + wait 13-40 ms on, 7-10 ms off. Without
   `PARTIALLY_BOUND` the CPU-side layer reports the slot either way ([646], [1023]): no test of GBV.
+- **GPU-based validation stayed on for later devices (patch 0054 on `next`).** NRI main 9880826b calls
+  `SetEnableGPUBasedValidation(true)` for a device that asks and nothing for one that does not, so
+  every D3D12 device created later in the process ran instrumented (a downstream renderer: ~10 s
+  instead of ~0.8 s per scene test after the first validated one; pipelines missed a cache made
+  without it). Measured 2026-12-07: a device with it created and destroyed, then one without it
+  draws [938] for the never-written descriptor
+  (`D3D12DebugLayerTests.GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it`).
+  0054 sets it either way whenever API validation is on; a device without API validation keeps the
+  process's setting (D3D12 cannot turn the debug layer off).
+- **GPU-based validation removes the device once a ray tracing pipeline is bound (NVIDIA, Agility
+  1.620).** Reported downstream (2026-12-06): DEVICE_HUNG after "[1000] ... bypasses GBV inside
+  raytracing shaders"; fine on 1.619 and on AMD. Microsoft (microsoft/DirectX-Specs #291): fixed in
+  1.621. `next` builds 1.621.0 (`AgilitySdkOverridesNri`); not reproduced here.
 
 ## Vulkan loader and validation layers
 

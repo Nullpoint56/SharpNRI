@@ -1,0 +1,34 @@
+D3D12: GPU-based validation follows each device's request.
+
+"SetEnableGPUBasedValidation(true)" was called for a device created with "enableD3D12GpuBasedValidation"
+and nothing for one without it. The setting is process-global, so every D3D12 device created later in
+the process was instrumented as well: slower shaders, and pipelines that miss a cache made without it.
+The setting is now applied either way whenever "enableGraphicsAPIValidation" is set. A device created
+without API validation still keeps whatever the process has; D3D12 cannot turn the debug layer off.
+
+Measured on NRI main 9880826b (RTX 4070 SUPER, Agility 1.620, 2026-12-07): one process creates and
+destroys a device with GPU-based validation, then a device without it runs a dispatch through a never
+written PARTIALLY_BOUND descriptor: "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor
+accessed" without the fix, nothing with it.
+
+diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
+index 632acd2c..14d2ea52 100644
+--- a/Source/D3D12/DeviceD3D12.hpp
++++ b/Source/D3D12/DeviceD3D12.hpp
+@@ -521,12 +521,10 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
+         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
+             debugController->EnableDebugLayer();
+ 
+-            if (desc.enableD3D12GpuBasedValidation) {
+-                ComPtr<ID3D12Debug1> debugController1;
+-
+-                if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
+-                    debugController1->SetEnableGPUBasedValidation(true);
+-            }
++            // Process-global: set it either way, or it stays enabled for all devices created after one that asked for it
++            ComPtr<ID3D12Debug1> debugController1;
++            if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
++                debugController1->SetEnableGPUBasedValidation(desc.enableD3D12GpuBasedValidation);
+         }
+     }
+ 

@@ -1,0 +1,50 @@
+Add "nriSetD3D12AgilitySdkPath": the Agility SDK for the process before the adapters are enumerated.
+
+"d3d12AgilitySdkPath" is for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed
+runtimes, plugins: only an executable can export them). Such a host that enumerates adapters before
+creating the device, the usual order, gets the enumeration's D3D12 probes on the system runtime, which
+stays loaded beside the SDK's. "nriSetD3D12AgilitySdkPath" applies the path to the process first, with
+the same rules (process-global, incompatible changes refused while devices live); "d3d12AgilitySdkPath"
+can then stay NULL ("keeps the current SDK selection") or name the same directory.
+
+Measured on NRI main 9880826b (RTX 4070 SUPER, Agility 1.620, 2026-12-07): "nriEnumerateAdapters" for
+D3D12, then a D3D12 device on the first adapter with the path: the system's and the SDK's
+"D3D12Core.dll" without the call, the SDK's only with it first.
+
+diff --git a/Include/Extensions/NRIDeviceCreation.h b/Include/Extensions/NRIDeviceCreation.h
+index 28ae7eac..0c46756f 100644
+--- a/Include/Extensions/NRIDeviceCreation.h
++++ b/Include/Extensions/NRIDeviceCreation.h
+@@ -111,6 +111,10 @@ NriStruct(DeviceCreationDesc) {
+ // Adapter properties can differ depending on the probed backends
+ NRI_API Nri(Result) NRI_CALL nriEnumerateAdapters(NriPtr(AdapterDesc) adapterDescs, NonNriRef(uint32_t) adapterDescNum, Nri(GraphicsAPI) desiredGraphicsAPIs NriDefault(GraphicsAPI::ALL));
+ 
++// Applies "d3d12AgilitySdkPath" to the process ahead of any D3D12 use, including the D3D12 probes of "nriEnumerateAdapters",
++// which otherwise load the system runtime first. Same rules as "d3d12AgilitySdkPath", which can then stay NULL
++NRI_API Nri(Result) NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath);
++
+ NRI_API Nri(Result) NRI_CALL nriCreateDevice(const NriRef(DeviceCreationDesc) deviceCreationDesc, NriOut NriRef(Device*) device);
+ NRI_API void NRI_CALL nriDestroyDevice(NriPtr(Device) device);
+ 
+diff --git a/Source/Creation/Creation.cpp b/Source/Creation/Creation.cpp
+index 09b826ba..07e6a5c5 100644
+--- a/Source/Creation/Creation.cpp
++++ b/Source/Creation/Creation.cpp
+@@ -1396,6 +1396,17 @@ NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint3
+     return outAdapterDescNum == 0 ? Result::UNSUPPORTED : Result::SUCCESS;
+ }
+ 
++NRI_API Result NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath) {
++    if (!d3d12AgilitySdkPath)
++        return Result::INVALID_ARGUMENT;
++
++#if NRI_ENABLE_D3D12_SUPPORT
++    return ApplyAgilitySdkD3D12(d3d12AgilitySdkPath);
++#else
++    return Result::UNSUPPORTED;
++#endif
++}
++
+ NRI_API void NRI_CALL nriReportLiveObjects() {
+ #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
+     ComPtr<IDXGIDebug1> pDebug;

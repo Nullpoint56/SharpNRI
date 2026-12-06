@@ -175,6 +175,10 @@ dedicated allocations, so they need a capability check first.
 | 0049 Failed vendor upscaler calls are not reported | bug | patched on master 2026-11-07; filed 2026-11-07 against main b90cfb57 as [PR #324](https://github.com/NVIDIA-RTX/NRI/pull/324); the maintainer asked how to avoid `AbortExecution` and proposed `Result::EXT_ERROR`; the fork's second commit (5e120912) applied it to every 3rd-party call, he reworked it (13e510d1, 395237f2) and merged it 2026-11-12 (afc52763), in v192; dropped at v192 |
 | 0050 D3D12 pipeline-library lookups draw debug-layer warnings [963], [964], [971]; a refused cache blob's `OUT_OF_DATE` names no cause | nitpick (layer warnings, a message) | patched on master 2026-11-08 (reported downstream); not filed, held back like 0013, 0015 and 0037; re-cut for v192 (offsets) |
 | 0051 No way to learn when a tracked presentation reached the display (`presentId` goes in, nothing comes back) | proposal | patched on master 2026-12-01 for a downstream frame pacer; filed 2026-12-02 as [PR #333](https://github.com/NVIDIA-RTX/NRI/pull/333) from the fork (`swapchain-present-timing` on main 047da12a); Codex found two P2s, fixed in a second commit the same day (a disjoint D3D12 sample resets the refresh cycle; calibrated timestamps by their KHR names), carried into 0051 on `next`. Re-cut on main 047da12a for `next` (2026-12-02): the 12 files of moved context resolved (`GetSwapChainNativeObject`, #308, now follows `QueuePresent`), and a wrapped Vulkan swap chain drops `PRESENT_TIMING`; the fork branch for the PR is cut from that. Points the maintainer may reshape: the D3D12 present-count history (state NRI keeps), the 64-entry timing queue, the time in CPU ticks of `GetCalibratedTimestamps`; merged 2026-12-02 (560996c9) with the maintainer's follow-ups. Still in main at 560996c9: `SwapChainD3D12.hpp:313` subtracts two `SyncQPCTime` samples unsigned and a sample can go backward (NRI PR #335, merged as filed 2026-12-03, f32e3500; 0052 dropped) |
+| 0053 D3D12: a global or buffer barrier side with stages and access `NONE` becomes `NO_ACCESS` ("not accessed"): refused with the clear's sync, a buffer made inaccessible to the copy after it, ordering reported lost | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-05); not filed; the texture side had the clear's case too (48a14c3 uses `COMMON`, which the layer refuses with `SYNC_CLEAR_UNORDERED_ACCESS_VIEW`); measured on main 9880826b, section below |
+| 0054 D3D12: GPU-based validation stays on for every later device once one asked for it | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-06); not filed; measured on main 9880826b, section below |
+| 0055 D3D12: `nriCreateDevice` with an Agility path and no adapter loads the system runtime first; `InitializeFromGlobalState` fails in a process with no D3D12 use yet | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-06); not filed; measured on main 9880826b, section below |
+| 0056 `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an application's own enumeration | proposal | patched on `next` 2026-12-07 with 0055; not filed; to go as a pull request from the fork after 0055 (owner, 2026-12-07), section below |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1139,3 +1143,43 @@ portable code can set the flag on every backend.
     mip): use one mip per storage view.
   - Dynamic depth bias applies only to a pipeline with a non-zero static bias
     (`PipelineVK.hpp:227`, `:380-381`; `PipelineD3D12.hpp:400`), which `NRI.h` does not say.
+
+---
+
+## 0053 — D3D12: execution-only global and buffer barrier sides become `NO_ACCESS`
+
+Drafted 2026-12-07 against main 9880826b; not filed. The patch header is the report text.
+Observed: a `GlobalBarrierDesc` or `BufferBarrierDesc` side with `AccessBits::NONE` and real stages
+(Vulkan's execution dependency, all a write after a read needs) is recorded as
+`D3D12_BARRIER_ACCESS_NO_ACCESS` with the stages' sync (`CommandBufferD3D12.hpp:2683-2684`,
+`:2721-2722`). The debug layer refuses it with the clear's sync ([1331]) and makes a buffer
+inaccessible to the next copy ([1332]); a downstream renderer saw NVIDIA drop the order. Texture
+sides got conservative `COMMON` in 48a14c3, which the layer refuses with
+`SYNC_CLEAR_UNORDERED_ACCESS_VIEW`. Fix: `COMMON` for such sides, `SYNC_ALL` when their stages include
+`CLEAR_STORAGE`, `COMMON` after `COMMON` on global barriers (the layer's rule). Measurements:
+`docs/agents/oddities.md` (Barriers). A point the maintainer may reshape: mapping stages to the
+accesses they can make instead of `COMMON`.
+
+## 0054 — D3D12: GPU-based validation stays on for later devices
+
+Drafted 2026-12-07 against main 9880826b; not filed. `DeviceD3D12.hpp:524-529` calls
+`SetEnableGPUBasedValidation(true)` only; the setting is process-global. Fix: pass the request either
+way whenever API validation is on. Measurement in the patch header.
+
+## 0055 — D3D12: an Agility path and no adapter load two runtimes
+
+Drafted 2026-12-07 against main 9880826b; not filed. `Creation.cpp:941-944` enumerates (D3D12
+probes on the system runtime) before `DeviceD3D12.hpp:493-515` applies the path. Fix: apply first,
+through a helper shared with the device; `InitializeFromGlobalState` returns
+`D3D12_ERROR_INVALID_REDIST` in a process with no D3D12 use yet, which the helper reads as nothing
+to preserve (the latent upstream case: a path with an adapter not from a D3D12 enumeration fails
+`INVALID_SDK`). Measurement in the patch header.
+
+## 0056 — `nriSetD3D12AgilitySdkPath` (proposal)
+
+Drafted 2026-12-07; not filed. Framing agreed with the owner (2026-12-07): the header documents
+`d3d12AgilitySdkPath` for hosts that cannot export `D3D12SDKVersion` (managed runtimes, plugins: only
+an executable can), and such a host that enumerates first, the documented order, gets the system
+runtime from the probes. A process-level call matches the process-global selection; no signature
+changes. Goes after 0055, which makes the case. In the PR's terms: any host that cannot export from
+the executable; this repository and the engine stay unnamed.

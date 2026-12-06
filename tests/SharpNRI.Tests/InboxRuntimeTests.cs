@@ -91,7 +91,7 @@ public sealed class InboxRuntimeTests(ITestOutputHelper output)
         using var device = NriDevice.Create(new NriDeviceOptions
         {
             GraphicsApi = GraphicsAPI.D3D12,
-            Adapter = TestDevice.AdapterFor(GraphicsAPI.D3D12),
+            Adapter = SharpNRI.Testing.NriTestDevice.AdapterFor(GraphicsAPI.D3D12, ""), // "": the enumeration must not select the Agility SDK either
             EnableNriValidation = true,
             EnableGraphicsApiValidation = true,
             D3D12AgilitySdkPath = "",
