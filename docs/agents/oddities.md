@@ -373,7 +373,11 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   (NRI main 9880826b + 0057, 2026-12-07; a 4096 x 4096 RGBA8 texture produced, independent compute, the texture copied;
   median of 15): whole after the producer, whole before the consumer and split all within 2 us, on
   D3D12 (~280-340 us) and on Vulkan (~1300 us); shortening the independent work changed nothing.
-  The downstream renderer measures it on a real frame.
+  A real frame (downstream renderer, Sponza at noon, D3D12, RTX 4070 SUPER, 2026-12-07): 11 texture
+  barriers per frame split when the producer sits two or more passes before the consumer, one split
+  object per frame in flight; alternating off/on in four 5-second windows each: 964-966 against
+  964-965 frames, graphics busy 4.94-4.95 against 4.93-4.94 ms, no errors. No gain on this GPU; the
+  renderer keeps it off by default.
   Reviews (2026-12-07): D3D12 cannot split global barriers ("Global barriers CAN NOT be split",
   enhanced barriers specification), so they happen whole at the end; Vulkan events are not allowed on
   transfer-only queues (`COPY`: whole at the end) nor with `HOST` stages (refused); set and reset of one
