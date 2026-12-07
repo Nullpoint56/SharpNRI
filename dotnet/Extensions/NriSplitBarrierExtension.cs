@@ -8,7 +8,11 @@
 // D3D11, WebGPU and Metal, and on Vulkan without synchronization2 or (portability) events.
 //
 // Begin and End take the same barriers, in the same command buffer, outside rendering, with no
-// ownership transfers; an NriSplitBarrier is reusable after End. Not thread safe, per NRI.
+// ownership transfers and no HOST stage, and no other barrier on the same resources in between.
+// The whole barrier happens at End for D3D12 global barriers (they cannot be split) and for Vulkan
+// COPY queues (no events there). Reusing an NriSplitBarrier needs an execution dependency over all
+// stages between the uses, or the earlier use completed: on Vulkan set and reset of one event are
+// unordered, so keep one per use per frame in flight. Not thread safe, per NRI.
 
 using SharpNRI.Interop;
 using SharpNRI.Native;

@@ -370,10 +370,14 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   `VkDependencyInfo` and `vkCmdResetEvent2` in the stages the wait releases (`HOST` masked off, which
   the reset refuses). Correct on both APIs with validation and the layers clean, including a
   layout transition and a reused `SplitBarrier` (`SplitBarrierTests`). Timing on RTX 4070 SUPER
-  (2026-12-07; a 4096 x 4096 RGBA8 texture produced, independent compute, the texture copied;
+  (NRI main 9880826b + 0057, 2026-12-07; a 4096 x 4096 RGBA8 texture produced, independent compute, the texture copied;
   median of 15): whole after the producer, whole before the consumer and split all within 2 us, on
   D3D12 (~280-340 us) and on Vulkan (~1300 us); shortening the independent work changed nothing.
   The downstream renderer measures it on a real frame.
+  Reviews (2026-12-07): D3D12 cannot split global barriers ("Global barriers CAN NOT be split",
+  enhanced barriers specification), so they happen whole at the end; Vulkan events are not allowed on
+  transfer-only queues (`COPY`: whole at the end) nor with `HOST` stages (refused); set and reset of one
+  event are unordered, so reuse needs an execution dependency over all stages or a completed use.
 - **The limit of a layout-only side.** Stages `NONE` say the subresource was not accessed earlier in
   the same submit, and the D3D12 layer checks the list
   (`D3D12DebugLayerTests.After_an_access_in_the_same_list_only_a_before_side_without_stages_is_refused_on_D3D12`):

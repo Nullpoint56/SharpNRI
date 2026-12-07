@@ -116,7 +116,8 @@ public sealed class SplitBarrierTests
     /// <summary>
     /// A split barrier orders a write before a read with independent work in between, on a texture
     /// (storage write to copy source, a layout transition) and then, with the same NriSplitBarrier
-    /// reused in the same command buffer, on a buffer (storage write to copy source). Every texel and
+    /// reused in the same command buffer after a full execution dependency, on a buffer (storage write to copy
+    /// source) with a global barrier beside it. Every texel and
     /// word read back is the producer's, and NRI validation and the graphics API's layer report
     /// nothing (on D3D12 with the debug layer, on Vulkan with the Khronos layer).
     /// </summary>
@@ -152,6 +153,7 @@ public sealed class SplitBarrierTests
 
         var textureSplit = new NriTextureBarrier(texture, StorageWrite, TextureCopySource);
         var bufferSplit = new NriBufferBarrier(buffer, ComputeStorage, CopySource);
+        GlobalBarrierDesc[] globalSplit = [new() { before = new AccessStage { access = AccessBits.SHADER_RESOURCE_STORAGE, stages = StageBits.COMPUTE_SHADER }, after = new AccessStage { access = AccessBits.COPY_SOURCE, stages = StageBits.COPY } }];
 
         int created;
         lock (messages) created = messages.Count;
@@ -171,15 +173,17 @@ public sealed class SplitBarrierTests
             cmd.ReadbackTextureToBuffer(readback, new TextureDataLayoutDesc { offset = 0, rowPitch = rowPitch, slicePitch = slicePitch }, texture,
                 new TextureRegionDesc { x = 0, y = 0, z = 0, width = Size, height = Size, depth = 1, mipOffset = 0, layerOffset = 0, planes = PlaneBits.COLOR });
 
-            // Buffer, the same split barrier again: the spin's result is written again, so it needs its own barrier first
-            cmd.Barrier(new NriBufferBarrier(spin.Result, ComputeStorage, ComputeStorage));
+            // Reuse needs an execution dependency covering all stages between the uses (NRISplitBarrier.h); it also orders the spin's second write
+            cmd.Barrier(new GlobalBarrierDesc { before = new AccessStage { access = AccessBits.NONE, stages = StageBits.ALL }, after = new AccessStage { access = AccessBits.NONE, stages = StageBits.ALL } });
+
+            // Buffer, the same split barrier again, with a global barrier in it (D3D12 cannot split a global one: it happens whole at End)
             cmd.SetPipelineLayout(BindPoint.COMPUTE, kit.BufferLayout);
             cmd.SetPipeline(kit.FillBuffer);
             cmd.SetDescriptorSet(0, bufferSet, BindPoint.COMPUTE);
             cmd.Dispatch(1);
-            extension.Begin(cmd, split, bufferSplit);
+            extension.Begin(cmd, split, globalSplit, [bufferSplit], []);
             spin.Dispatch(cmd, kit);
-            extension.End(cmd, split, bufferSplit);
+            extension.End(cmd, split, globalSplit, [bufferSplit], []);
             cmd.CopyBuffer(readback, slicePitch, buffer, 0, bufferSize);
         }, kit.Pool);
 
@@ -206,8 +210,9 @@ public sealed class SplitBarrierTests
 
     /// <summary>
     /// What NRI validation refuses: an end without a begin, a second begin before the end, an end in
-    /// another command buffer, a split barrier inside rendering is covered by the same rule as
-    /// CmdBarrier's, and an ownership transfer. Each draws an NRI error and records nothing.
+    /// another command buffer, other barrier counts at the end than at the begin, an ownership
+    /// transfer, a HOST stage (each draws an NRI error and records nothing), and a half still open when the
+    /// command buffer ends (an NRI error at End).
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
@@ -230,7 +235,7 @@ public sealed class SplitBarrierTests
         {
             int start;
             lock (messages) start = messages.Count;
-            record();
+            try { record(); } catch (NriException) { } // an open half may also make the native close fail
             lock (messages) return messages.Skip(start).FirstOrDefault(m => m.IsError).Text;
         }
 
@@ -241,18 +246,27 @@ public sealed class SplitBarrierTests
         second.Begin();
         var endElsewhere = Refusal(() => extension.End(second, split, barrier));
         second.End();
+        var mismatch = Refusal(() => extension.End(first, split, [], [barrier, barrier], []));
         extension.End(first, split, barrier);
         var transfer = Refusal(() => extension.Begin(first, split, new NriBufferBarrier(buffer, ComputeStorage, CopySource, queue, queue)));
-        first.End();
+        var host = Refusal(() => extension.Begin(first, split, new NriBufferBarrier(buffer, new AccessStage { access = AccessBits.HOST_WRITE, stages = StageBits.HOST }, CopySource)));
+        extension.Begin(first, split, barrier);
+        var openAtEnd = Refusal(first.End);
 
         Record($"{backend}: end without begin: {endWithoutBegin}");
         Record($"{backend}: second begin: {secondBegin}");
         Record($"{backend}: end in another command buffer: {endElsewhere}");
         Record($"{backend}: ownership transfer: {transfer}");
+        Record($"{backend}: other barrier counts at the end: {mismatch}");
+        Record($"{backend}: a host stage: {host}");
+        Record($"{backend}: a half open when the command buffer ends: {openAtEnd}");
         Assert.Contains("is not begun in this command buffer", endWithoutBegin, StringComparison.Ordinal);
         Assert.Contains("is already begun", secondBegin, StringComparison.Ordinal);
         Assert.Contains("is not begun in this command buffer", endElsewhere, StringComparison.Ordinal);
         Assert.Contains("ownership transfers are not allowed in split barriers", transfer, StringComparison.Ordinal);
+        Assert.Contains("must have the barrier counts of 'CmdBeginSplitBarrier'", mismatch, StringComparison.Ordinal);
+        Assert.Contains("'StageBits::HOST' is not allowed in split barriers", host, StringComparison.Ordinal);
+        Assert.Contains("'CmdBeginSplitBarrier' call(s) without 'CmdEndSplitBarrier'", openAtEnd, StringComparison.Ordinal);
     }
 
     private enum Placement { WholeAfterProducer, WholeBeforeConsumer, Split }
