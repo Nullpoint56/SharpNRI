@@ -27,7 +27,7 @@ using Buffer = SharpNRI.Native.Buffer;
 namespace SharpNRI;
 
 /// <summary><c>BufferOffset</c>: a buffer and an offset into it.</summary>
-/// <param name="Buffer">Null when NRI could not place the data (it reports why through the message callback).</param>
+/// <param name="Buffer"><c>default</c> (<c>IsValid</c> false) when NRI could not place the data (it reports why through the message callback).</param>
 /// <param name="Offset">Byte offset of the data in <paramref name="Buffer"/>.</param>
 public readonly record struct NriBufferOffset(NriBuffer Buffer, ulong Offset);
 
@@ -148,7 +148,7 @@ public sealed unsafe class NriStreamerExtension
 
     internal void DestroyStreamer(Streamer* streamer) => _table.DestroyStreamer(streamer);
 
-    /// <summary>The statically allocated constant ring buffer; owned by the streamer. Null without a constant ring.</summary>
+    /// <summary>The statically allocated constant ring buffer; owned by the streamer. <c>default</c> (<c>IsValid</c> false) without a constant ring.</summary>
     public NriBuffer GetStreamerConstantBuffer(NriStreamer streamer) =>
         streamer.WrapConstant(_table.GetStreamerConstantBuffer(streamer.Raw));
 

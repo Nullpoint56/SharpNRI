@@ -57,6 +57,9 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal Memory* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal Memory* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriMemory));
+
     internal ulong Generation => _generation;
 
     /// <summary>NRI's own <c>nri::Memory*</c>, for <see cref="NriApi"/> or a table the binding has no form for. Last resort.</summary>
@@ -72,7 +75,7 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>
     /// Frees the allocation; refuses (throws, memory stays allocated) while resources bound into it
@@ -81,10 +84,14 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
     public void Dispose()
     {
         if (_handle is null || NriObject.ProcessExiting) return;
-        if (Device.Resources.ReleaseMemory(_handle, _generation)) Device.Core.FreeMemory(_handle);
+        if (Device.Resources.ReleaseMemory(_handle, _generation))
+        {
+            Device.Core.FreeMemory(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriMemory other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriMemory other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_device, other._device);
     public override bool Equals(object? obj) => obj is NriMemory other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriMemory left, NriMemory right) => left.Equals(right);
@@ -94,11 +101,11 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
 /// <summary>One buffer to bind into one memory at an offset. Bindings may overlap (aliasing).</summary>
 public readonly unsafe record struct NriBufferMemoryBinding(NriBuffer Buffer, NriMemory Memory, ulong Offset = 0)
 {
-    internal BindBufferMemoryDesc ToNative() => new() { buffer = Buffer.Raw, memory = Memory.Raw, offset = Offset };
+    internal BindBufferMemoryDesc ToNative() => new() { buffer = Buffer.Live, memory = Memory.Live, offset = Offset };
 }
 
 /// <summary>One texture to bind into one memory at an offset. Bindings may overlap (aliasing).</summary>
 public readonly unsafe record struct NriTextureMemoryBinding(NriTexture Texture, NriMemory Memory, ulong Offset = 0)
 {
-    internal BindTextureMemoryDesc ToNative() => new() { texture = Texture.Raw, memory = Memory.Raw, offset = Offset };
+    internal BindTextureMemoryDesc ToNative() => new() { texture = Texture.Live, memory = Memory.Live, offset = Offset };
 }

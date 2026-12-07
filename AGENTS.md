@@ -421,19 +421,21 @@ follows is for `next`.
   arbitrary, and a finalizer calling `Destroy*` could free a buffer after its device (heap
   corruption). Each object and handle references its device, the device counts children, and
   `NriDevice.Dispose` throws while any remain. A forgotten `Dispose` leaks until exit.
-- **Resources are handles, long-lived objects are classes** (owner, 2026-12-07). A downstream
-  renderer that streams (textures made again as levels arrive, bottom levels rebuilt as pages
-  change, a micromap per build) measured ~10 KB per view change, all in creation: a class wrapper per
-  object, a pinned desc per creation, init-only descs, string names. `NriBuffer`, `NriTexture`,
+- **Resources are handles, long-lived objects are classes** (owner, 2026-12-07). A renderer that
+  streams (textures made again as levels arrive, bottom levels rebuilt as pages change, a micromap
+  per build) allocated on the managed heap in every creation: a class wrapper per object, a pinned
+  desc per creation, init-only descs, string names. `NriBuffer`, `NriTexture`,
   `NriDescriptor`, `NriMemory`, `NriAccelerationStructure`, `NriMicromap` became `readonly struct`s,
   as NRI's pointers are (explicit reuse of disposed wrappers was the alternative: rejected, it brings
   a dead object back to life under every old reference). What the classes kept per object lives in
   the device's `NriResourceRegistry`, keyed by pointer and generation: a stale or second `Dispose` is
   a no-op even after NRI reuses the pointer (NONE returns one dummy pointer for every object), the
   device still refuses to die before them, memory still refuses to be freed before what is bound
-  into it. Lost by design: `ObjectDisposedException` on other calls through a destroyed handle
-  (NRI's validation reports it), and a non-owned handle (a swap chain's texture) cannot tell that its
-  owner is gone. A breaking change of the binding (`SharpNRI.Descs` untouched).
+  into it, and a destroyed handle's own members and memory binding throw `ObjectDisposedException`
+  (a lookup per call). Lost by design: the check for a destroyed handle passed into a command, a
+  barrier or a desc (a lookup per argument per command; undefined, as in C++, and NRI's validation
+  reads the freed object without a word: `ImplVal.cpp` `GetBufferDesc`), and a non-owned handle (a
+  swap chain's texture) cannot tell that its owner is gone. A breaking change of the binding (`SharpNRI.Descs` untouched).
 
 - **Callbacks opt-in; the allocator does not forward by default.** `ForwardAllocatorToThirdParty`
   routes VMA/D3D12MA too; off because it is chatty and the usual reason to supply an allocator is

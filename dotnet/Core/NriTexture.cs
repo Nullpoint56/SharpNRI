@@ -52,17 +52,20 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal Texture* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal Texture* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriTexture));
+
     /// <summary>NRI's own <c>nri::Texture*</c>, for <see cref="NriApi"/> or a table the binding has no form for. Last resort.</summary>
     public nint NriHandle => (nint)_handle;
 
     /// <summary>The desc NRI holds for this texture, with NRI's defaults filled in.</summary>
-    public ref readonly TextureDesc Desc => ref *Device.Core.GetTextureDesc(Raw);
+    public ref readonly TextureDesc Desc => ref *Device.Core.GetTextureDesc(Live);
 
     /// <summary>Memory requirements for binding this texture into memory at <paramref name="location"/>.</summary>
     public MemoryDesc GetMemoryDesc(MemoryLocation location)
     {
         MemoryDesc desc;
-        Device.Core.GetTextureMemoryDesc(Raw, location, &desc);
+        Device.Core.GetTextureMemoryDesc(Live, location, &desc);
         return desc;
     }
 
@@ -72,7 +75,7 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     /// </summary>
     public NriDescriptor CreateView(TextureViewDesc desc)
     {
-        desc.texture = Raw;
+        desc.texture = Live;
         Descriptor* view = null;
         NriException.Check(Device.Core.CreateTextureView(&desc, &view), "CreateTextureView");
         return new NriDescriptor(Device, view, NriDescriptorKind.TextureView);
@@ -91,7 +94,7 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
         });
 
     /// <summary><c>ID3D12Resource*</c> on D3D12, <c>VkImage</c> on Vulkan. Last resort.</summary>
-    public ulong GetNativeObject() => Device.Core.GetTextureNativeObject(Raw);
+    public ulong GetNativeObject() => Device.Core.GetTextureNativeObject(Live);
 
     /// <summary>
     /// A new handle to the texture's memory, which the caller owns (<see cref="NriSharedHandle"/>). Throws with
@@ -100,7 +103,7 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     public NriSharedHandle GetSharedHandle()
     {
         SharedHandle h;
-        NriException.Check(Device.Core.GetTextureSharedHandle(Raw, &h), "GetTextureSharedHandle");
+        NriException.Check(Device.Core.GetTextureSharedHandle(Live, &h), "GetTextureSharedHandle");
         return NriSharedHandle.From(Device, in h);
     }
 
@@ -108,7 +111,7 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>Bound into or placed in <paramref name="memory"/>, which then refuses disposal while this texture lives.</summary>
     internal void BoundTo(NriMemory memory) => Device.Resources.Bind(_handle, _generation, memory.Raw, memory.Generation);
@@ -117,10 +120,14 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     public void Dispose()
     {
         if (_generation == 0 || NriObject.ProcessExiting) return;
-        if (Device.Resources.Release(_handle, _generation)) Device.Core.DestroyTexture(_handle);
+        if (Device.Resources.Release(_handle, _generation))
+        {
+            Device.Core.DestroyTexture(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriTexture other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriTexture other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_device, other._device);
     public override bool Equals(object? obj) => obj is NriTexture other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriTexture left, NriTexture right) => left.Equals(right);

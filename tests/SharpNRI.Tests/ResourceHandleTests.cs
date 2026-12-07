@@ -89,4 +89,46 @@ public sealed class ResourceHandleTests
         Assert.Equal(live, device.LiveObjects);
         device.Dispose();
     }
+
+    /// <summary>
+    /// A destroyed handle's own members throw, through every copy, and so do binding and placing into
+    /// freed memory: the binding checks before NRI reads a freed object (NRI's validation does not).
+    /// </summary>
+    [Fact]
+    public void A_destroyed_handle_throws_on_its_own_members_and_in_memory_binding()
+    {
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(GraphicsAPI.NONE, messages);
+        var buffer = device.CreateCommittedBuffer(MemoryLocation.DEVICE, Desc);
+        var copy = buffer;
+        buffer.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => copy.Desc);
+        Assert.Throws<ObjectDisposedException>(() => copy.CreateView(BufferView.STORAGE_BUFFER, format: Format.R32_UINT));
+        Assert.Throws<ObjectDisposedException>(() => copy.SetDebugName("stale"));
+        Assert.Throws<ObjectDisposedException>(() => copy.GetNativeObject());
+
+        var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4096, type = device.GetBufferMemoryDesc(Desc, MemoryLocation.DEVICE).type });
+        var freed = memory;
+        memory.Dispose();
+        var unbound = device.CreateBuffer(Desc);
+        Assert.Throws<ObjectDisposedException>(() => device.BindBufferMemory(unbound, freed, 0));
+        Assert.Throws<ObjectDisposedException>(() => device.CreatePlacedBuffer(freed, 0, Desc).Dispose());
+        unbound.Dispose();
+        using var live = device.AllocateMemory(new AllocateMemoryDesc { size = 4096, type = device.GetBufferMemoryDesc(Desc, MemoryLocation.DEVICE).type });
+        Assert.Throws<ObjectDisposedException>(() => device.BindBufferMemory(unbound, live, 0));
+        Assert.Equal(1, device.LiveObjects);
+    }
+
+    /// <summary>Handles of two devices are never equal, even where NONE gives both the same pointer.</summary>
+    [Fact]
+    public void Handles_of_two_devices_are_not_equal()
+    {
+        var messages = new List<NriMessage>();
+        using var a = TestDevice.Create(GraphicsAPI.NONE, messages);
+        using var b = TestDevice.Create(GraphicsAPI.NONE, messages);
+        using var x = a.CreateCommittedBuffer(MemoryLocation.DEVICE, Desc);
+        using var y = b.CreateCommittedBuffer(MemoryLocation.DEVICE, Desc);
+        Assert.Equal(x.NriHandle, y.NriHandle);
+        Assert.NotEqual(x, y);
+    }
 }

@@ -32,7 +32,7 @@ public sealed class AllocationCoverageTests
     /// The resources an application creates and destroys while it streams (a texture made again as a level
     /// arrives, a bottom level rebuilt as pages change): creating, destroying, binding and sizing them is
     /// per-frame, whatever the name. The prefix exemption above held them to "once per object", which a
-    /// streaming renderer does every few frames (the engine measured ~10 KB per view change, 2026-12-07).
+    /// streaming renderer does every few frames.
     /// </summary>
     private static readonly string[] ResourceTypes = ["NriBuffer", "NriTexture", "NriDescriptor", "NriMemory", "NriAccelerationStructure", "NriMicromap"];
 

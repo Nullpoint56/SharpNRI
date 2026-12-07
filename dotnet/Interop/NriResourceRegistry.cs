@@ -108,7 +108,7 @@ internal sealed unsafe class NriResourceRegistry(NriDevice device)
 
     /// <summary>
     /// Takes a resource off the live table if <paramref name="generation"/> is current, and tells
-    /// whether the caller must destroy it: false for a stale or second copy.
+    /// whether the caller must destroy it (then call <see cref="Destroyed"/>): false for a stale or second copy.
     /// </summary>
     internal bool Release(void* handle, ulong generation)
     {
@@ -117,7 +117,6 @@ internal sealed unsafe class NriResourceRegistry(NriDevice device)
             if (!_live.Remove(new Key((nint)handle, generation), out var group)) return false;
             if (group != 0) Unbind(group);
         }
-        device.ChildDestroyed();
         return true;
     }
 
@@ -146,9 +145,15 @@ internal sealed unsafe class NriResourceRegistry(NriDevice device)
             g.Memories--;
             if (g.Memories == 0 && g.Bound == 0) _groups.Remove(group);
         }
-        device.ChildDestroyed();
         return true;
     }
+
+    /// <summary>
+    /// After the native Destroy or Free of a handle <see cref="Release"/> or <see cref="ReleaseMemory"/>
+    /// gave up: the device counts the child only now, so a concurrent NriDevice.Dispose cannot run
+    /// between the two.
+    /// </summary>
+    internal void Destroyed() => device.ChildDestroyed();
 
     /// <summary>Resources bound into this memory's group and alive (for tests).</summary>
     internal int BoundResources(void* memory, ulong generation)

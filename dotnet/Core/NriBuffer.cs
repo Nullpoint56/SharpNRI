@@ -4,7 +4,8 @@
 // managed, which a streaming renderer does every few frames. The device's registry
 // (NriResourceRegistry) keeps what a class kept: whether this copy is still the live buffer
 // (Dispose of a stale or second copy is a no-op), the device's live count, and the memory it is
-// bound into. Using a destroyed handle in any other call is NRI's to report, as in C++.
+// bound into. The handle's own members check that it is live (ObjectDisposedException);
+// passed into a command it is not checked, as a pointer is not in C++.
 
 using SharpNRI.Native;
 using Buffer = SharpNRI.Native.Buffer;
@@ -61,19 +62,22 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal Buffer* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal Buffer* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriBuffer));
+
     /// <summary>NRI's own <c>nri::Buffer*</c>, for <see cref="NriApi"/> or a table the binding has no form for. Last resort.</summary>
     public nint NriHandle => (nint)_handle;
 
     internal ulong Generation => _generation;
 
     /// <summary>The desc NRI holds for this buffer.</summary>
-    public ref readonly BufferDesc Desc => ref *Device.Core.GetBufferDesc(Raw);
+    public ref readonly BufferDesc Desc => ref *Device.Core.GetBufferDesc(Live);
 
     /// <summary>Memory requirements for binding this buffer into memory at <paramref name="location"/>.</summary>
     public MemoryDesc GetMemoryDesc(MemoryLocation location)
     {
         MemoryDesc desc;
-        Device.Core.GetBufferMemoryDesc(Raw, location, &desc);
+        Device.Core.GetBufferMemoryDesc(Live, location, &desc);
         return desc;
     }
 
@@ -87,7 +91,7 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     /// </exception>
     public Span<byte> Map(ulong offset, ulong size)
     {
-        var p = Device.Core.MapBuffer(Raw, offset, size);
+        var p = Device.Core.MapBuffer(Live, offset, size);
         NriException.Check(p is null ? Result.FAILURE : Result.SUCCESS, "MapBuffer");
         var length = size == NriApi.WHOLE_SIZE ? Desc.size - offset : size;
         return new Span<byte>(p, checked((int)length));
@@ -96,10 +100,10 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     /// <summary>Maps the whole buffer.</summary>
     public Span<byte> Map() => Map(0, NriApi.WHOLE_SIZE);
 
-    public void Unmap() => Device.Core.UnmapBuffer(Raw);
+    public void Unmap() => Device.Core.UnmapBuffer(Live);
 
     /// <summary>GPU virtual address, or 0 when the backend does not support it.</summary>
-    public ulong DeviceAddress => Device.Core.GetBufferDeviceAddress(Raw);
+    public ulong DeviceAddress => Device.Core.GetBufferDeviceAddress(Live);
 
     /// <summary>
     /// A view for binding as a descriptor. <paramref name="desc"/>'s <c>buffer</c> field is set by
@@ -107,7 +111,7 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     /// </summary>
     public NriDescriptor CreateView(BufferViewDesc desc)
     {
-        desc.buffer = Raw;
+        desc.buffer = Live;
         Descriptor* view = null;
         NriException.Check(Device.Core.CreateBufferView(&desc, &view), "CreateBufferView");
         return new NriDescriptor(Device, view, NriDescriptorKind.BufferView);
@@ -117,7 +121,7 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
         CreateView(new BufferViewDesc { type = type, offset = offset, size = size, format = format, structureStride = structureStride });
 
     /// <summary><c>ID3D12Resource*</c> on D3D12, <c>VkBuffer</c> on Vulkan. Last resort.</summary>
-    public ulong GetNativeObject() => Device.Core.GetBufferNativeObject(Raw);
+    public ulong GetNativeObject() => Device.Core.GetBufferNativeObject(Live);
 
     /// <summary>
     /// A new handle to the buffer's memory, which the caller owns (<see cref="NriSharedHandle"/>). Throws with
@@ -126,7 +130,7 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     public NriSharedHandle GetSharedHandle()
     {
         SharedHandle h;
-        NriException.Check(Device.Core.GetBufferSharedHandle(Raw, &h), "GetBufferSharedHandle");
+        NriException.Check(Device.Core.GetBufferSharedHandle(Live, &h), "GetBufferSharedHandle");
         return NriSharedHandle.From(Device, in h);
     }
 
@@ -134,7 +138,7 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>Bound into or placed in <paramref name="memory"/>, which then refuses disposal while this buffer lives.</summary>
     internal void BoundTo(NriMemory memory) => Device.Resources.Bind(_handle, _generation, memory.Raw, memory.Generation);
@@ -143,10 +147,14 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     public void Dispose()
     {
         if (_generation == 0 || NriObject.ProcessExiting) return;
-        if (Device.Resources.Release(_handle, _generation)) Device.Core.DestroyBuffer(_handle);
+        if (Device.Resources.Release(_handle, _generation))
+        {
+            Device.Core.DestroyBuffer(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriBuffer other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriBuffer other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_device, other._device);
     public override bool Equals(object? obj) => obj is NriBuffer other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriBuffer left, NriBuffer right) => left.Equals(right);

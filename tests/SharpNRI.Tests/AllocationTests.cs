@@ -518,8 +518,7 @@ public sealed class AllocationTests
     /// managed heap once warmed: buffers, textures, memory, views, samplers, acceleration structures
     /// and micromaps, each created committed, unbound-then-bound and placed, sized, named from
     /// characters, and destroyed, every frame. They are handles; the device's registry of live
-    /// handles grows to the working set during the warm-up and is reused after it. A downstream
-    /// renderer measured ~10 KB per view change on the class wrappers these replaced (2026-12-07).
+    /// handles grows to the working set during the warm-up and is reused after it.
     /// </summary>
     [Fact]
     public void Creating_and_destroying_streamed_resources_allocates_nothing_once_warmed()

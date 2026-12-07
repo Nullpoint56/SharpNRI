@@ -250,8 +250,11 @@ Caveats:
   streaming allocates nothing on the managed heap. Copies refer to the same object; `Dispose`
   destroys it once, and a second `Dispose` of any copy is a no-op, also after NRI has made a new
   object at the same pointer; `IsDisposed` tells; `default` is no object (`IsValid` false), which
-  is also what an absent optional argument takes. Using a destroyed handle in any other call is
-  NRI's to report (its validation), as in C++: there is no `ObjectDisposedException` for these.
+  is also what an absent optional argument takes. A destroyed handle's own members (`Desc`, `Map`,
+  `CreateView`, `SetDebugName`, ...) and the memory binding and placement calls throw
+  `ObjectDisposedException`. Passed into a command, a barrier or a desc it is not checked (that
+  would cost a lookup per argument per command) and is undefined, as a destroyed pointer is in C++:
+  NRI's validation does not catch it either.
   **Everything else is an `NriObject` class** (device, queues' command allocators and buffers,
   pipelines, layouts, pools, fences, swap chains, query pools, streamers, ...): one create call,
   `Dispose` calls the one `Destroy*`, and a disposed object throws `ObjectDisposedException`. No
@@ -551,8 +554,8 @@ binding is counted.
   acquire, present and `WaitForPresent`) are measured, and so is the life of every resource handle:
   creating buffers, textures, memory, views, samplers, acceleration structures and micromaps
   (committed, unbound then bound, placed), sizing them (`GetMemoryDesc`, the desc forms), binding
-  memory, naming them and destroying them (300 frames of 24 such objects each, 0 managed bytes once
-  the device's table of live handles has grown to the working set). A call added to the binding
+  memory, naming them and destroying them (at 36188db7 on NONE: 300 frames of 24 such objects each,
+  0 managed bytes once the device's table of live handles has grown to the working set). A call added to the binding
   fails that test until it is.
 - Annotations (`cmd.BeginAnnotation`, `queue.Annotation`, `Nri.Annotate`, ...) encode their name on
   the stack up to 255 UTF-8 bytes; a longer name goes through native memory, still no managed

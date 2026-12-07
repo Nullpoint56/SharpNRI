@@ -52,6 +52,9 @@ public readonly unsafe struct NriDescriptor : IDisposable, IEquatable<NriDescrip
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal Descriptor* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal Descriptor* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriDescriptor));
+
     /// <summary>NRI's own <c>nri::Descriptor*</c>, for <see cref="NriApi"/> or a table the binding has no form for. Last resort.</summary>
     public nint NriHandle => (nint)_handle;
 
@@ -59,22 +62,26 @@ public readonly unsafe struct NriDescriptor : IDisposable, IEquatable<NriDescrip
     /// <c>D3D12_CPU_DESCRIPTOR_HANDLE</c> on D3D12; <c>VkImageView</c>, <c>VkBufferView</c> or
     /// <c>VkSampler</c> on Vulkan. Last resort.
     /// </summary>
-    public ulong GetNativeObject() => Device.Core.GetDescriptorNativeObject(Raw);
+    public ulong GetNativeObject() => Device.Core.GetDescriptorNativeObject(Live);
 
     /// <summary>Sets a debug name, shown by validation layers and GPU debuggers.</summary>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>Destroys the descriptor. A no-op for a second call or a copy of a handle already disposed.</summary>
     public void Dispose()
     {
         if (_handle is null || NriObject.ProcessExiting) return;
-        if (Device.Resources.Release(_handle, _generation)) Device.Core.DestroyDescriptor(_handle);
+        if (Device.Resources.Release(_handle, _generation))
+        {
+            Device.Core.DestroyDescriptor(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriDescriptor other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriDescriptor other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_device, other._device);
     public override bool Equals(object? obj) => obj is NriDescriptor other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriDescriptor left, NriDescriptor right) => left.Equals(right);

@@ -292,7 +292,7 @@ public sealed class TextureTests
         Assert.Equal(1, device.LiveObjects);
         texture.Dispose();
         Assert.Equal(0, device.LiveObjects);
-        Assert.True(texture.IsDisposed); // a handle: using it now is NRI's to report, as in C++
+        Assert.Throws<ObjectDisposedException>(() => texture.Desc.width);
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 }

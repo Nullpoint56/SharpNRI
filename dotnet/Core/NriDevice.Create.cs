@@ -258,7 +258,7 @@ public sealed unsafe partial class NriDevice
     public NriBuffer CreatePlacedBuffer(NriMemory memory, ulong offset, in BufferDesc desc)
     {
         Buffer* handle = null;
-        fixed (BufferDesc* p = &desc) NriException.Check(Core.CreatePlacedBuffer(Raw, memory.Raw, offset, p, &handle), "CreatePlacedBuffer");
+        fixed (BufferDesc* p = &desc) NriException.Check(Core.CreatePlacedBuffer(Raw, memory.Live, offset, p, &handle), "CreatePlacedBuffer");
         var buffer = new NriBuffer(this, handle);
         buffer.BoundTo(memory);
         return buffer;
@@ -268,7 +268,7 @@ public sealed unsafe partial class NriDevice
     public NriTexture CreatePlacedTexture(NriMemory memory, ulong offset, in TextureDesc desc)
     {
         Texture* handle = null;
-        fixed (TextureDesc* p = &desc) NriException.Check(Core.CreatePlacedTexture(Raw, memory.Raw, offset, p, &handle), "CreatePlacedTexture");
+        fixed (TextureDesc* p = &desc) NriException.Check(Core.CreatePlacedTexture(Raw, memory.Live, offset, p, &handle), "CreatePlacedTexture");
         var texture = new NriTexture(this, handle);
         texture.BoundTo(memory);
         return texture;
@@ -308,9 +308,9 @@ public sealed unsafe partial class NriDevice
 
         // The allocations share one count, so each resource of the call holds every one of them.
         var result = new NriMemory[count];
+        if (count == 0) return result; // NONE allocates nothing
         var group = Resources.NewGroup(shared: true);
         for (var i = 0; i < count; i++) result[i] = new NriMemory(this, handles[i], group);
-        if (count == 0) return result; // NONE allocates nothing
         foreach (var texture in textures) texture.BoundTo(result[0]);
         foreach (var buffer in buffers) buffer.BoundTo(result[0]);
         return result;

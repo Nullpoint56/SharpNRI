@@ -63,7 +63,7 @@ public readonly struct NriBottomLevelGeometry
 /// <summary><c>AccelerationStructureDesc</c> in managed form. Settable, so one desc can be reused for every creation.</summary>
 public sealed class NriAccelerationStructureDesc
 {
-    public AccelerationStructureType Type { get; set; }
+    public required AccelerationStructureType Type { get; set; }
 
     /// <summary>Bottom level: the geometries (buffers may be <see cref="NriBuffer.HasBuffer"/>), a slice of the caller's array. Top level: unused.</summary>
     public ReadOnlyMemory<NriBottomLevelGeometry> Geometries { get; set; }
@@ -81,7 +81,7 @@ public sealed class NriAccelerationStructureDesc
 public sealed class NriMicromapDesc
 {
     /// <summary>The usage histogram, a slice of the caller's array.</summary>
-    public ReadOnlyMemory<MicromapUsageDesc> Usages { get; set; }
+    public required ReadOnlyMemory<MicromapUsageDesc> Usages { get; set; }
 
     public MicromapBits Flags { get; set; }
     public ulong OptimizedSize { get; set; }
@@ -132,7 +132,7 @@ public readonly record struct NriBuildMicromap(
     NriBuffer ScratchBuffer,
     ulong ScratchOffset = 0);
 
-/// <summary><c>StridedBufferRegion</c> naming the wrapper. A null buffer is an absent table.</summary>
+/// <summary><c>StridedBufferRegion</c> naming the wrapper. A <c>default</c> buffer is an absent table.</summary>
 public readonly record struct NriStridedBufferRegion(NriBuffer Buffer, ulong Offset = 0, ulong Size = 0, ulong Stride = 0)
 {
     internal unsafe StridedBufferRegion ToNative() => new() { buffer = Buffer.RawOrNull, offset = Offset, size = Size, stride = Stride };
@@ -186,22 +186,25 @@ public readonly unsafe struct NriAccelerationStructure : IDisposable, IEquatable
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal AccelerationStructure* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal AccelerationStructure* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriAccelerationStructure));
+
     /// <summary>NRI's own <c>nri::AccelerationStructure*</c>. Last resort.</summary>
     public nint NriHandle => (nint)_handle;
 
     /// <summary>For <c>TopLevelInstance.accelerationStructureHandle</c>.</summary>
-    public ulong GpuHandle => Extension.Table.GetAccelerationStructureHandle(Raw);
+    public ulong GpuHandle => Extension.Table.GetAccelerationStructureHandle(Live);
 
-    public ulong BuildScratchBufferSize => Extension.Table.GetAccelerationStructureBuildScratchBufferSize(Raw);
-    public ulong UpdateScratchBufferSize => Extension.Table.GetAccelerationStructureUpdateScratchBufferSize(Raw);
+    public ulong BuildScratchBufferSize => Extension.Table.GetAccelerationStructureBuildScratchBufferSize(Live);
+    public ulong UpdateScratchBufferSize => Extension.Table.GetAccelerationStructureUpdateScratchBufferSize(Live);
 
     /// <summary>The buffer backing the structure, for barriers. Owned by the structure: disposing it is a no-op.</summary>
-    public NriBuffer Buffer => new(Device, Extension.Table.GetAccelerationStructureBuffer(Raw), owned: false);
+    public NriBuffer Buffer => new(Device, Extension.Table.GetAccelerationStructureBuffer(Live), owned: false);
 
     public MemoryDesc GetMemoryDesc(MemoryLocation location)
     {
         MemoryDesc desc;
-        Extension.Table.GetAccelerationStructureMemoryDesc(Raw, location, &desc);
+        Extension.Table.GetAccelerationStructureMemoryDesc(Live, location, &desc);
         return desc;
     }
 
@@ -209,18 +212,18 @@ public readonly unsafe struct NriAccelerationStructure : IDisposable, IEquatable
     public NriDescriptor CreateDescriptor()
     {
         Descriptor* descriptor = null;
-        NriException.Check(Extension.Table.CreateAccelerationStructureDescriptor(Raw, &descriptor), "CreateAccelerationStructureDescriptor");
+        NriException.Check(Extension.Table.CreateAccelerationStructureDescriptor(Live, &descriptor), "CreateAccelerationStructureDescriptor");
         return new NriDescriptor(Device, descriptor, NriDescriptorKind.TextureView);
     }
 
     /// <summary><c>ID3D12Resource*</c> or <c>VkAccelerationStructureKHR</c>. Last resort.</summary>
-    public ulong GetNativeObject() => Extension.Table.GetAccelerationStructureNativeObject(Raw);
+    public ulong GetNativeObject() => Extension.Table.GetAccelerationStructureNativeObject(Live);
 
     /// <summary>Sets a debug name, shown by validation layers and GPU debuggers.</summary>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>Bound into or placed in <paramref name="memory"/>, which then refuses disposal while this structure lives.</summary>
     internal void BoundTo(NriMemory memory) => Device.Resources.Bind(_handle, _generation, memory.Raw, memory.Generation);
@@ -229,10 +232,14 @@ public readonly unsafe struct NriAccelerationStructure : IDisposable, IEquatable
     public void Dispose()
     {
         if (_handle is null || NriObject.ProcessExiting) return;
-        if (Device.Resources.Release(_handle, _generation)) Extension.Table.DestroyAccelerationStructure(_handle);
+        if (Device.Resources.Release(_handle, _generation))
+        {
+            Extension.Table.DestroyAccelerationStructure(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriAccelerationStructure other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriAccelerationStructure other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_extension, other._extension);
     public override bool Equals(object? obj) => obj is NriAccelerationStructure other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriAccelerationStructure left, NriAccelerationStructure right) => left.Equals(right);
@@ -271,28 +278,31 @@ public readonly unsafe struct NriMicromap : IDisposable, IEquatable<NriMicromap>
     /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
     internal Micromap* RawOrNull => _handle;
 
+    /// <summary>The pointer for this handle's own calls: <see cref="ObjectDisposedException"/> once destroyed through any copy.</summary>
+    internal Micromap* Live => _generation == 0 || Device.Resources.IsLive(_handle, _generation) ? Raw : throw new ObjectDisposedException(nameof(NriMicromap));
+
     /// <summary>NRI's own <c>nri::Micromap*</c>. Last resort.</summary>
     public nint NriHandle => (nint)_handle;
 
-    public ulong BuildScratchBufferSize => Extension.Table.GetMicromapBuildScratchBufferSize(Raw);
+    public ulong BuildScratchBufferSize => Extension.Table.GetMicromapBuildScratchBufferSize(Live);
 
     /// <summary>The buffer backing the micromap, for barriers. Owned by the micromap: disposing it is a no-op.</summary>
-    public NriBuffer Buffer => new(Device, Extension.Table.GetMicromapBuffer(Raw), owned: false);
+    public NriBuffer Buffer => new(Device, Extension.Table.GetMicromapBuffer(Live), owned: false);
 
     public MemoryDesc GetMemoryDesc(MemoryLocation location)
     {
         MemoryDesc desc;
-        Extension.Table.GetMicromapMemoryDesc(Raw, location, &desc);
+        Extension.Table.GetMicromapMemoryDesc(Live, location, &desc);
         return desc;
     }
 
-    public ulong GetNativeObject() => Extension.Table.GetMicromapNativeObject(Raw);
+    public ulong GetNativeObject() => Extension.Table.GetMicromapNativeObject(Live);
 
     /// <summary>Sets a debug name, shown by validation layers and GPU debuggers.</summary>
     public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
     /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
-    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Live, name);
 
     /// <summary>Bound into or placed in <paramref name="memory"/>, which then refuses disposal while this micromap lives.</summary>
     internal void BoundTo(NriMemory memory) => Device.Resources.Bind(_handle, _generation, memory.Raw, memory.Generation);
@@ -301,10 +311,14 @@ public readonly unsafe struct NriMicromap : IDisposable, IEquatable<NriMicromap>
     public void Dispose()
     {
         if (_handle is null || NriObject.ProcessExiting) return;
-        if (Device.Resources.Release(_handle, _generation)) Extension.Table.DestroyMicromap(_handle);
+        if (Device.Resources.Release(_handle, _generation))
+        {
+            Extension.Table.DestroyMicromap(_handle);
+            Device.Resources.Destroyed();
+        }
     }
 
-    public bool Equals(NriMicromap other) => _handle == other._handle && _generation == other._generation;
+    public bool Equals(NriMicromap other) => _handle == other._handle && _generation == other._generation && ReferenceEquals(_extension, other._extension);
     public override bool Equals(object? obj) => obj is NriMicromap other && Equals(other);
     public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
     public static bool operator ==(NriMicromap left, NriMicromap right) => left.Equals(right);
@@ -405,7 +419,7 @@ public sealed unsafe class NriRayTracingExtension
     {
         using var native = new AccelerationStructureDescNative(desc);
         AccelerationStructure* handle = null;
-        NriException.Check(Table.CreatePlacedAccelerationStructure(Device.Raw, memory.Raw, offset, native.Pointer, &handle), "CreatePlacedAccelerationStructure");
+        NriException.Check(Table.CreatePlacedAccelerationStructure(Device.Raw, memory.Live, offset, native.Pointer, &handle), "CreatePlacedAccelerationStructure");
         var structure = new NriAccelerationStructure(this, handle, desc.Type);
         structure.BoundTo(memory);
         return structure;
@@ -425,7 +439,7 @@ public sealed unsafe class NriRayTracingExtension
     {
         var native = stackalloc BindAccelerationStructureMemoryDesc[bindings.Length];
         for (var i = 0; i < bindings.Length; i++)
-            native[i] = new BindAccelerationStructureMemoryDesc { accelerationStructure = bindings[i].Structure.Raw, memory = bindings[i].Memory.Raw, offset = bindings[i].Offset };
+            native[i] = new BindAccelerationStructureMemoryDesc { accelerationStructure = bindings[i].Structure.Live, memory = bindings[i].Memory.Live, offset = bindings[i].Offset };
         NriException.Check(Table.BindAccelerationStructureMemory(native, (uint)bindings.Length), "BindAccelerationStructureMemory");
         foreach (var (structure, memory, _) in bindings) structure.BoundTo(memory);
     }
@@ -464,7 +478,7 @@ public sealed unsafe class NriRayTracingExtension
         {
             var native = ToNative(desc, usages);
             Micromap* handle = null;
-            NriException.Check(Table.CreatePlacedMicromap(Device.Raw, memory.Raw, offset, &native, &handle), "CreatePlacedMicromap");
+            NriException.Check(Table.CreatePlacedMicromap(Device.Raw, memory.Live, offset, &native, &handle), "CreatePlacedMicromap");
             var micromap = new NriMicromap(this, handle);
             micromap.BoundTo(memory);
             return micromap;
@@ -487,7 +501,7 @@ public sealed unsafe class NriRayTracingExtension
     {
         var native = stackalloc BindMicromapMemoryDesc[bindings.Length];
         for (var i = 0; i < bindings.Length; i++)
-            native[i] = new BindMicromapMemoryDesc { micromap = bindings[i].Micromap.Raw, memory = bindings[i].Memory.Raw, offset = bindings[i].Offset };
+            native[i] = new BindMicromapMemoryDesc { micromap = bindings[i].Micromap.Live, memory = bindings[i].Memory.Live, offset = bindings[i].Offset };
         NriException.Check(Table.BindMicromapMemory(native, (uint)bindings.Length), "BindMicromapMemory");
         foreach (var (micromap, memory, _) in bindings) micromap.BoundTo(memory);
     }
@@ -654,7 +668,6 @@ public sealed unsafe class NriRayTracingExtension
         return native;
     }
 
-    /// <summary>A pinned native <c>AccelerationStructureDesc</c> for the duration of one call.</summary>
     /// <summary>
     /// <c>AccelerationStructureDesc</c> with its geometries and their micromap descs in one native block:
     /// no managed allocation, so a bottom level rebuilt per frame costs nothing on the managed heap.
@@ -673,7 +686,15 @@ public sealed unsafe class NriRayTracingExtension
             _desc = (AccelerationStructureDesc*)block;
             var native = (BottomLevelGeometryDesc*)(block + sizeof(AccelerationStructureDesc));
             var micromaps = (BottomLevelTrianglesMicromapDesc*)(native + n);
-            for (var i = 0; i < n; i++) native[i] = ToNative(in geometries[i], micromaps + i, forCreation: true);
+            try
+            {
+                for (var i = 0; i < n; i++) native[i] = ToNative(in geometries[i], micromaps + i, forCreation: true);
+            }
+            catch
+            {
+                NativeMemory.Free(block); // a default buffer in a geometry: the caller's using never got the block
+                throw;
+            }
             *_desc = new AccelerationStructureDesc
             {
                 optimizedSize = desc.OptimizedSize,

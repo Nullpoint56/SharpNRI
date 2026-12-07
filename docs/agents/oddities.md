@@ -229,13 +229,12 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   command-buffer, queue and thread annotations `malloc`ed their UTF-8 name per call, now encoded on
   the stack up to 255 bytes (`Utf8.StackBytes`). CI job `zero-alloc` (Actions budget).
 - **Resource churn was exempt until 2026-12-07.** The check let every `Create*` / `Dispose` and the
-  memory requirement and binding calls through as "once per object", and a downstream streaming
-  renderer measured ~10 KB per view change in exactly those calls (a class wrapper per created
-  object, `AccelerationStructureDescNative` as a class with two pinned arrays, init-only descs,
+  memory requirement and binding calls through as "once per object", and a streaming renderer
+  allocated on the managed heap in exactly those calls (a class wrapper per created object, `AccelerationStructureDescNative` as a class with two pinned arrays, init-only descs,
   `SetDebugName(string)` only). Now anything that creates, destroys, binds, sizes or views one of the
   six resource types counts as per-frame whatever its name; the stricter check listed 41 unmeasured
-  calls before the fix. `AllocationTests.Creating_and_destroying_streamed_resources_allocates_nothing_once_warmed`:
-  300 frames of 24 resources each, 0 managed bytes, live count unchanged (NONE, handles).
+  calls against e6a41ba0's binding. `AllocationTests.Creating_and_destroying_streamed_resources_allocates_nothing_once_warmed`
+  at 36188db7 on NONE: 300 frames of 24 resources each, 0 managed bytes, live count unchanged.
 - **Zero-allocation frames** (`AllocationTests`, NONE): 300 whole frames (allocator and pool reset,
   sets into a reused span plus one single, `Update` / `UpdateRange` / `CopyRange`, recording with
   `SetPipeline` and both `SetRootConstants` overloads, submit with wait and signal fences and
