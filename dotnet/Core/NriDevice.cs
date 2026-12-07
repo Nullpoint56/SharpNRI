@@ -27,11 +27,15 @@ public sealed unsafe partial class NriDevice : NriObject
     private readonly INriAllocator? _allocatorInstance;
     private readonly NriQueue?[][] _queues;
     private int _children;
+
+    /// <summary>The live resource handles (buffers, textures, descriptors, memory, acceleration structures, micromaps).</summary>
+    internal NriResourceRegistry Resources { get; }
     private string? _lastError;
 
     private NriDevice(Device* handle, MessageBridge messages, AllocatorBridge? allocator, INriAllocator? allocatorInstance)
         : base(handle, "NriDevice")
     {
+        Resources = new NriResourceRegistry(this);
         _messages = messages;
         _allocator = allocator;
         _allocatorInstance = allocatorInstance;

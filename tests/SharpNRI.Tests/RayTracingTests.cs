@@ -52,7 +52,7 @@ public sealed class RayTracingTests
         using var blas = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, new NriAccelerationStructureDesc
         {
             Type = AccelerationStructureType.BOTTOM_LEVEL,
-            Geometries = [NriBottomLevelGeometry.FromTriangles(triangles with { VertexBuffer = NriBuffer.HasBuffer }, BottomLevelGeometryBits.OPAQUE_GEOMETRY)],
+            Geometries = new NriBottomLevelGeometry[] { NriBottomLevelGeometry.FromTriangles(triangles with { VertexBuffer = NriBuffer.HasBuffer }, BottomLevelGeometryBits.OPAQUE_GEOMETRY) },
             Flags = AccelerationStructureBits.PREFER_FAST_TRACE,
         });
         using var tlas = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, new NriAccelerationStructureDesc

@@ -74,7 +74,7 @@ public readonly record struct NriVideoBitstreamRange
 /// <summary><c>VideoDecodeBitstreamRange</c> naming the buffer, with host data as memory. Provide at least one source supported by <c>VideoCapabilities.decodeBitstreamSourceMask</c>.</summary>
 public readonly record struct NriVideoDecodeBitstreamRange
 {
-    public NriBuffer? Buffer { get; init; }
+    public NriBuffer Buffer { get; init; }
 
     /// <summary>Optional host bytes; the range starts at their first byte (<c>offset</c> applies only to <c>buffer</c>). Pinned for the call, not copied.</summary>
     public ReadOnlyMemory<byte> Data { get; init; }
@@ -131,11 +131,11 @@ public readonly record struct NriVideoEncodeDesc
 
     public NriVideoPicture? ReconstructedPicture { get; init; }
 
-    public NriBuffer? Metadata { get; init; }
+    public NriBuffer Metadata { get; init; }
 
     public ulong MetadataOffset { get; init; }
 
-    public NriBuffer? ResolvedMetadata { get; init; }
+    public NriBuffer ResolvedMetadata { get; init; }
 
     public ulong ResolvedMetadataOffset { get; init; }
 
@@ -300,7 +300,6 @@ public sealed unsafe class NriVideoExtension
     /// <summary>A picture over a texture layer. Width and height default to the texture's.</summary>
     public NriVideoPicture CreateVideoPicture(in NriVideoPictureDesc videoPictureDesc)
     {
-        ArgumentNullException.ThrowIfNull(videoPictureDesc.Texture);
         var desc = new VideoPictureDesc
         {
             texture = videoPictureDesc.Texture.Raw,
@@ -404,7 +403,7 @@ public sealed unsafe class NriVideoExtension
             {
                 desc.bitstream = new VideoDecodeBitstreamRange
                 {
-                    buffer = bitstream.Buffer is null ? null : bitstream.Buffer.Raw,
+                    buffer = bitstream.Buffer.RawOrNull,
                     data = data,
                     offset = bitstream.Offset,
                     size = bitstream.Size,
@@ -790,9 +789,9 @@ internal static unsafe class NriVideoMarshal
         n.rateControlDesc = s.RateControlDesc is { } rateControlDescV ? arena.Push(rateControlDescV) : null;
         n.flags = s.Flags;
         n.reconstructedPicture = s.ReconstructedPicture is null ? null : s.ReconstructedPicture.Raw;
-        n.metadata = s.Metadata is null ? null : s.Metadata.Raw;
+        n.metadata = s.Metadata.RawOrNull;
         n.metadataOffset = s.MetadataOffset;
-        n.resolvedMetadata = s.ResolvedMetadata is null ? null : s.ResolvedMetadata.Raw;
+        n.resolvedMetadata = s.ResolvedMetadata.RawOrNull;
         n.resolvedMetadataOffset = s.ResolvedMetadataOffset;
         { var src = s.References.Span; var dst = arena.Alloc<VideoReference>(src.Length); for (var i = 0; i < src.Length; i++) dst[i] = src[i].ToNative(); n.references = dst; n.referenceNum = checked((uint)src.Length); }
         n.reconstructedSlot = s.ReconstructedSlot;

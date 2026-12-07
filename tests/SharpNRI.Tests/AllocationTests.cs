@@ -512,4 +512,120 @@ public sealed class AllocationTests
         cmd.CopyBuffer(destination, 0, source, 0, 256);
         cmd.End();
     }
+
+    /// <summary>
+    /// Creating and destroying the resources a streaming renderer churns allocates nothing on the
+    /// managed heap once warmed: buffers, textures, memory, views, samplers, acceleration structures
+    /// and micromaps, each created committed, unbound-then-bound and placed, sized, named from
+    /// characters, and destroyed, every frame. They are handles; the device's registry of live
+    /// handles grows to the working set during the warm-up and is reused after it. A downstream
+    /// renderer measured ~10 KB per view change on the class wrappers these replaced (2026-12-07).
+    /// </summary>
+    [Fact]
+    public void Creating_and_destroying_streamed_resources_allocates_nothing_once_warmed()
+    {
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(GraphicsAPI.NONE, messages);
+        var rt = device.RayTracing;
+        var bufferDesc = new BufferDesc { size = 4096, usage = BufferUsageBits.SHADER_RESOURCE_STORAGE };
+        var textureDesc = new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64 };
+        var name = "Streamed level 3".AsSpan().ToArray(); // a caller's own characters
+
+        // Reused descs and binding arrays, as a streaming loop keeps them
+        var geometries = new NriBottomLevelGeometry[] { NriBottomLevelGeometry.FromTriangles(new NriBottomLevelTriangles(NriBuffer.HasBuffer, 0, 3, 12, Format.RGB32_SFLOAT)) };
+        var structureDesc = new NriAccelerationStructureDesc { Type = AccelerationStructureType.BOTTOM_LEVEL, Geometries = geometries };
+        var usages = new MicromapUsageDesc[] { new() { triangleNum = 2, subdivisionLevel = 1, format = MicromapFormat.OPACITY_2_STATE } };
+        var micromapDesc = new NriMicromapDesc { Usages = usages };
+        var bufferBindings = new NriBufferMemoryBinding[1];
+        var textureBindings = new NriTextureMemoryBinding[1];
+        var structureBindings = new (NriAccelerationStructure, NriMemory, ulong)[1];
+        var micromapBindings = new (NriMicromap, NriMemory, ulong)[1];
+        using var commandAllocator = device.GetQueue(QueueType.GRAPHICS).CreateCommandAllocator(); // a class object, for NriObject's reads
+        ulong sink = 0;
+
+        void Frame()
+        {
+            var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 1 << 20, type = device.GetBufferMemoryDesc(bufferDesc, MemoryLocation.DEVICE).type });
+            memory.SetDebugName(name);
+            memory.SetDebugName("Memory");
+            sink += (ulong)commandAllocator.NriHandle + (commandAllocator.IsDisposed ? 1ul : 0) + (commandAllocator.Device == device ? 1ul : 0);
+
+            var committed = device.CreateCommittedBuffer(MemoryLocation.DEVICE, bufferDesc);
+            var bound = device.CreateBuffer(bufferDesc);
+            var alsoBound = device.CreateBuffer(bufferDesc);
+            sink += bound.GetMemoryDesc(MemoryLocation.DEVICE).size;
+            device.BindBufferMemory(bound, memory, 0);
+            bufferBindings[0] = new NriBufferMemoryBinding(alsoBound, memory, 4096);
+            device.BindBufferMemory(bufferBindings);
+            var placed = device.CreatePlacedBuffer(memory, 8192, bufferDesc);
+            var bufferView = committed.CreateView(BufferView.STORAGE_BUFFER, format: Format.R32_UINT);
+            var bufferViewFromDesc = placed.CreateView(new BufferViewDesc { type = BufferView.STORAGE_BUFFER, format = Format.R32_UINT, size = NriApi.WHOLE_SIZE });
+            committed.SetDebugName(name);
+            committed.SetDebugName("Committed");
+            sink += (ulong)committed.NriHandle + (committed.IsValid ? 1ul : 0) + (committed.IsDisposed ? 1ul : 0) + (committed.Device == device ? 1ul : 0) + (committed.IsOwned ? 1ul : 0);
+
+            sink += device.GetTextureMemoryDesc(textureDesc, MemoryLocation.DEVICE).size;
+            var texture = device.CreateCommittedTexture(MemoryLocation.DEVICE, textureDesc);
+            var boundTexture = device.CreateTexture(textureDesc);
+            var alsoBoundTexture = device.CreateTexture(textureDesc);
+            sink += boundTexture.GetMemoryDesc(MemoryLocation.DEVICE).size;
+            device.BindTextureMemory(boundTexture, memory, 65536);
+            textureBindings[0] = new NriTextureMemoryBinding(alsoBoundTexture, memory, 131072);
+            device.BindTextureMemory(textureBindings);
+            var placedTexture = device.CreatePlacedTexture(memory, 196608, textureDesc);
+            var textureView = texture.CreateView(TextureView.TEXTURE, Format.RGBA8_UNORM);
+            var textureViewFromDesc = placedTexture.CreateView(new TextureViewDesc { type = TextureView.TEXTURE, format = Format.RGBA8_UNORM, mipNum = NriApi.REMAINING, layerNum = NriApi.REMAINING, sliceNum = NriApi.REMAINING, planes = PlaneBits.ALL });
+            var sampler = device.CreateSampler(new SamplerDesc());
+            texture.SetDebugName(name);
+            texture.SetDebugName("Texture");
+            textureView.SetDebugName(name);
+            textureView.SetDebugName("View");
+            sink += (ulong)texture.NriHandle + (ulong)textureView.NriHandle + (texture.IsValid ? 1ul : 0) + (texture.IsDisposed ? 1ul : 0) + (texture.IsOwned ? 1ul : 0) + (texture.Device == device ? 1ul : 0)
+                + (textureView.IsValid ? 1ul : 0) + (textureView.IsDisposed ? 1ul : 0) + (textureView.Device == device ? 1ul : 0) + (ulong)textureView.Kind
+                + (ulong)memory.NriHandle + (memory.IsValid ? 1ul : 0) + (memory.IsDisposed ? 1ul : 0) + (memory.Device == device ? 1ul : 0);
+
+            sink += rt.GetAccelerationStructureMemoryDesc(structureDesc, MemoryLocation.DEVICE).size + rt.GetMicromapMemoryDesc(micromapDesc, MemoryLocation.DEVICE).size;
+            var structure = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, structureDesc);
+            var boundStructure = rt.CreateAccelerationStructure(structureDesc);
+            var alsoBoundStructure = rt.CreateAccelerationStructure(structureDesc);
+            sink += boundStructure.GetMemoryDesc(MemoryLocation.DEVICE).size;
+            rt.BindAccelerationStructureMemory(boundStructure, memory, 262144);
+            structureBindings[0] = (alsoBoundStructure, memory, 327680);
+            rt.BindAccelerationStructureMemory(structureBindings);
+            var placedStructure = rt.CreatePlacedAccelerationStructure(memory, 393216, structureDesc);
+            var structureDescriptor = structure.CreateDescriptor();
+            structure.SetDebugName(name);
+            structure.SetDebugName("Bottom level");
+            sink += (ulong)structure.NriHandle + structure.Buffer.Desc.size + (structure.IsValid ? 1ul : 0) + (structure.IsDisposed ? 1ul : 0) + (structure.Device == device ? 1ul : 0) + (structure.Extension == rt ? 1ul : 0);
+
+            var micromap = rt.CreateCommittedMicromap(MemoryLocation.DEVICE, micromapDesc);
+            var boundMicromap = rt.CreateMicromap(micromapDesc);
+            sink += boundMicromap.GetMemoryDesc(MemoryLocation.DEVICE).size;
+            micromapBindings[0] = (boundMicromap, memory, 458752);
+            rt.BindMicromapMemory(micromapBindings);
+            var placedMicromap = rt.CreatePlacedMicromap(memory, 524288, micromapDesc);
+            micromap.SetDebugName(name);
+            micromap.SetDebugName("Micromap");
+            sink += (ulong)micromap.NriHandle + micromap.Buffer.Desc.size + (micromap.IsValid ? 1ul : 0) + (micromap.IsDisposed ? 1ul : 0) + (micromap.Device == device ? 1ul : 0) + (micromap.Extension == rt ? 1ul : 0);
+
+            // Resources first, then the memory they are in (which refuses otherwise)
+            placedMicromap.Dispose(); boundMicromap.Dispose(); micromap.Dispose();
+            structureDescriptor.Dispose(); placedStructure.Dispose(); alsoBoundStructure.Dispose(); boundStructure.Dispose(); structure.Dispose();
+            sampler.Dispose(); textureViewFromDesc.Dispose(); textureView.Dispose();
+            placedTexture.Dispose(); alsoBoundTexture.Dispose(); boundTexture.Dispose(); texture.Dispose();
+            bufferViewFromDesc.Dispose(); bufferView.Dispose(); placed.Dispose(); alsoBound.Dispose(); bound.Dispose(); committed.Dispose();
+            memory.Dispose();
+        }
+
+        for (var i = 0; i < 4; i++) Frame(); // warm-up: JIT, the registry's tables, the native desc paths
+        var live = device.LiveObjects;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < Iterations; i++) Frame();
+        var delta = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Record($"NONE: {Iterations} create/destroy frames of 24 resources each: {delta} managed bytes (sink {sink % 7})");
+        Assert.Equal(0, delta);
+        Assert.Equal(live, device.LiveObjects);
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
 }

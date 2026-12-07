@@ -47,6 +47,14 @@ internal static unsafe class Utf8
     /// <summary>Stack bytes a per-frame string (an annotation) is encoded into before native memory is used.</summary>
     internal const int StackBytes = 256;
 
+    /// <summary>NRI's SetDebugName for any object, from characters: on the stack when they fit, never on the managed heap.</summary>
+    internal static void SetDebugName(NriDevice device, void* handle, ReadOnlySpan<char> name)
+    {
+        Span<byte> stack = stackalloc byte[StackBytes];
+        using var utf8 = new Scoped(name, stack);
+        device.Core.SetDebugName(handle, utf8);
+    }
+
     /// <summary>Scoped allocation so call sites read as C# rather than try/finally ladders.</summary>
     internal readonly ref struct Scoped
     {
@@ -75,6 +83,29 @@ internal static unsafe class Utf8
             var count = Encoding.UTF8.GetBytes(value, stack);
             stack[count] = 0;
             _p = (sbyte*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(stack));
+        }
+
+        /// <summary>
+        /// <see cref="Scoped(string, Span{byte})"/> for characters a caller formatted into its own buffer,
+        /// so a per-object name needs no string.
+        /// </summary>
+        internal Scoped(ReadOnlySpan<char> value, Span<byte> stack)
+        {
+            var count = Encoding.UTF8.GetByteCount(value);
+            Span<byte> target;
+            if (count < stack.Length)
+            {
+                target = stack;
+                _owned = false;
+            }
+            else
+            {
+                target = new Span<byte>(NativeMemory.Alloc((nuint)count + 1), count + 1);
+                _owned = true;
+            }
+            Encoding.UTF8.GetBytes(value, target);
+            target[count] = 0;
+            _p = (sbyte*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(target));
         }
 
         public static implicit operator sbyte*(Scoped s) => s._p;

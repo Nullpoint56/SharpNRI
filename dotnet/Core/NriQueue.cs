@@ -259,13 +259,12 @@ public sealed unsafe class NriQueue
 
     /// <summary>
     /// Sets a debug name on the native queue (<c>ID3D12CommandQueue</c>, <c>VkQueue</c>), shown by
-    /// validation layers and GPU debuggers, as <see cref="NriObject.SetDebugName"/> does for objects.
+    /// validation layers and GPU debuggers, as <see cref="NriObject.SetDebugName(string)"/> does for objects.
     /// </summary>
-    public void SetDebugName(string name)
-    {
-        using var utf8 = new Interop.Utf8.Scoped(name);
-        Device.Core.SetDebugName(_handle, utf8);
-    }
+    public void SetDebugName(string name) => SetDebugName(name.AsSpan());
+
+    /// <summary><see cref="SetDebugName(string)"/> from characters, so a name needs no string.</summary>
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, _handle, name);
 
     /// <summary>
     /// The native queue: <c>ID3D12CommandQueue*</c> on D3D12, <c>VkQueue</c> on Vulkan. Last resort.

@@ -56,7 +56,7 @@ public sealed class TriangleTests(ITestOutputHelper output)
     /// <paramref name="target"/> when given (64x64 RGBA8_UNORM with COLOR_ATTACHMENT usage, owned
     /// by the caller, left in the COPY_SOURCE layout), otherwise into a committed texture of its own.
     /// </summary>
-    internal static byte[] RenderTriangle(NriDevice device, NriTexture? target = null)
+    internal static byte[] RenderTriangle(NriDevice device, NriTexture target = default)
     {
         ref readonly var desc = ref device.Desc;
         var api = device.GraphicsApi;
@@ -68,7 +68,7 @@ public sealed class TriangleTests(ITestOutputHelper output)
         using var commandBuffer = allocator.CreateCommandBuffer();
         using var fence = device.CreateFence();
 
-        using var ownTarget = target is null
+        using var ownTarget = !target.IsValid
             ? device.CreateCommittedTexture(MemoryLocation.DEVICE, new TextureDesc
             {
                 type = TextureType.TEXTURE_2D,
@@ -76,8 +76,8 @@ public sealed class TriangleTests(ITestOutputHelper output)
                 format = Format.RGBA8_UNORM,
                 width = Size, height = Size, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1,
             })
-            : null;
-        target ??= ownTarget!;
+            : default;
+        if (!target.IsValid) target = ownTarget;
         Assert.True(target.Desc is { width: Size, height: Size, format: Format.RGBA8_UNORM }, "the target must be 64x64 RGBA8_UNORM");
         using var targetView = target.CreateView(TextureView.COLOR_ATTACHMENT, Format.RGBA8_UNORM);
 

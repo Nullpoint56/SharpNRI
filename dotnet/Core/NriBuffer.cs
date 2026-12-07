@@ -1,4 +1,10 @@
 // L2 — a buffer.
+//
+// A handle (readonly struct), as NRI's own Buffer* is: creating and destroying one allocates nothing
+// managed, which a streaming renderer does every few frames. The device's registry
+// (NriResourceRegistry) keeps what a class kept: whether this copy is still the live buffer
+// (Dispose of a stale or second copy is a no-op), the device's live count, and the memory it is
+// bound into. Using a destroyed handle in any other call is NRI's to report, as in C++.
 
 using SharpNRI.Native;
 using Buffer = SharpNRI.Native.Buffer;
@@ -6,33 +12,59 @@ using Buffer = SharpNRI.Native.Buffer;
 namespace SharpNRI;
 
 /// <summary>A buffer. Unbound until placed in memory unless created committed or placed.</summary>
-public sealed unsafe class NriBuffer : NriObject
+/// <remarks>
+/// A handle: copies refer to the same buffer, <see cref="Dispose"/> destroys it once (later copies
+/// do nothing), and <c>default</c> is no buffer. Owned by the caller unless <see cref="IsOwned"/> is
+/// false (an acceleration structure's backing buffer).
+/// </remarks>
+public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
 {
-    private readonly bool _owned;
-    private NriMemory.Holders? _memory; // of the memory bound into or placed in through the binding, which refuses disposal while set
+    private readonly NriDevice? _device;
+    private readonly Buffer* _handle;
+    private readonly ulong _generation; // 0: not owned by the caller
 
-    internal NriBuffer(NriDevice device, Buffer* handle, bool owned = true) : base(handle, "NriBuffer")
+    internal NriBuffer(NriDevice device, Buffer* handle, bool owned = true)
     {
+        ArgumentNullException.ThrowIfNull(handle);
         _device = device;
-        _owned = owned;
-        if (owned) device.ChildCreated();
+        _handle = handle;
+        _generation = owned ? device.Resources.Register(handle) : 0;
+    }
+
+    private NriBuffer(Buffer* sentinel)
+    {
+        _handle = sentinel;
     }
 
     /// <summary>
     /// The <c>HAS_BUFFER</c> sentinel: tells an <see cref="NriAccelerationStructureDesc"/> that a
     /// buffer will be present at build time without naming one. Valid nowhere else.
     /// </summary>
-    public static NriBuffer HasBuffer { get; } = new(null!, NriApi.HAS_BUFFER, owned: false);
+    public static NriBuffer HasBuffer { get; } = new(NriApi.HAS_BUFFER);
 
-    private readonly NriDevice _device = null!;
+    /// <exception cref="InvalidOperationException">On <see cref="HasBuffer"/> or <c>default</c>, which belong to no device.</exception>
+    public NriDevice Device => _device ?? throw new InvalidOperationException(_handle == NriApi.HAS_BUFFER
+        ? "NriBuffer.HasBuffer is a sentinel for AccelerationStructureDesc and has no device, desc or view."
+        : "default(NriBuffer) is no buffer.");
 
-    /// <exception cref="InvalidOperationException">On <see cref="HasBuffer"/>, which belongs to no device.</exception>
-    public override NriDevice Device => _device ?? throw new InvalidOperationException("NriBuffer.HasBuffer is a sentinel for AccelerationStructureDesc and has no device, desc or view.");
+    /// <summary>False for <c>default</c>.</summary>
+    public bool IsValid => _handle is not null;
 
     /// <summary>False for a buffer NRI owns (an acceleration structure's backing buffer): disposing it is a no-op.</summary>
-    public bool IsOwned => _owned;
+    public bool IsOwned => _generation != 0;
 
-    internal Buffer* Raw => (Buffer*)Handle;
+    /// <summary>True once this buffer was destroyed through any copy of the handle.</summary>
+    public bool IsDisposed => _generation != 0 && !Device.Resources.IsLive(_handle, _generation);
+
+    internal Buffer* Raw => _handle is not null ? _handle : throw new InvalidOperationException("default(NriBuffer) is no buffer.");
+
+    /// <summary>The pointer, or null for <c>default</c>: an absent optional argument.</summary>
+    internal Buffer* RawOrNull => _handle;
+
+    /// <summary>NRI's own <c>nri::Buffer*</c>, for <see cref="NriApi"/> or a table the binding has no form for. Last resort.</summary>
+    public nint NriHandle => (nint)_handle;
+
+    internal ulong Generation => _generation;
 
     /// <summary>The desc NRI holds for this buffer.</summary>
     public ref readonly BufferDesc Desc => ref *Device.Core.GetBufferDesc(Raw);
@@ -98,17 +130,25 @@ public sealed unsafe class NriBuffer : NriObject
         return NriSharedHandle.From(Device, in h);
     }
 
-    /// <summary>Bound into or placed in <paramref name="memory"/>, which then outlives this buffer.</summary>
-    internal void BoundTo(NriMemory memory) => NriMemory.Track(ref _memory, memory);
+    /// <summary>Sets a debug name, shown by validation layers and GPU debuggers. D3D skips a buffer not yet bound to memory.</summary>
+    public void SetDebugName(string name) => SetDebugName(name.AsSpan());
 
-    private protected override void Destroy(void* handle)
+    /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string.</summary>
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Raw, name);
+
+    /// <summary>Bound into or placed in <paramref name="memory"/>, which then refuses disposal while this buffer lives.</summary>
+    internal void BoundTo(NriMemory memory) => Device.Resources.Bind(_handle, _generation, memory.Raw, memory.Generation);
+
+    /// <summary>Destroys the buffer. A no-op for a buffer NRI owns, a second call, or a copy of a handle already disposed.</summary>
+    public void Dispose()
     {
-        if (_owned) Device.Core.DestroyBuffer((Buffer*)handle);
+        if (_generation == 0 || NriObject.ProcessExiting) return;
+        if (Device.Resources.Release(_handle, _generation)) Device.Core.DestroyBuffer(_handle);
     }
 
-    private protected override void OnDestroyed()
-    {
-        NriMemory.Release(ref _memory);
-        if (_owned) base.OnDestroyed();
-    }
+    public bool Equals(NriBuffer other) => _handle == other._handle && _generation == other._generation;
+    public override bool Equals(object? obj) => obj is NriBuffer other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine((nint)_handle, _generation);
+    public static bool operator ==(NriBuffer left, NriBuffer right) => left.Equals(right);
+    public static bool operator !=(NriBuffer left, NriBuffer right) => !left.Equals(right);
 }

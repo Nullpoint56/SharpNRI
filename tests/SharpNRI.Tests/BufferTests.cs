@@ -308,7 +308,7 @@ public sealed class BufferTests
         b.Dispose();
         b.Dispose();
         Assert.Equal(1, device.LiveObjects);
-        Assert.Throws<ObjectDisposedException>(() => b.Desc.size);
+        Assert.True(b.IsDisposed); // a handle: the second Dispose was a no-op; using it now is NRI's to report
         a.Dispose();
         Assert.Equal(0, device.LiveObjects);
         Assert.DoesNotContain(messages, m => m.IsError);
