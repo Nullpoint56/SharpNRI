@@ -251,11 +251,31 @@ Caveats:
 
 ## Lifetime and ownership
 
-- Every object is an `NriObject`: one create call, `Dispose` calls the one `Destroy*`. No
+- Two kinds of object, by how they are used. **Resources are handles**: `NriBuffer`, `NriTexture`,
+  `NriDescriptor` (views, samplers), `NriMemory`, `NriAccelerationStructure`, `NriMicromap` are
+  small `readonly struct`s, as NRI's own pointers are, so creating and destroying them while
+  streaming allocates nothing on the managed heap. Copies refer to the same object; `Dispose`
+  destroys it once, and a second `Dispose` of any copy is a no-op, also after NRI has made a new
+  object at the same pointer; `IsDisposed` tells; `default` is no object (`IsValid` false), which
+  is also what an absent optional argument takes. A destroyed handle's own members (`Desc`, `Map`,
+  `CreateView`, `SetDebugName`, ...) and the memory binding and placement calls throw
+  `ObjectDisposedException`. Passed into a command, a barrier or a desc it is not checked (that
+  would cost a lookup per argument per command) and is undefined, as a destroyed pointer is in C++:
+  NRI's validation does not catch it either.
+  **Everything else is an `NriObject` class** (device, queues' command allocators and buffers,
+  pipelines, layouts, pools, fences, swap chains, query pools, streamers, ...): one create call,
+  `Dispose` calls the one `Destroy*`, and a disposed object throws `ObjectDisposedException`. No
   finalizers anywhere.
+- A handle another object owns (a swap chain's texture, a streamer's buffer, an acceleration
+  structure's or micromap's backing `Buffer`) has `IsOwned` false: disposing it is a no-op, and it is
+  valid while its owner lives (it cannot tell when the owner is gone, like an NRI pointer).
 - `NriDevice.Dispose` throws while any child is alive; the device stays usable.
   `device.LiveObjects` is the count.
-- A forgotten `Dispose` leaks until process exit; it never corrupts.
+- A forgotten `Dispose` leaks until process exit; it never corrupts. One exception at exit: a
+  D3D12 device still alive with the debug layer on (`EnableGraphicsApiValidation`) makes the process
+  fail-fast as it ends (`0xC0000602`, "Attempt to execute managed code after the .NET runtime thread
+  state has been destroyed"): the layer calls back into the binding from its own thread after .NET
+  has shut down. Dispose every device before the process exits.
 - Disposal during process shutdown is skipped (the native library may be unloaded).
 - Not disposable: `NriQueue` (the device owns it), `NriDescriptorSet` (a struct, not an object:
   the handle plus its pool; the pool owns the set, and `pool.Reset()` or disposing the pool
@@ -534,7 +554,8 @@ fence.Wait(1);
 ## Zero allocation
 
 The contract: every call of the binding allocates nothing per frame, managed or through the host
-allocator, except creation and destruction and the setup calls named below. Measured on NONE (which
+allocator, except the creation and destruction of long-lived objects and the setup calls named below.
+Resources are not exempt: a streaming renderer creates and destroys them every few frames. Measured on NONE (which
 does nothing per call, so any allocation is the binding's) after one warm-up frame, over 300
 frames: 0 managed bytes (`AllocationTests`, `ExtensionAllocationTests`), and for the core frames 0
 host allocations, reallocations and frees through `NriCountingAllocator`; `Map` / `Unmap` on each
@@ -548,14 +569,23 @@ binding is counted.
   `Nri` helpers (format conversions, `GetFormatProps`, thread annotations), and every extension's
   per-frame calls (streamer, upscaler, ImGui, video decode and encode with their feedback and
   bitstream writers, ray tracing builds, copies, size queries and dispatches, low latency,
-  acquire, present and `WaitForPresent`) are measured; a call added to the binding fails that test
-  until it is.
+  acquire, present and `WaitForPresent`) are measured, and so is the life of every resource handle:
+  creating buffers, textures, memory, views, samplers, acceleration structures and micromaps
+  (committed, unbound then bound, placed), sizing them (`GetMemoryDesc`, the desc forms), binding
+  memory, naming them and destroying them (at 36188db7 on NONE: 300 frames of 24 such objects each,
+  0 managed bytes once the device's table of live handles has grown to the working set). A call added to the binding
+  fails that test until it is.
 - Annotations (`cmd.BeginAnnotation`, `queue.Annotation`, `Nri.Annotate`, ...) encode their name on
   the stack up to 255 UTF-8 bytes; a longer name goes through native memory, still no managed
   allocation.
-- Allocate by design, named in `AllocationCoverageTests` with the reason: object creation
-  (`Create*`, `AllocateMemory`, `AllocateAndBindMemory`) and binding memory, memory requirements,
-  capability queries, exports (`GetSharedHandle`), debug names, adapter enumeration, the desc forms
+- `SetDebugName(ReadOnlySpan<char>)` names an object from the caller's own characters the same way,
+  so a per-object name (`"Texture {id} from {level}"` formatted into a buffer) needs no string.
+- `NriAccelerationStructureDesc` and `NriMicromapDesc` are settable and take their geometries and
+  usages as `ReadOnlyMemory` (a slice of the caller's array): keep one desc and reuse it.
+- Allocate by design, named in `AllocationCoverageTests` with the reason: creating long-lived
+  objects (device, pipelines, layouts, pools, fences, swap chains, ...), `AllocateAndBindMemory` (an
+  array of allocations; `AllocateMemory` and `Bind*Memory` are the streaming path), shared resources,
+  capability queries, exports (`GetSharedHandle`), adapter enumeration, the desc forms
   with arrays (`NriPipelineLayoutDesc`, `NriGraphicsPipelineDesc`, ...), `queue.UploadData`,
   `Nri.GetFormatName` and `Nri.GetGraphicsAPIString` (new strings; `GetFormatProps` is the per-frame
   form), `NriPipelineCache.GetData`, and the array-returning
@@ -985,18 +1015,18 @@ var tex = device.WrapperVK.CreateTextureVK(/* ... */);
 - `CreateMemoryVK` with `mappedMemory = 0`: NRI maps the memory itself.
 - `WrapperVK` also returns `GetInstanceVK`, `GetPhysicalDeviceVK`, `GetQueueFamilyIndexVK`,
   `GetInstanceProcAddrVK`, `GetDeviceProcAddrVK`.
-- Every object has `GetNativeObject()` (the `VkImage`, `ID3D12Resource*`, ...).
+- Every object and handle has `GetNativeObject()` (the `VkImage`, `ID3D12Resource*`, ...).
 
 Below the wrappers is NRI itself:
 
 ```csharp
 ref readonly var core = ref device.Core;                         // CoreInterface; device.Helper likewise
-uint size = core.GetQuerySize((QueryPool*)pool.NriHandle);       // NriHandle on every object, NriQueue, NriDescriptorSet
+uint size = core.GetQuerySize((QueryPool*)pool.NriHandle);       // NriHandle on every object and handle, NriQueue, NriDescriptorSet
 ```
 
 - `SharpNRI.Native.NriApi` has every export.
 - Bypasses the binding: no argument checks, no child counting, no marshalling. A native `Destroy*`
-  leaves the wrapper dangling. NRI's validation still runs if the device has it on.
+  leaves the binding's object or handle dangling. NRI's validation still runs if the device has it on.
 - Creating a device through `NriApi` directly with a null `CallbackInterface.AbortExecution`: NRI
   installs its own, which calls `DebugBreak()` on every error, killing the process with
   `0x80000003` when no debugger is attached. `NriDevice.Create` always supplies one.

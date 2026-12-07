@@ -308,14 +308,14 @@ public sealed unsafe class DebugAidTests
         using var allocator = queue.CreateCommandAllocator();
         using var cmd = allocator.CreateCommandBuffer();
 
-        var named = new (NriObject Object, string Name)[]
+        var named = new (Action<string> SetDebugName, string Name)[]
         {
-            (device, "Device Ä"), (buffer, "Buffer Ä"), (texture, "Texture Ä"), (placed, "Placed buffer"), (memory, "Memory"),
-            (bufferView, "Buffer view"), (textureView, "Texture view"), (sampler, "Sampler"), (pool, "Descriptor pool"),
-            (layout, "Pipeline layout"), (pipeline, "Pipeline"), (cache, "Pipeline cache"), (queries, "Query pool"),
-            (fence, "Fence"), (allocator, "Command allocator"), (cmd, "Command buffer Ä"),
+            (device.SetDebugName, "Device Ä"), (buffer.SetDebugName, "Buffer Ä"), (texture.SetDebugName, "Texture Ä"), (placed.SetDebugName, "Placed buffer"), (memory.SetDebugName, "Memory"),
+            (bufferView.SetDebugName, "Buffer view"), (textureView.SetDebugName, "Texture view"), (sampler.SetDebugName, "Sampler"), (pool.SetDebugName, "Descriptor pool"),
+            (layout.SetDebugName, "Pipeline layout"), (pipeline.SetDebugName, "Pipeline"), (cache.SetDebugName, "Pipeline cache"), (queries.SetDebugName, "Query pool"),
+            (fence.SetDebugName, "Fence"), (allocator.SetDebugName, "Command allocator"), (cmd.SetDebugName, "Command buffer Ä"),
         };
-        foreach (var (obj, name) in named) obj.SetDebugName(name);
+        foreach (var (setDebugName, name) in named) setDebugName(name);
         const string queueName = "Graphics queue Ä";
         queue.SetDebugName(queueName);
 
@@ -495,7 +495,7 @@ public sealed unsafe class DebugAidTests
         Assert.Equal("GRAPHICS queue 0", queue.ToString());
 
         buffer.Dispose();
-        Assert.Throws<ObjectDisposedException>(() => buffer.NriHandle);
+        Assert.True(buffer.IsDisposed); // a handle: NriHandle still reads the old pointer, which NRI no longer holds
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 

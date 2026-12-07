@@ -26,6 +26,9 @@ public abstract unsafe class NriObject : IDisposable
 
     private static volatile bool s_processExiting;
 
+    /// <summary>True once the process is exiting: native objects are left to the OS, as NRI may be gone.</summary>
+    internal static bool ProcessExiting => s_processExiting;
+
     static NriObject()
     {
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => s_processExiting = true;
@@ -82,11 +85,10 @@ public abstract unsafe class NriObject : IDisposable
     /// Sets a debug name on the native object, shown by validation layers and GPU debuggers.
     /// D3D skips buffers and textures not yet bound to memory.
     /// </summary>
-    public void SetDebugName(string name)
-    {
-        using var utf8 = new Interop.Utf8.Scoped(name);
-        Device.Core.SetDebugName(Handle, utf8);
-    }
+    public void SetDebugName(string name) => SetDebugName(name.AsSpan());
+
+    /// <summary><see cref="SetDebugName(string)"/> from characters, so a per-object name needs no string: on the stack when it fits.</summary>
+    public void SetDebugName(ReadOnlySpan<char> name) => Interop.Utf8.SetDebugName(Device, Handle, name);
 
     public void Dispose()
     {

@@ -178,8 +178,8 @@ public sealed class RayTracingMemoryTests
         var desc = RayScene.BlasDesc();
 
         var bound = rt.CreateAccelerationStructure(desc);
-        NriAccelerationStructure? placed = null;
-        NriMemory? memory = null;
+        NriAccelerationStructure placed = default;
+        NriMemory memory = default;
         try
         {
             var requirement = bound.GetMemoryDesc(MemoryLocation.DEVICE);
@@ -195,9 +195,9 @@ public sealed class RayTracingMemoryTests
         }
         finally
         {
-            placed?.Dispose();
+            placed.Dispose();
             bound.Dispose();
-            memory?.Dispose();
+            memory.Dispose();
         }
         Assert.Equal(0, device.LiveObjects);
         Assert.DoesNotContain(messages, m => m.IsError);
@@ -220,8 +220,8 @@ public sealed class RayTracingMemoryTests
         var desc = RayScene.MicromapDesc();
 
         var bound = rt.CreateMicromap(desc);
-        NriMicromap? placed = null;
-        NriMemory? memory = null;
+        NriMicromap placed = default;
+        NriMemory memory = default;
         try
         {
             var requirement = bound.GetMemoryDesc(MemoryLocation.DEVICE);
@@ -237,9 +237,9 @@ public sealed class RayTracingMemoryTests
         }
         finally
         {
-            placed?.Dispose();
+            placed.Dispose();
             bound.Dispose();
-            memory?.Dispose();
+            memory.Dispose();
         }
         Assert.Equal(0, device.LiveObjects);
         Assert.DoesNotContain(messages, m => m.IsError);
@@ -250,7 +250,7 @@ public sealed class RayTracingMemoryTests
     /// it is refused with the count, before NRI is called, and again with 1 after
     /// <paramref name="placed"/> is disposed.
     /// </summary>
-    private static void AssertRefusals(NriDevice device, List<NriMessage> messages, NriMemory memory, NriObject placed, Backend backend)
+    private static void AssertRefusals(NriDevice device, List<NriMessage> messages, NriMemory memory, IDisposable placed, Backend backend)
     {
         // The count first: a wrong one would let Dispose free bound memory in this process.
         Assert.Equal(2, memory.BoundResources);
@@ -418,7 +418,7 @@ public sealed class RayTracingMemoryTests
 
         public (NriBuffer Data, NriBuffer Triangles, NriBuffer Indices) Inputs { get; }
         public MemoryDesc Requirement { get; }
-        public NriMicromap Placed { get; } = null!;
+        public NriMicromap Placed { get; } = default!;
         public string? SizesRefused { get; }
         public (string Name, NriMicromap Micromap)[] All { get; }
         public (string Name, ulong Size)[] CompactedSizes { get; }

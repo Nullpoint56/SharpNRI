@@ -50,6 +50,6 @@ public sealed unsafe class NriMeshShaderExtension
     /// commands. With <paramref name="countBuffer"/>, the draw count is read from it (needs
     /// <c>features.drawIndirectCount</c>), capped at <paramref name="drawNum"/>.
     /// </summary>
-    public void DrawMeshTasksIndirect(NriCommandBuffer commandBuffer, NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer? countBuffer = null, ulong countBufferOffset = 0) =>
-        _table.CmdDrawMeshTasksIndirect(commandBuffer.Raw, buffer.Raw, offset, drawNum, stride, countBuffer is null ? null : countBuffer.Raw, countBufferOffset);
+    public void DrawMeshTasksIndirect(NriCommandBuffer commandBuffer, NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer countBuffer = default, ulong countBufferOffset = 0) =>
+        _table.CmdDrawMeshTasksIndirect(commandBuffer.Raw, buffer.Raw, offset, drawNum, stride, countBuffer.RawOrNull, countBufferOffset);
 }

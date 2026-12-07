@@ -201,13 +201,24 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   what an unexpected success would create (`Assert.Throws<NriException>(() =>
   texture.CreateView(...).Dispose())`).
 - Host allocator live count returns to 0 after device disposal (NONE 2/2, VK 60/60, D3D12 50/50).
+- **A leaked D3D12 device with the debug layer kills the process at exit** (2026-12-07, master
+  e6a41ba0 and the handle branch alike, RTX 4070 SUPER). A device whose `Dispose` refused (a child
+  alive) and was never disposed: the process ends with `0xC0000602`, CLR assert "Attempt to execute
+  managed code after the .NET runtime thread state has been destroyed" on a non-main thread. Measured
+  per setting, D3D12, 2 runs each: debug layer on, with or without a message handler: crash; debug
+  layer off (handler or not, NRI validation or not): exit 0; Vulkan with its layer: exit 0. The
+  layer's unload calls the callback NRI registered, which reaches the binding's
+  `[UnmanagedCallersOnly]` thunk; a managed thunk cannot refuse a call after shutdown, and the native
+  device cannot be destroyed while its children live. Not fixed: disposing is the caller's rule
+  (guide: Lifetime and ownership). In the suite a test that fails before disposing its D3D12 device
+  turns into this crash at the end of the run, after every result is in (all tests reported; the
+  exit code is the crash's).
 - **Zero allocation per frame is mandatory, default-deny** (owner, 2026-11-07). Every public method
   and computed property of every public type in the `SharpNRI` assembly counts as per-frame and must
   be called inside a measured loop (`Frame` or `RecordStream` in `AllocationTests` /
-  `ExtensionAllocationTests`), unless it creates or destroys an object or is named in
-  `AllocationCoverageTests.NotPerFrame` with its reason: once per object or at setup (memory
-  requirements and binding, capability queries, exports, names, adapter enumeration), or an allocating
-  form by design with a measured zero-allocation twin (the array overload of
+  `ExtensionAllocationTests`), unless it creates or destroys a long-lived object or is named in
+  `AllocationCoverageTests.NotPerFrame` with its reason: at setup (capability queries, exports,
+  adapter enumeration, interop), or an allocating form by design with a measured zero-allocation twin (the array overload of
   `AllocateDescriptorSets`, `Nri.GetFormatName`). `AllocationCoverageTests` reads the loops' IL and
   fails naming each unmeasured overload; a stale exclusion fails too. The measurement is transitive:
   `GC.GetAllocatedBytesForCurrentThread` counts everything a public call reaches. Not counted: the
@@ -217,6 +228,13 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   new wrapper per read (33,600 bytes over 300 frames for two reads per frame), now cached per object;
   command-buffer, queue and thread annotations `malloc`ed their UTF-8 name per call, now encoded on
   the stack up to 255 bytes (`Utf8.StackBytes`). CI job `zero-alloc` (Actions budget).
+- **Resource churn was exempt until 2026-12-07.** The check let every `Create*` / `Dispose` and the
+  memory requirement and binding calls through as "once per object", and a streaming renderer
+  allocated on the managed heap in exactly those calls (a class wrapper per created object, `AccelerationStructureDescNative` as a class with two pinned arrays, init-only descs,
+  `SetDebugName(string)` only). Now anything that creates, destroys, binds, sizes or views one of the
+  six resource types counts as per-frame whatever its name; the stricter check listed 41 unmeasured
+  calls against e6a41ba0's binding. `AllocationTests.Creating_and_destroying_streamed_resources_allocates_nothing_once_warmed`
+  at 36188db7 on NONE: 300 frames of 24 resources each, 0 managed bytes, live count unchanged.
 - **Zero-allocation frames** (`AllocationTests`, NONE): 300 whole frames (allocator and pool reset,
   sets into a reused span plus one single, `Update` / `UpdateRange` / `CopyRange`, recording with
   `SetPipeline` and both `SetRootConstants` overloads, submit with wait and signal fences and

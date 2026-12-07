@@ -123,7 +123,8 @@ L0  dotnet/Native/       ClangSharp output. Never referenced above L1 except des
   `CallbackInterface` and `AllocationCallbacks` recovering the receiver from a `GCHandle` in
   `userArg` (no managed exception crosses a native frame: a throwing handler loses that message, a
   throwing allocator returns null; bridges outlive the native device until `nriDestroyDevice`
-  returns); lifetime (`NriObject`).
+  returns); lifetime (`NriObject` for long-lived objects; `NriResourceRegistry`, one per device, for the
+  resource handles: live generations, the device's child count, which memory a resource is in).
 - L2: names are `Nri` + NRI's name; `Cmd*` methods drop the prefix and keep argument order. Desc
   structs are the generated ones, used directly. A second managed form exists only where NRI holds
   pointer + count (`PipelineLayoutDesc`, `DescriptorSetDesc`, `VertexInputDesc`, `OutputMergerDesc`,
@@ -133,7 +134,9 @@ L0  dotnet/Native/       ClangSharp output. Never referenced above L1 except des
   with `stackalloc` (zero allocations per frame: Lifetime). `NriDescriptorSet` is a `readonly
   struct` (handle + pool, equal by handle) with an `AllocateDescriptorSets(...,
   Span<NriDescriptorSet>)` overload, so resetting a pool and reallocating sets every frame
-  allocates nothing.
+  allocates nothing. Resources (buffers, textures, descriptors, memory, acceleration
+  structures, micromaps) are `readonly struct` handles for the same reason: a streaming renderer
+  creates and destroys them every few frames (Decisions).
 - L2 deliberately does not: hide `GetQueue`'s effect on Vulkan sharing mode, reorder barriers,
   choose memory types, dispose children for a parent, add locks.
 - Escape hatches, in order of preference: L3 wrappers (`WrapperVK`, `WrapperD3D12`),
@@ -435,8 +438,24 @@ in git log and `docs/upstream.md`.
   bitfields.
 - **No finalizers; a device refuses to die before its children.** GC finalization order is
   arbitrary, and a finalizer calling `Destroy*` could free a buffer after its device (heap
-  corruption). Each wrapper references its device, the device counts children, and
+  corruption). Each object and handle references its device, the device counts children, and
   `NriDevice.Dispose` throws while any remain. A forgotten `Dispose` leaks until exit.
+- **Resources are handles, long-lived objects are classes** (owner, 2026-12-07). A renderer that
+  streams (textures made again as levels arrive, bottom levels rebuilt as pages change, a micromap
+  per build) allocated on the managed heap in every creation: a class wrapper per object, a pinned
+  desc per creation, init-only descs, string names. `NriBuffer`, `NriTexture`,
+  `NriDescriptor`, `NriMemory`, `NriAccelerationStructure`, `NriMicromap` became `readonly struct`s,
+  as NRI's pointers are (explicit reuse of disposed wrappers was the alternative: rejected, it brings
+  a dead object back to life under every old reference). What the classes kept per object lives in
+  the device's `NriResourceRegistry`, keyed by pointer and generation: a stale or second `Dispose` is
+  a no-op even after NRI reuses the pointer (NONE returns one dummy pointer for every object), the
+  device still refuses to die before them, memory still refuses to be freed before what is bound
+  into it, and a destroyed handle's own members and memory binding throw `ObjectDisposedException`
+  (a lookup per call). Lost by design: the check for a destroyed handle passed into a command, a
+  barrier or a desc (a lookup per argument per command; undefined, as in C++, and NRI's validation
+  reads the freed object without a word: `ImplVal.cpp` `GetBufferDesc`), and a non-owned handle (a
+  swap chain's texture) cannot tell that its owner is gone. A breaking change of the binding (`SharpNRI.Descs` untouched).
+
 - **Callbacks opt-in; the allocator does not forward by default.** `ForwardAllocatorToThirdParty`
   routes VMA/D3D12MA too; off because it is chatty and the usual reason to supply an allocator is
   accounting NRI's own use.

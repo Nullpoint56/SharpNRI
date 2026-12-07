@@ -565,7 +565,7 @@ public sealed class DrawTests
         private readonly NriDevice _device;
         private readonly NriTexture[] _colors;
         private readonly NriBuffer[] _readbacks;
-        private readonly NriTexture? _depthStencil;
+        private readonly NriTexture _depthStencil;
         private readonly uint _rowPitch;
         private readonly uint _slicePitch;
 
@@ -593,7 +593,7 @@ public sealed class DrawTests
         }
 
         public NriDescriptor[] ColorViews { get; }
-        public NriDescriptor? DepthStencilView { get; }
+        public NriDescriptor DepthStencilView { get; }
         public Format DepthStencilFormat { get; }
         public bool HasStencil => DepthStencilFormat != Format.UNKNOWN && Nri.GetFormatProps(DepthStencilFormat).isStencil != 0;
 
@@ -613,14 +613,14 @@ public sealed class DrawTests
             before?.Invoke(cmd);
 
             var toAttachments = _colors.Select(t => new NriTextureBarrier(t, Undefined, ColorAttachment)).ToList();
-            if (_depthStencil is not null) toAttachments.Add(new NriTextureBarrier(_depthStencil, Undefined, DepthStencilAttachment));
+            if (_depthStencil.IsValid) toAttachments.Add(new NriTextureBarrier(_depthStencil, Undefined, DepthStencilAttachment));
             cmd.Barrier([], [], toAttachments.ToArray());
 
             var colorClear = new ClearValue();
             colorClear.color.f = Black.ToFloat();
             var colors = ColorViews.Select(v => new NriAttachment(v, colorClear, LoadOp.CLEAR, StoreOp.STORE)).ToArray();
             NriAttachment depth = default, stencil = default;
-            if (DepthStencilView is not null)
+            if (DepthStencilView.IsValid)
             {
                 var depthStencilClear = new ClearValue();
                 depthStencilClear.depthStencil = new DepthStencil { depth = depthClear, stencil = stencilClear };
@@ -664,8 +664,8 @@ public sealed class DrawTests
 
         public void Dispose()
         {
-            DepthStencilView?.Dispose();
-            _depthStencil?.Dispose();
+            DepthStencilView.Dispose();
+            _depthStencil.Dispose();
             foreach (var view in ColorViews) view.Dispose();
             foreach (var texture in _colors) texture.Dispose();
             foreach (var buffer in _readbacks) buffer.Dispose();
