@@ -140,7 +140,7 @@ public sealed class VideoExtensionTests
         });
         using var picture = video.CreateVideoPicture(new NriVideoPictureDesc { Texture = texture, Usage = VideoPictureUsage.DECODE_OUTPUT });
         Assert.Same(session, parameters.Session);
-        Assert.Same(texture, picture.Texture);
+        Assert.Equal(texture, picture.Texture);
         Assert.Equal(4, device.LiveObjects);
 
         _ = video.GetVideoPictureState(picture, VideoPictureRole.DECODE_OUTPUT);
@@ -196,7 +196,7 @@ public sealed class VideoExtensionTests
         var bitstreamSize = GpuWork.Align(1 << 20, Math.Max(1u, caps.bitstreamSizeAlignment));
         using var bitstream = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = bitstreamSize, usage = BufferUsageBits.VIDEO_ENCODE });
         using var bitstreamReadback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = bitstreamSize });
-        using var metadata = caps.metadataSize == 0 ? null : device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = caps.metadataSize, usage = BufferUsageBits.VIDEO_ENCODE });
+        using var metadata = caps.metadataSize == 0 ? default : device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = caps.metadataSize, usage = BufferUsageBits.VIDEO_ENCODE });
         var resolvedSize = Math.Max(caps.resolvedMetadataSize, 256);
         using var resolved = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = resolvedSize, usage = BufferUsageBits.VIDEO_ENCODE });
 
@@ -862,7 +862,7 @@ public sealed class VideoExtensionTests
         private readonly NriTexture _source, _reconstructed;
         private readonly NriVideoPicture _sourcePicture, _reconstructedPicture;
         private readonly NriBuffer _bitstream, _readback;
-        private readonly NriBuffer? _metadata;
+        private readonly NriBuffer _metadata;
         private readonly NriFence _fence;
         private readonly VideoCapabilities _caps;
         private readonly ulong _bitstreamSize;
@@ -890,7 +890,7 @@ public sealed class VideoExtensionTests
                 var bitstreamLocation = device.Desc.graphicsAPI == GraphicsAPI.VK ? MemoryLocation.HOST_READBACK : MemoryLocation.DEVICE;
                 _bitstream = Own(device.CreateCommittedBuffer(bitstreamLocation, new BufferDesc { size = _bitstreamSize, usage = BufferUsageBits.VIDEO_ENCODE }));
                 _readback = Own(device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = _bitstreamSize }));
-                _metadata = caps.metadataSize == 0 ? null : Own(device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = caps.metadataSize, usage = BufferUsageBits.VIDEO_ENCODE }));
+                _metadata = caps.metadataSize == 0 ? default : Own(device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = caps.metadataSize, usage = BufferUsageBits.VIDEO_ENCODE }));
                 Resolved = Own(device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Math.Max(caps.resolvedMetadataSize, 256), usage = BufferUsageBits.VIDEO_ENCODE }));
                 Session = Own(video.CreateVideoSession(desc));
                 _parameters = Own(video.CreateVideoSessionParameters(new NriVideoSessionParametersDesc { Session = Session, Av1Parameters = new VideoAV1SessionParametersDesc { sequence = Av1Sequence() } }));

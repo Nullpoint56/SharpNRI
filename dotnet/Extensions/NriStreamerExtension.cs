@@ -27,9 +27,9 @@ using Buffer = SharpNRI.Native.Buffer;
 namespace SharpNRI;
 
 /// <summary><c>BufferOffset</c>: a buffer and an offset into it.</summary>
-/// <param name="Buffer">Null when NRI could not place the data (it reports why through the message callback).</param>
+/// <param name="Buffer"><c>default</c> (<c>IsValid</c> false) when NRI could not place the data (it reports why through the message callback).</param>
 /// <param name="Offset">Byte offset of the data in <paramref name="Buffer"/>.</param>
-public readonly record struct NriBufferOffset(NriBuffer? Buffer, ulong Offset);
+public readonly record struct NriBufferOffset(NriBuffer Buffer, ulong Offset);
 
 /// <summary>
 /// <c>StreamBufferDataDesc</c> with its data chunks as memory and its destination as a wrapper.
@@ -47,7 +47,7 @@ public readonly ref struct NriStreamBufferDataDesc
     public ulong CopyBatch { get; init; }
 
     /// <summary>Optional destination, copied to by <see cref="NriStreamerExtension.CopyStreamedData"/>.</summary>
-    public NriBuffer? DstBuffer { get; init; }
+    public NriBuffer DstBuffer { get; init; }
 
     public ulong DstOffset { get; init; }
 }
@@ -77,8 +77,6 @@ public readonly ref struct NriStreamTextureDataDesc
 public sealed unsafe class NriStreamer : NriObject
 {
     private readonly NriStreamerExtension _extension;
-    private NriBuffer? _constantBuffer;
-    private NriBuffer? _dynamicBuffer;
 
     internal NriStreamer(NriStreamerExtension extension, Streamer* handle, in StreamerDesc desc) : base(handle, "NriStreamer")
     {
@@ -94,36 +92,12 @@ public sealed unsafe class NriStreamer : NriObject
 
     internal Streamer* Raw => (Streamer*)Handle;
 
-    /// <summary>A non-owning wrapper for a buffer the streamer owns; the last one is reused.</summary>
-    internal NriBuffer? WrapDynamic(Buffer* buffer)
-    {
-        if (buffer is null) return null;
-        var cached = Volatile.Read(ref _dynamicBuffer);
-        if (cached is not null && !cached.IsDisposed && cached.Raw == buffer) return cached;
-        var wrapped = new NriBuffer(Device, buffer, owned: false);
-        Volatile.Write(ref _dynamicBuffer, wrapped);
-        return wrapped;
-    }
+    /// <summary>A non-owning handle for a buffer the streamer owns, or <c>default</c> for none.</summary>
+    internal NriBuffer WrapDynamic(Buffer* buffer) => buffer is null ? default : new NriBuffer(Device, buffer, owned: false);
 
-    internal NriBuffer? WrapConstant(Buffer* buffer)
-    {
-        if (buffer is null) return null;
-        var cached = Volatile.Read(ref _constantBuffer);
-        if (cached is not null && !cached.IsDisposed && cached.Raw == buffer) return cached;
-        var wrapped = new NriBuffer(Device, buffer, owned: false);
-        Volatile.Write(ref _constantBuffer, wrapped);
-        return wrapped;
-    }
+    internal NriBuffer WrapConstant(Buffer* buffer) => buffer is null ? default : new NriBuffer(Device, buffer, owned: false);
 
     private protected override void Destroy(void* handle) => _extension.DestroyStreamer((Streamer*)handle);
-
-    private protected override void OnDestroyed()
-    {
-        // The streamer's buffers are gone with it; make their wrappers say so.
-        _constantBuffer?.Dispose();
-        _dynamicBuffer?.Dispose();
-        base.OnDestroyed();
-    }
 }
 
 /// <summary>NRI's <c>StreamerInterface</c>. Acquire through <see cref="NriDevice.Streamer"/>.</summary>
@@ -174,8 +148,8 @@ public sealed unsafe class NriStreamerExtension
 
     internal void DestroyStreamer(Streamer* streamer) => _table.DestroyStreamer(streamer);
 
-    /// <summary>The statically allocated constant ring buffer; owned by the streamer. Null without a constant ring.</summary>
-    public NriBuffer? GetStreamerConstantBuffer(NriStreamer streamer) =>
+    /// <summary>The statically allocated constant ring buffer; owned by the streamer. <c>default</c> (<c>IsValid</c> false) without a constant ring.</summary>
+    public NriBuffer GetStreamerConstantBuffer(NriStreamer streamer) =>
         streamer.WrapConstant(_table.GetStreamerConstantBuffer(streamer.Raw));
 
     /// <summary>
@@ -253,7 +227,7 @@ public sealed unsafe class NriStreamerExtension
     /// <see cref="StreamBufferData(NriStreamer, in NriStreamBufferDataDesc)"/> for one chunk.
     /// <paramref name="copyBatch"/> is required when <paramref name="dstBuffer"/> is set.
     /// </summary>
-    public NriBufferOffset StreamBufferData(NriStreamer streamer, ReadOnlySpan<byte> data, uint placementAlignment = 0, ulong copyBatch = 0, NriBuffer? dstBuffer = null, ulong dstOffset = 0)
+    public NriBufferOffset StreamBufferData(NriStreamer streamer, ReadOnlySpan<byte> data, uint placementAlignment = 0, ulong copyBatch = 0, NriBuffer dstBuffer = default, ulong dstOffset = 0)
     {
         fixed (byte* p = data)
         {
@@ -264,7 +238,7 @@ public sealed unsafe class NriStreamerExtension
                 dataChunkNum = 1,
                 placementAlignment = placementAlignment,
                 copyBatch = copyBatch,
-                dstBuffer = dstBuffer is null ? null : dstBuffer.Raw,
+                dstBuffer = dstBuffer.RawOrNull,
                 dstOffset = dstOffset,
             };
             var result = _table.StreamBufferData(streamer.Raw, &desc);
@@ -279,7 +253,6 @@ public sealed unsafe class NriStreamerExtension
     /// </summary>
     public NriBufferOffset StreamTextureData(NriStreamer streamer, in NriStreamTextureDataDesc streamTextureDataDesc)
     {
-        ArgumentNullException.ThrowIfNull(streamTextureDataDesc.DstTexture);
         fixed (byte* p = streamTextureDataDesc.Data)
         {
             var desc = new StreamTextureDataDesc

@@ -25,8 +25,24 @@ public sealed class AllocationCoverageTests
     private static readonly Type[] PerFrameTypes =
         [.. typeof(NriDevice).Assembly.GetExportedTypes().Where(t => t.Namespace == "SharpNRI").OrderBy(t => t.Name)];
 
-    /// <summary>Name prefixes that are never per-frame: object creation and the queries made before it.</summary>
+    /// <summary>Name prefixes that are not per-frame for long-lived objects (device, queues, pipelines, layouts, pools, fences, swap chains).</summary>
     private static readonly string[] SetupPrefixes = ["Create", "TryCreate", "Dispose"];
+
+    /// <summary>
+    /// The resources an application creates and destroys while it streams (a texture made again as a level
+    /// arrives, a bottom level rebuilt as pages change): creating, destroying, binding and sizing them is
+    /// per-frame, whatever the name. The prefix exemption above held them to "once per object", which a
+    /// streaming renderer does every few frames.
+    /// </summary>
+    private static readonly string[] ResourceTypes = ["NriBuffer", "NriTexture", "NriDescriptor", "NriMemory", "NriAccelerationStructure", "NriMicromap"];
+
+    private static bool TouchesResource(Type type, MethodBase member)
+    {
+        static string Element(Type t) => (Nullable.GetUnderlyingType(t) ?? (t.IsArray || t.IsByRef ? t.GetElementType()! : t)).Name;
+        if (ResourceTypes.Contains(type.Name)) return true;
+        if (member is MethodInfo method && ResourceTypes.Contains(Element(method.ReturnType))) return true;
+        return member.GetParameters().Any(p => ResourceTypes.Contains(Element(p.ParameterType)) && !p.IsOut);
+    }
 
     /// <summary>
     /// Members (by name, by name with parameters, or a whole type by its name) that are not per-frame
@@ -42,6 +58,7 @@ public sealed class AllocationCoverageTests
         ["NriMessageHandler"] = "the message callback's delegate type",
         ["NriSharedHandle"] = "an export, made once per shared object",
         ["NriWrapperVKExtension"] = "interop with the caller's Vulkan objects, at setup",
+        ["NriWrapperD3D12Extension"] = "interop with the caller's D3D12 objects, at setup",
 
         // Setup: memory requirements and binding, capability queries, exports, names
         ["Nri.FitPipelineLayoutSettingsIntoDeviceLimits"] = "layout planning, before pipelines are made",
@@ -53,12 +70,6 @@ public sealed class AllocationCoverageTests
         ["Nri.DescsVersion"] = "a version, read once",
         ["Nri.ReportLiveObjects"] = "diagnostics at shutdown",
         ["Nri.SetThreadName"] = "once per thread",
-        ["NriDevice.AllocateMemory"] = "memory, allocated at load",
-        ["NriDevice.AllocateAndBindMemory"] = "memory, allocated at load",
-        ["NriDevice.BindBufferMemory"] = "binding memory, once per buffer",
-        ["NriDevice.BindTextureMemory"] = "binding memory, once per texture",
-        ["NriDevice.GetBufferMemoryDesc"] = "a memory requirement, asked before creation",
-        ["NriDevice.GetTextureMemoryDesc"] = "a memory requirement, asked before creation",
         ["NriDevice.DefaultAgilitySdkPath"] = "device-creation setup",
         ["NriDevice.ReportDeviceLostInfo"] = "once, after the device is lost",
         ["NriDevice.WrapperVK"] = "interop with the caller's Vulkan objects, at setup; throws on another backend",
@@ -68,10 +79,11 @@ public sealed class AllocationCoverageTests
         ["NriQueue.ToString"] = "diagnostics",
         ["NriQueue.UploadData"] = "a blocking whole-resource upload helper (it waits for the queue)",
         ["NriPipelineCache.GetData"] = "the cache's bytes as a new array, by design, saved once",
-        ["NriBuffer.GetMemoryDesc"] = "a memory requirement, asked before binding",
         ["NriBuffer.GetSharedHandle"] = "an export, made once per shared object",
+        ["NriDevice.CreateSharedBuffer"] = "a buffer made to be exported, once per shared object",
+        ["NriDevice.CreateSharedTexture"] = "a texture made to be exported, once per shared object",
+        ["NriDevice.AllocateAndBindMemory"] = "returns a new array of allocations by design, at load; a streaming loop uses AllocateMemory and Bind*Memory, which are measured",
         ["NriBuffer.Desc"] = "returns a reference into NRI's own desc; no marshalling",
-        ["NriTexture.GetMemoryDesc"] = "a memory requirement, asked before binding",
         ["NriTexture.GetSharedHandle"] = "an export, made once per shared object",
         ["NriFence.GetSharedHandle"] = "an export, made once per shared object",
         ["NriDescriptorPool.AllocateDescriptorSets(NriPipelineLayout, UInt32, UInt32, UInt32)"] = "returns a new array by design; the Span overload is the per-frame form",
@@ -79,6 +91,30 @@ public sealed class AllocationCoverageTests
         ["NriDescriptorSet.GetHashCode"] = "value equality, no NRI call",
         ["NriDescriptorSet.op_Equality"] = "value equality, no NRI call",
         ["NriDescriptorSet.op_Inequality"] = "value equality, no NRI call",
+        ["NriMicromap.Equals"] = "value equality, no NRI call",
+        ["NriMicromap.GetHashCode"] = "value equality, no NRI call",
+        ["NriMicromap.op_Equality"] = "value equality, no NRI call",
+        ["NriMicromap.op_Inequality"] = "value equality, no NRI call",
+        ["NriAccelerationStructure.Equals"] = "value equality, no NRI call",
+        ["NriAccelerationStructure.GetHashCode"] = "value equality, no NRI call",
+        ["NriAccelerationStructure.op_Equality"] = "value equality, no NRI call",
+        ["NriAccelerationStructure.op_Inequality"] = "value equality, no NRI call",
+        ["NriMemory.Equals"] = "value equality, no NRI call",
+        ["NriMemory.GetHashCode"] = "value equality, no NRI call",
+        ["NriMemory.op_Equality"] = "value equality, no NRI call",
+        ["NriMemory.op_Inequality"] = "value equality, no NRI call",
+        ["NriDescriptor.Equals"] = "value equality, no NRI call",
+        ["NriDescriptor.GetHashCode"] = "value equality, no NRI call",
+        ["NriDescriptor.op_Equality"] = "value equality, no NRI call",
+        ["NriDescriptor.op_Inequality"] = "value equality, no NRI call",
+        ["NriTexture.Equals"] = "value equality, no NRI call",
+        ["NriTexture.GetHashCode"] = "value equality, no NRI call",
+        ["NriTexture.op_Equality"] = "value equality, no NRI call",
+        ["NriTexture.op_Inequality"] = "value equality, no NRI call",
+        ["NriBuffer.Equals"] = "value equality, no NRI call",
+        ["NriBuffer.GetHashCode"] = "value equality, no NRI call",
+        ["NriBuffer.op_Equality"] = "value equality, no NRI call",
+        ["NriBuffer.op_Inequality"] = "value equality, no NRI call",
         ["NriUpscalerExtension.GetRuntimeFiles"] = "a capability query, asked before creation",
         ["NriUpscalerExtension.IsRuntimeInstalled"] = "a capability query, asked before creation",
         ["NriUpscalerExtension.IsUpscalerSupported"] = "a capability query, asked before creation",
@@ -86,12 +122,6 @@ public sealed class AllocationCoverageTests
         ["NriVideoExtension.GetVideoCapabilities"] = "a capability query, asked before creation",
         ["NriVideoExtension.GetVideoAV1Capabilities"] = "a capability query, asked before creation",
         ["NriSwapChainExtension.GetDisplayDesc"] = "the display's fixed properties, read on creation or a move",
-        ["NriRayTracingExtension.GetAccelerationStructureMemoryDesc"] = "a memory requirement, asked before creation",
-        ["NriRayTracingExtension.GetMicromapMemoryDesc"] = "a memory requirement, asked before creation",
-        ["NriRayTracingExtension.BindAccelerationStructureMemory"] = "binding memory, once per structure",
-        ["NriRayTracingExtension.BindMicromapMemory"] = "binding memory, once per micromap",
-        ["NriAccelerationStructure.GetMemoryDesc"] = "a memory requirement, asked before binding",
-        ["NriMicromap.GetMemoryDesc"] = "a memory requirement, asked before binding",
     };
 
     [Fact]
@@ -113,7 +143,7 @@ public sealed class AllocationCoverageTests
             foreach (var member in PublicSurface(type))
             {
                 var name = $"{type.Name}.{NameOf(member)}";
-                if (SetupPrefixes.Any(p => NameOf(member).StartsWith(p, StringComparison.Ordinal))) continue;
+                if (!TouchesResource(type, member) && SetupPrefixes.Any(p => NameOf(member).StartsWith(p, StringComparison.Ordinal))) continue;
                 if (NotPerFrame.ContainsKey(type.Name) || NotPerFrame.ContainsKey(name) || NotPerFrame.ContainsKey($"{name}({Parameters(member)})")) continue;
                 if (called.Contains(member)) measured++;
                 else missing.Add($"{name}({Parameters(member)})");

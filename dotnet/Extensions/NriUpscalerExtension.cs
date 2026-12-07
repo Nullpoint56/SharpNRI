@@ -60,12 +60,12 @@ public sealed class NriUpscalerDesc
 /// <summary><c>UpscalerResource</c> naming the wrappers. A default value means "not provided".</summary>
 /// <param name="Texture">The texture, in the state the dispatch requires.</param>
 /// <param name="Descriptor">A <c>SHADER_RESOURCE</c> view for inputs and guides, <c>SHADER_RESOURCE_STORAGE</c> for the output.</param>
-public readonly unsafe record struct NriUpscalerResource(NriTexture? Texture, NriDescriptor? Descriptor)
+public readonly unsafe record struct NriUpscalerResource(NriTexture Texture, NriDescriptor Descriptor)
 {
     internal UpscalerResource ToNative() => new()
     {
-        texture = Texture is null ? null : Texture.Raw,
-        descriptor = Descriptor is null ? null : Descriptor.Raw,
+        texture = Texture.RawOrNull,
+        descriptor = Descriptor.RawOrNull,
     };
 }
 

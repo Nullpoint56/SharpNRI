@@ -88,16 +88,16 @@ public readonly unsafe record struct NriAttachment(
     LoadOp LoadOp = LoadOp.LOAD,
     StoreOp StoreOp = StoreOp.STORE,
     ResolveOp ResolveOp = ResolveOp.AVERAGE,
-    NriDescriptor? ResolveDst = null)
+    NriDescriptor ResolveDst = default)
 {
     internal unsafe AttachmentDesc ToNative() => new()
     {
-        descriptor = Descriptor is null ? null : Descriptor.Raw,
+        descriptor = Descriptor.RawOrNull,
         clearValue = ClearValue,
         loadOp = LoadOp,
         storeOp = StoreOp,
         resolveOp = ResolveOp,
-        resolveDst = ResolveDst is null ? null : ResolveDst.Raw,
+        resolveDst = ResolveDst.RawOrNull,
     };
 }
 
@@ -289,7 +289,7 @@ public sealed unsafe class NriCommandBuffer : NriObject
     /// <summary>
     /// Begins a render pass. Pass a default <see cref="NriAttachment"/> for no depth or stencil.
     /// </summary>
-    public void BeginRendering(ReadOnlySpan<NriAttachment> colors, in NriAttachment depth = default, in NriAttachment stencil = default, NriDescriptor? shadingRate = null, uint viewMask = 0)
+    public void BeginRendering(ReadOnlySpan<NriAttachment> colors, in NriAttachment depth = default, in NriAttachment stencil = default, NriDescriptor shadingRate = default, uint viewMask = 0)
     {
         var native = stackalloc AttachmentDesc[colors.Length];
         for (var i = 0; i < colors.Length; i++) native[i] = colors[i].ToNative();
@@ -300,7 +300,7 @@ public sealed unsafe class NriCommandBuffer : NriObject
             colorNum = (uint)colors.Length,
             depth = depth.ToNative(),
             stencil = stencil.ToNative(),
-            shadingRate = shadingRate is null ? null : shadingRate.Raw,
+            shadingRate = shadingRate.RawOrNull,
             viewMask = viewMask,
         };
         Core.CmdBeginRendering(Raw, &desc);
@@ -333,11 +333,11 @@ public sealed unsafe class NriCommandBuffer : NriObject
     public void DrawIndexed(uint indexNum, uint instanceNum = 1, uint baseIndex = 0, int baseVertex = 0, uint baseInstance = 0) =>
         DrawIndexed(new DrawIndexedDesc { indexNum = indexNum, instanceNum = instanceNum, baseIndex = baseIndex, baseVertex = baseVertex, baseInstance = baseInstance });
 
-    public void DrawIndirect(NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer? countBuffer = null, ulong countBufferOffset = 0) =>
-        Core.CmdDrawIndirect(Raw, buffer.Raw, offset, drawNum, stride, countBuffer is null ? null : countBuffer.Raw, countBufferOffset);
+    public void DrawIndirect(NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer countBuffer = default, ulong countBufferOffset = 0) =>
+        Core.CmdDrawIndirect(Raw, buffer.Raw, offset, drawNum, stride, countBuffer.RawOrNull, countBufferOffset);
 
-    public void DrawIndexedIndirect(NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer? countBuffer = null, ulong countBufferOffset = 0) =>
-        Core.CmdDrawIndexedIndirect(Raw, buffer.Raw, offset, drawNum, stride, countBuffer is null ? null : countBuffer.Raw, countBufferOffset);
+    public void DrawIndexedIndirect(NriBuffer buffer, ulong offset, uint drawNum, uint stride, NriBuffer countBuffer = default, ulong countBufferOffset = 0) =>
+        Core.CmdDrawIndexedIndirect(Raw, buffer.Raw, offset, drawNum, stride, countBuffer.RawOrNull, countBufferOffset);
 
     // ---------------------------------------------------------------- compute
 

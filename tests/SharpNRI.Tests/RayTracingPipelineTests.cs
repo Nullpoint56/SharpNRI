@@ -220,7 +220,7 @@ public sealed class RayTracingPipelineTests
 
         var micromapDesc = new NriMicromapDesc
         {
-            Usages = [new MicromapUsageDesc { triangleNum = 2, subdivisionLevel = 0, format = MicromapFormat.OPACITY_2_STATE }],
+            Usages = new MicromapUsageDesc[] { new MicromapUsageDesc { triangleNum = 2, subdivisionLevel = 0, format = MicromapFormat.OPACITY_2_STATE } },
             Flags = MicromapBits.PREFER_FAST_TRACE,
         };
         var micromap = scene.Own(rt.CreateCommittedMicromap(MemoryLocation.DEVICE, micromapDesc));

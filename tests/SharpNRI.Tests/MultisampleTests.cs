@@ -733,7 +733,7 @@ public sealed class MultisampleTests
         }
 
         /// <summary>Clears <paramref name="target"/>, draws the triangle; <paramref name="before"/> runs inside the pass before the draw.</summary>
-        public void Draw(NriCommandBuffer cmd, NriDescriptor target, ClearValue clear, NriDescriptor? resolveDst = null, Action<NriCommandBuffer>? before = null)
+        public void Draw(NriCommandBuffer cmd, NriDescriptor target, ClearValue clear, NriDescriptor resolveDst = default, Action<NriCommandBuffer>? before = null)
         {
             cmd.BeginRendering([new NriAttachment(target, clear, LoadOp.CLEAR, StoreOp.STORE, ResolveOp.AVERAGE, resolveDst)]);
             SetViewportAndScissor(cmd, Size, Size);

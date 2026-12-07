@@ -37,7 +37,7 @@ public sealed class StreamerExtensionTests
         using var device = TestDevice.Create(backend.Api, messages);
 
         using (var streamer = device.Streamer.CreateStreamer(Desc() with { constantBufferMemoryLocation = default, constantBufferSize = 0 }))
-            Assert.Null(device.Streamer.GetStreamerConstantBuffer(streamer));
+            Assert.False(device.Streamer.GetStreamerConstantBuffer(streamer).IsValid);
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -50,7 +50,7 @@ public sealed class StreamerExtensionTests
         using var device = TestDevice.Create(backend.Api, messages);
 
         Assert.NotNull(device.TryStreamer);
-        Assert.Same(device.Streamer, device.TryStreamer);
+        Assert.Equal(device.Streamer, device.TryStreamer);
 
         using (var streamer = device.Streamer.CreateStreamer(Desc()))
         {
@@ -58,9 +58,9 @@ public sealed class StreamerExtensionTests
             Assert.Equal(1u, streamer.Desc.queuedFrameNum);
 
             var constants = device.Streamer.GetStreamerConstantBuffer(streamer);
-            Assert.NotNull(constants);
+            Assert.True(constants.IsValid);
             Assert.False(constants.IsOwned);
-            Assert.Same(constants, device.Streamer.GetStreamerConstantBuffer(streamer));
+            Assert.Equal(constants, device.Streamer.GetStreamerConstantBuffer(streamer));
             constants.Dispose(); // a no-op on a buffer the streamer owns
             Assert.Equal(1, device.LiveObjects);
 
@@ -120,14 +120,14 @@ public sealed class StreamerExtensionTests
             DstBuffer = dst,
             DstOffset = 32,
         });
-        Assert.NotNull(placed.Buffer);
+        Assert.True(placed.Buffer.IsValid);
         Assert.False(placed.Buffer.IsOwned);
         Assert.Equal(0UL, placed.Offset % 16);
 
         // A second, single-chunk upload into the same batch.
         byte[] tail = [0xAA, 0xBB, 0xCC, 0xDD];
         var placedTail = ext.StreamBufferData(streamer, tail, 4, batch, dst, 200);
-        Assert.Same(placed.Buffer, placedTail.Buffer);
+        Assert.Equal(placed.Buffer, placedTail.Buffer);
 
         GpuWork.Run(device, cb =>
         {
@@ -174,7 +174,7 @@ public sealed class StreamerExtensionTests
             CopyBatch = batch,
             DstTexture = texture,
         });
-        Assert.NotNull(placed.Buffer);
+        Assert.True(placed.Buffer.IsValid);
 
         GpuWork.Run(device, cb =>
         {
@@ -217,7 +217,7 @@ public sealed class StreamerExtensionTests
         }
         GpuWork.Record($"{backend}: frames 0-3 streamed at offsets {string.Join(", ", placed.Select(p => p.Offset))}");
 
-        Assert.NotNull(placed[0].Buffer);
+        Assert.True(placed[0].Buffer.IsValid);
         Assert.NotEqual(placed[0].Offset, placed[1].Offset);
         Assert.Equal(placed[0], placed[2]);
         Assert.Equal(placed[1], placed[3]);
@@ -247,12 +247,12 @@ public sealed class StreamerExtensionTests
 
         var data = new byte[64 * 1024];
         var first = ext.StreamBufferData(streamer, data);
-        Assert.NotNull(first.Buffer);
+        Assert.True(first.Buffer.IsValid);
         ext.EndStreamerFrame(streamer);
         for (var frame = 1; frame < 4; frame++)
         {
             var placed = ext.StreamBufferData(streamer, data);
-            Assert.Same(first.Buffer, placed.Buffer); // under the per-frame size: no growth, the buffer from creation
+            Assert.Equal(first.Buffer, placed.Buffer); // under the per-frame size: no growth, the buffer from creation
             ext.EndStreamerFrame(streamer);
         }
         var initialSize = first.Buffer.Desc.size;
@@ -262,7 +262,7 @@ public sealed class StreamerExtensionTests
         ext.StreamBufferData(streamer, data);
         ext.StreamBufferData(streamer, data);
         var grown = ext.StreamBufferData(streamer, data);
-        Assert.NotSame(first.Buffer, grown.Buffer);
+        Assert.NotEqual(first.Buffer, grown.Buffer);
         Assert.True(grown.Buffer!.Desc.size > initialSize, $"grown buffer {grown.Buffer.Desc.size} B is not larger than {initialSize} B");
         ext.EndStreamerFrame(streamer);
         GpuWork.Record($"{backend}: per-frame size {perFrame} B x {queued} frames: dynamic buffer {initialSize} B at creation, {grown.Buffer.Desc.size} B after a 192 KiB frame");
@@ -331,7 +331,7 @@ public sealed class StreamerExtensionTests
                 DstTexture = texture,
                 DstRegion = new TextureRegionDesc { mipOffset = (ushort)m },
             });
-            Assert.NotNull(placed.Buffer);
+            Assert.True(placed.Buffer.IsValid);
             staged[m] = placed.Offset;
         }
         staged[MipNum] = ext.StreamBufferData(streamer, [0], 1).Offset; // where the last mip ends
@@ -364,20 +364,26 @@ public sealed class StreamerExtensionTests
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
-    /// <summary>Object lifetime only, which is what NONE is for: no assertion here asks NRI a question.</summary>
+    /// <summary>
+    /// Object lifetime only, which is what NONE is for: no assertion here asks NRI a question. A buffer
+    /// the streamer hands out is the streamer's: not counted as a device child, and disposing it is a
+    /// no-op. It is a handle, valid while the streamer lives; like an NRI pointer, it cannot tell when
+    /// the streamer is gone.
+    /// </summary>
     [Fact]
-    public void Disposing_the_streamer_invalidates_the_buffers_it_handed_out()
+    public void A_buffer_the_streamer_hands_out_is_the_streamers()
     {
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(GraphicsAPI.NONE, messages);
-        NriBuffer? constants;
         using (var streamer = device.Streamer.CreateStreamer(Desc()))
         {
-            constants = device.Streamer.GetStreamerConstantBuffer(streamer);
-            Assert.NotNull(constants);
-            Assert.False(constants.IsDisposed);
+            var live = device.LiveObjects;
+            var constants = device.Streamer.GetStreamerConstantBuffer(streamer);
+            Assert.True(constants.IsValid);
+            Assert.False(constants.IsOwned);
+            constants.Dispose();
+            Assert.Equal(live, device.LiveObjects);
         }
-        Assert.True(constants.IsDisposed);
         Assert.Equal(0, device.LiveObjects);
     }
 }

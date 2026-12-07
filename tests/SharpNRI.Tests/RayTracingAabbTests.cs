@@ -54,7 +54,7 @@ public sealed class RayTracingAabbTests
         var blas = scene.Own(rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, new NriAccelerationStructureDesc
         {
             Type = AccelerationStructureType.BOTTOM_LEVEL,
-            Geometries = [NriBottomLevelGeometry.FromAabbs(aabbs with { Buffer = NriBuffer.HasBuffer }, BottomLevelGeometryBits.OPAQUE_GEOMETRY)],
+            Geometries = new NriBottomLevelGeometry[] { NriBottomLevelGeometry.FromAabbs(aabbs with { Buffer = NriBuffer.HasBuffer }, BottomLevelGeometryBits.OPAQUE_GEOMETRY) },
             Flags = AccelerationStructureBits.PREFER_FAST_TRACE,
         }));
         var blasScratch = scene.Scratch(blas.BuildScratchBufferSize);

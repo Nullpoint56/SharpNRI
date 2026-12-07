@@ -115,10 +115,10 @@ public sealed class ExtensionAllocationTests
         using var blas = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, new NriAccelerationStructureDesc
         {
             Type = AccelerationStructureType.BOTTOM_LEVEL,
-            Geometries = [NriBottomLevelGeometry.FromTriangles(new NriBottomLevelTriangles(NriBuffer.HasBuffer, 0, 3, 12, Format.RGB32_SFLOAT))],
+            Geometries = new NriBottomLevelGeometry[] { NriBottomLevelGeometry.FromTriangles(new NriBottomLevelTriangles(NriBuffer.HasBuffer, 0, 3, 12, Format.RGB32_SFLOAT)) },
         });
         using var tlas = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, new NriAccelerationStructureDesc { Type = AccelerationStructureType.TOP_LEVEL, InstanceNum = 1 });
-        using var micromap = rt.CreateCommittedMicromap(MemoryLocation.DEVICE, new NriMicromapDesc { Usages = [new MicromapUsageDesc { triangleNum = 1, format = MicromapFormat.OPACITY_2_STATE }] });
+        using var micromap = rt.CreateCommittedMicromap(MemoryLocation.DEVICE, new NriMicromapDesc { Usages = new MicromapUsageDesc[] { new MicromapUsageDesc { triangleNum = 1, format = MicromapFormat.OPACITY_2_STATE } } });
         using var sizes = device.CreateQueryPool(QueryType.ACCELERATION_STRUCTURE_SIZE, 2);
         using var micromapSizes = device.CreateQueryPool(QueryType.MICROMAP_COMPACTED_SIZE, 1);
         using var pipeline = rt.CreateRayTracingPipeline(new NriRayTracingPipelineDesc

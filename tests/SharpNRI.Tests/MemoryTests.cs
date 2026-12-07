@@ -39,7 +39,7 @@ public sealed class MemoryTests
         // reports "Buffer ... is still bound to the memory" when the memory goes first. "using var"
         // would dispose in reverse declaration order, i.e. the memory first, so this is explicit.
         var buffer = device.CreateBuffer(StorageBuffer);
-        NriMemory? memory = null;
+        NriMemory memory = default;
         try
         {
             var requirements = buffer.GetMemoryDesc(MemoryLocation.DEVICE);
@@ -59,7 +59,7 @@ public sealed class MemoryTests
         finally
         {
             buffer.Dispose();
-            memory?.Dispose();
+            memory.Dispose();
         }
         Assert.DoesNotContain(messages, m => m.IsError);
     }
@@ -73,7 +73,7 @@ public sealed class MemoryTests
         using var device = TestDevice.Create(backend.Api, messages);
 
         var texture = device.CreateTexture(SampledTexture);
-        NriMemory? memory = null;
+        NriMemory memory = default;
         try
         {
             var requirements = texture.GetMemoryDesc(MemoryLocation.DEVICE);
@@ -91,7 +91,7 @@ public sealed class MemoryTests
         finally
         {
             texture.Dispose();
-            memory?.Dispose();
+            memory.Dispose();
         }
         Assert.DoesNotContain(messages, m => m.IsError);
     }
@@ -226,7 +226,8 @@ public sealed class MemoryTests
             var buffers = useTextures ? [] : order.Select(i => device.CreateBuffer(bufferDescs[i])).ToArray();
             var allocations = device.AllocateAndBindMemory(MemoryLocation.DEVICE, textures, buffers, preferredMemorySize: packed);
             counts.Add($"[{string.Join(", ", order)}]: {allocations.Length}");
-            foreach (var resource in textures.Cast<NriObject>().Concat(buffers)) resource.Dispose();
+            foreach (var texture in textures) texture.Dispose();
+            foreach (var buffer in buffers) buffer.Dispose();
             foreach (var allocation in allocations) allocation.Dispose();
         }
         Record($"{backend}: allocations per order: {string.Join("; ", counts)}");
@@ -305,9 +306,9 @@ public sealed class MemoryTests
 
         using (var device = TestDevice.Create(backend.Api, messages))
         {
-            var resources = new List<NriObject>();
+            var resources = new List<IDisposable>();
             var memories = new List<NriMemory>();
-            T Resource<T>(T resource) where T : NriObject { resources.Add(resource); return resource; }
+            T Resource<T>(T resource) where T : IDisposable { resources.Add(resource); return resource; }
             NriMemory Memory(NriMemory memory) { memories.Add(memory); return memory; }
             try
             {

@@ -67,23 +67,23 @@ public sealed unsafe partial class NriDevice
     public bool TryCreateSharedBinaryFence([NotNullWhen(true)] out NriFence? fence) => TryCreateSharedFence(out fence, NriApi.SWAPCHAIN_SEMAPHORE);
 
     /// <summary><see cref="CreateSharedBuffer"/>, answering false where Vulkan cannot export a buffer of that usage.</summary>
-    public bool TryCreateSharedBuffer(in BufferDesc desc, [NotNullWhen(true)] out NriBuffer? buffer, float priority = 0)
+    public bool TryCreateSharedBuffer(in BufferDesc desc, out NriBuffer buffer, float priority = 0)
     {
         var shared = desc;
         shared.shared = 1;
         Buffer* handle = null;
-        buffer = TryCreate(Core.CreateCommittedBuffer(Raw, MemoryLocation.DEVICE, priority, &shared, &handle), "CreateCommittedBuffer") ? new NriBuffer(this, handle) : null;
-        return buffer is not null;
+        buffer = TryCreate(Core.CreateCommittedBuffer(Raw, MemoryLocation.DEVICE, priority, &shared, &handle), "CreateCommittedBuffer") ? new NriBuffer(this, handle) : default;
+        return buffer.IsValid;
     }
 
     /// <summary><see cref="CreateSharedTexture"/>, answering false where Vulkan cannot export an image of that format, usage, size or sample count.</summary>
-    public bool TryCreateSharedTexture(in TextureDesc desc, [NotNullWhen(true)] out NriTexture? texture, float priority = 0)
+    public bool TryCreateSharedTexture(in TextureDesc desc, out NriTexture texture, float priority = 0)
     {
         var shared = desc;
         shared.shared = 1;
         Texture* handle = null;
-        texture = TryCreate(Core.CreateCommittedTexture(Raw, MemoryLocation.DEVICE, priority, &shared, &handle), "CreateCommittedTexture") ? new NriTexture(this, handle) : null;
-        return texture is not null;
+        texture = TryCreate(Core.CreateCommittedTexture(Raw, MemoryLocation.DEVICE, priority, &shared, &handle), "CreateCommittedTexture") ? new NriTexture(this, handle) : default;
+        return texture.IsValid;
     }
 
     // UNSUPPORTED is the answer, not an error: forget what was reported (NRI reports nothing then,
@@ -258,7 +258,7 @@ public sealed unsafe partial class NriDevice
     public NriBuffer CreatePlacedBuffer(NriMemory memory, ulong offset, in BufferDesc desc)
     {
         Buffer* handle = null;
-        fixed (BufferDesc* p = &desc) NriException.Check(Core.CreatePlacedBuffer(Raw, memory.Raw, offset, p, &handle), "CreatePlacedBuffer");
+        fixed (BufferDesc* p = &desc) NriException.Check(Core.CreatePlacedBuffer(Raw, memory.Live, offset, p, &handle), "CreatePlacedBuffer");
         var buffer = new NriBuffer(this, handle);
         buffer.BoundTo(memory);
         return buffer;
@@ -268,7 +268,7 @@ public sealed unsafe partial class NriDevice
     public NriTexture CreatePlacedTexture(NriMemory memory, ulong offset, in TextureDesc desc)
     {
         Texture* handle = null;
-        fixed (TextureDesc* p = &desc) NriException.Check(Core.CreatePlacedTexture(Raw, memory.Raw, offset, p, &handle), "CreatePlacedTexture");
+        fixed (TextureDesc* p = &desc) NriException.Check(Core.CreatePlacedTexture(Raw, memory.Live, offset, p, &handle), "CreatePlacedTexture");
         var texture = new NriTexture(this, handle);
         texture.BoundTo(memory);
         return texture;
@@ -308,9 +308,9 @@ public sealed unsafe partial class NriDevice
 
         // The allocations share one count, so each resource of the call holds every one of them.
         var result = new NriMemory[count];
-        var group = new NriMemory.Holders(group: true);
-        for (var i = 0; i < count; i++) result[i] = new NriMemory(this, handles[i], group);
         if (count == 0) return result; // NONE allocates nothing
+        var group = Resources.NewGroup(shared: true);
+        for (var i = 0; i < count; i++) result[i] = new NriMemory(this, handles[i], group);
         foreach (var texture in textures) texture.BoundTo(result[0]);
         foreach (var buffer in buffers) buffer.BoundTo(result[0]);
         return result;

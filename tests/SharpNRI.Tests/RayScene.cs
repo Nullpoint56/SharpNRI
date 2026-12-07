@@ -80,7 +80,7 @@ internal sealed class RayScene : IDisposable
         BottomLevelGeometryBits geometryFlags = BottomLevelGeometryBits.OPAQUE_GEOMETRY, NriBottomLevelTrianglesMicromap? micromap = null, ulong optimizedSize = 0) => new()
         {
             Type = AccelerationStructureType.BOTTOM_LEVEL,
-            Geometries = [NriBottomLevelGeometry.FromTriangles(Triangles(NriBuffer.HasBuffer, micromap), geometryFlags)],
+            Geometries = new NriBottomLevelGeometry[] { NriBottomLevelGeometry.FromTriangles(Triangles(NriBuffer.HasBuffer, micromap), geometryFlags) },
             Flags = flags,
             OptimizedSize = optimizedSize,
         };
@@ -129,7 +129,7 @@ internal sealed class RayScene : IDisposable
     public static AccessStage AsWrite => new() { access = AccessBits.ACCELERATION_STRUCTURE_WRITE, stages = StageBits.ACCELERATION_STRUCTURE };
     public static AccessStage AsRead => new() { access = AccessBits.ACCELERATION_STRUCTURE_READ, stages = StageBits.ACCELERATION_STRUCTURE | StageBits.COMPUTE_SHADER | StageBits.RAYGEN_SHADER };
 
-    public void BuildBlas(NriCommandBuffer cmd, NriAccelerationStructure blas, NriBuffer scratch, NriBottomLevelGeometry? geometry = null, NriAccelerationStructure? src = null)
+    public void BuildBlas(NriCommandBuffer cmd, NriAccelerationStructure blas, NriBuffer scratch, NriBottomLevelGeometry? geometry = null, NriAccelerationStructure src = default)
     {
         RayTracing.BuildBottomLevelAccelerationStructure(cmd, new NriBuildBottomLevelAccelerationStructure(blas, [geometry ?? Geometry()], scratch, 0, src));
         cmd.Barrier(new NriBufferBarrier(blas.Buffer, AsWrite, AsRead));
@@ -199,7 +199,7 @@ internal sealed class RayScene : IDisposable
     /// </summary>
     public static NriMicromapDesc MicromapDesc(MicromapBits flags = MicromapBits.PREFER_FAST_TRACE, ulong optimizedSize = 0) => new()
     {
-        Usages = [new MicromapUsageDesc { triangleNum = 2, subdivisionLevel = 0, format = MicromapFormat.OPACITY_2_STATE }],
+        Usages = new MicromapUsageDesc[] { new MicromapUsageDesc { triangleNum = 2, subdivisionLevel = 0, format = MicromapFormat.OPACITY_2_STATE } },
         Flags = flags,
         OptimizedSize = optimizedSize,
     };
