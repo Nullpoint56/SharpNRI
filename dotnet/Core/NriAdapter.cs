@@ -98,6 +98,10 @@ public sealed class NriAdapter
                 using var native = new Utf8.Scoped(path);
                 try { _ = NriApi.nriSetD3D12AgilitySdkPath(native); }
                 catch (DllNotFoundException e) { throw NativeLibraryHint.Explain(e); } // the first call into NRI
+                catch (EntryPointNotFoundException e)
+                {
+                    throw new EntryPointNotFoundException("the NRI library has no nriSetD3D12AgilitySdkPath, which this SharpNRI calls: it is not the library this SharpNRI was built with (a stale or mixed NRI.dll)", e);
+                }
             }
         }
 

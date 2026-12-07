@@ -306,7 +306,7 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
     /// <summary>A D3D12 device on the default Agility SDK, with no adapter or with the first one an enumeration of D3D12 lists; prints the D3D12Core.dll files loaded.</summary>
     private static int D3D12OnAgility(bool enumerateFirst)
     {
-        var adapter = enumerateFirst ? NriAdapter.Enumerate(GraphicsAPI.D3D12).First(a => a.Supports(GraphicsAPI.D3D12) && !a.IsSoftware) : null;
+        var adapter = enumerateFirst ? SharpNRI.Testing.NriTestDevice.AdapterFor(GraphicsAPI.D3D12, d3d12AgilitySdkPath: null) : null;
         var messages = new List<NriMessage>();
         using (var device = NriDevice.Create(new NriDeviceOptions
         {

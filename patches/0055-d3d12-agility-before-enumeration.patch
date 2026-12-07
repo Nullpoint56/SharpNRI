@@ -10,7 +10,8 @@ has run yet:
 - "d3d12.dll" may not be loaded (a host may delay-load it): it is loaded for "D3D12GetInterface".
 - "ID3D12DeviceFactory::InitializeFromGlobalState" fails with "D3D12_ERROR_INVALID_REDIST" (0x887E0003)
   while "CreateDeviceFactory" before it and "ApplyToGlobalState" after it succeed; after any D3D12 use
-  (even "D3D12GetDebugInterface") it succeeds. That error now means "nothing to preserve". Before, the
+  (even "D3D12GetDebugInterface") it succeeds. That error, when no "D3D12Core.dll" was loaded before the call,
+  now means "nothing to preserve"; failures still go through "NRI_RETURN_ON_BAD_HRESULT". Before, the
   apply only worked because the probes had already loaded the system runtime: with an adapter that
   did not come from a D3D12 enumeration the device failed with "INVALID_SDK".
 
@@ -44,22 +45,17 @@ index 755b1959..09b826ba 100644
          GraphicsAPI desiredGraphicsAPIs = modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::VK ? GraphicsAPI::VK : GraphicsAPI::ALL;
          nriEnumerateAdapters(adapterDescs.data(), adapterDescNum, desiredGraphicsAPIs);
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index 14d2ea52..4d71517b 100644
+index 2dc19a05..99358a59 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
-@@ -491,25 +491,14 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
+@@ -491,25 +491,8 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
  
  #if NRI_ENABLE_AGILITY_SDK_SUPPORT
      if (desc.d3d12AgilitySdkPath && !m_IsWrapped) {
 -        // Resolve on demand so that a NULL path does not require this export on older Windows versions
 -        auto getInterface = (decltype(&D3D12GetInterface))GetProcAddress(GetModuleHandleW(L"d3d12.dll"), "D3D12GetInterface");
 -        NRI_RETURN_ON_FAILURE(this, getInterface != nullptr, Result::UNSUPPORTED, "D3D12GetInterface is not supported");
-+        const char* failedCall = nullptr;
-+        HRESULT hr = ApplyAgilitySdk(desc.d3d12AgilitySdkPath, failedCall);
-+        if (FAILED(hr)) {
-+            Result result = GetResultFromHRESULT(hr);
-+            ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "%s(): failed, result = 0x%08X (%d)!", failedCall, hr, hr);
- 
+-
 -        ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
 -        HRESULT hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
 -        NRI_RETURN_ON_BAD_HRESULT(this, hr, "D3D12GetInterface(CLSID_D3D12SDKConfiguration)");
@@ -75,24 +71,22 @@ index 14d2ea52..4d71517b 100644
 -        // Apply to the process state so that every D3D12 entry point below, including the debug layer and AGS, uses the SDK. The runtime rejects SDK changes incompatible with live devices
 -        hr = deviceFactory->ApplyToGlobalState();
 -        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12DeviceFactory::ApplyToGlobalState");
-+            return result;
-+        }
++        HRESULT hr = ApplyAgilitySdk(desc.d3d12AgilitySdkPath);
++        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ApplyAgilitySdk");
  
          NRI_REPORT_INFO(this, "Using Agility SDK v1.%u from '%s'", (uint32_t)NRI_AGILITY_SDK_VERSION_MAJOR, desc.d3d12AgilitySdkPath);
      }
 diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
-index 63b7f0d6..2b86828a 100644
+index 63b7f0d6..da7b6668 100644
 --- a/Source/D3D12/ImplD3D12.cpp
 +++ b/Source/D3D12/ImplD3D12.cpp
-@@ -63,6 +63,18 @@ Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D
+@@ -63,6 +63,16 @@ Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D
      return CreateImplementation(desc.allocationCallbacks, device, Allocate<DeviceD3D12>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks), desc, descD3D12);
  }
  
 +Result ApplyAgilitySdkD3D12(const char* agilitySdkPath) {
 +#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-+    const char* failedCall = nullptr;
-+
-+    return GetResultFromHRESULT(ApplyAgilitySdk(agilitySdkPath, failedCall));
++    return GetResultFromHRESULT(ApplyAgilitySdk(agilitySdkPath));
 +#else
 +    MaybeUnused(agilitySdkPath);
 +
@@ -104,7 +98,7 @@ index 63b7f0d6..2b86828a 100644
  #pragma region[  Core  ]
  
 diff --git a/Source/D3D12/SharedD3D12.h b/Source/D3D12/SharedD3D12.h
-index 3d2ff6eb..46176a8a 100644
+index 3d2ff6eb..fd2545de 100644
 --- a/Source/D3D12/SharedD3D12.h
 +++ b/Source/D3D12/SharedD3D12.h
 @@ -207,6 +207,10 @@ D3D12_SHADING_RATE GetShadingRate(ShadingRate shadingRate);
@@ -112,54 +106,56 @@ index 3d2ff6eb..46176a8a 100644
  D3D12_FILTER GetFilter(const SamplerDesc& samplerDesc);
  
 +#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-+HRESULT ApplyAgilitySdk(const char* agilitySdkPath, const char*& failedCall);
++HRESULT ApplyAgilitySdk(const char* agilitySdkPath);
 +#endif
 +
  } // namespace nri
  
  #if NRI_ENABLE_AMDAGS
 diff --git a/Source/D3D12/SharedD3D12.hpp b/Source/D3D12/SharedD3D12.hpp
-index efee8ecb..95362ddf 100644
+index efee8ecb..78166a13 100644
 --- a/Source/D3D12/SharedD3D12.hpp
 +++ b/Source/D3D12/SharedD3D12.hpp
-@@ -529,3 +529,40 @@ void nri::ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries
+@@ -529,3 +529,42 @@ void nri::ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries
          }
      }
  }
 +
 +#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-+HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath, const char*& failedCall) {
++HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath) {
 +    // Resolve on demand so that a NULL path does not require this export on older Windows versions. "d3d12.dll" may not be loaded yet if delay-loaded
 +    HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
-+    if (!d3d12)
-+        d3d12 = LoadLibraryW(L"d3d12.dll");
 +
-+    failedCall = "D3D12GetInterface";
++    if (!d3d12)
++        d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++
 +    auto getInterface = d3d12 ? (decltype(&D3D12GetInterface))GetProcAddress(d3d12, "D3D12GetInterface") : nullptr;
++
 +    if (!getInterface)
 +        return DXGI_ERROR_UNSUPPORTED;
 +
++    // Before any D3D12 runtime is loaded there is no process state to preserve
++    bool hasGlobalState = GetModuleHandleW(L"D3D12Core.dll") != nullptr;
++
 +    ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
 +    HRESULT hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
++
 +    if (FAILED(hr))
 +        return hr;
 +
-+    failedCall = "ID3D12SDKConfiguration1::CreateDeviceFactory";
 +    ComPtr<ID3D12DeviceFactory> deviceFactory;
 +    hr = sdkConfiguration->CreateDeviceFactory(NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath, IID_PPV_ARGS(&deviceFactory));
++
 +    if (FAILED(hr))
 +        return hr;
 +
-+    // Preserve process-global settings (the debug layer, GPU validation, DRED and experimental features).
-+    // "D3D12_ERROR_INVALID_REDIST" means no D3D12 runtime has been used in the process yet, i.e. nothing to preserve
-+    failedCall = "ID3D12DeviceFactory::InitializeFromGlobalState";
++    // Preserve process-global settings (the debug layer, GPU validation, DRED and experimental features). Without a loaded runtime it fails with "D3D12_ERROR_INVALID_REDIST"
 +    hr = deviceFactory->InitializeFromGlobalState();
-+    if (FAILED(hr) && hr != D3D12_ERROR_INVALID_REDIST)
++
++    if (FAILED(hr) && (hasGlobalState || hr != D3D12_ERROR_INVALID_REDIST))
 +        return hr;
 +
 +    // Apply to the process state so that every D3D12 entry point, including the debug layer and AGS, uses the SDK. The runtime rejects SDK changes incompatible with live devices
-+    failedCall = "ID3D12DeviceFactory::ApplyToGlobalState";
-+
 +    return deviceFactory->ApplyToGlobalState();
 +}
 +#endif

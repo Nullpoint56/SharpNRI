@@ -147,7 +147,7 @@ dotnet add package SharpNRI.AgilitySDK --prerelease
   the inbox runtime on purpose.
 - Shipping the runtime makes its Microsoft Software License Terms yours (`THIRD-PARTY-NOTICES.md`).
 - The release's `consume` job builds with this package and fails unless NRI reports
-  `Using Agility SDK v1.620`, and checks that another version fails the build.
+  `Using Agility SDK v1.<version>`, and checks that another version fails the build.
 ## Device creation
 
 ```csharp
@@ -187,7 +187,7 @@ Caveats:
   `D3D12AgilitySdkPath` the inbox runtime runs and NRI warns
   `CheckFeatureSupport(options22) failed, result = 0x80070057`. With a path NRI loads the SDK through
   `ID3D12SDKConfiguration1::CreateDeviceFactory` + `ApplyToGlobalState` (NRI's
-  `d3d12AgilitySdkPath`); success logs `Using Agility SDK v1.620 from '...'`.
+  `d3d12AgilitySdkPath`); success logs `Using Agility SDK v1.<version> from '...'`.
 - **Agility is process-wide.** Once applied, the inbox runtime is not reachable again in that
   process, and switching to another runtime fails while devices remain.
 - **Enumerating selects the runtime too.** `NriAdapter.Enumerate` runs D3D12 probes when the D3D12

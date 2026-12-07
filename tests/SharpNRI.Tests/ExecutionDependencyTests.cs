@@ -184,7 +184,7 @@ public sealed class ExecutionDependencyTests
         var shapes = new List<(string Name, Action<NriCommandBuffer> Record)>();
         foreach (var stage in Stages)
         {
-            if (stage == StageBits.RAYGEN_SHADER && device.Desc.tiers.rayTracing == 0) continue;
+            if ((stage & (StageBits.RAYGEN_SHADER | StageBits.ACCELERATION_STRUCTURE)) != 0 && stage != StageBits.ALL && device.Desc.tiers.rayTracing == 0) continue;
             shapes.Add(($"global {{NONE, COMPUTE_SHADER}} -> {{NONE, {stage}}}", cmd => cmd.Barrier(new GlobalBarrierDesc { before = compute, after = Only(stage) })));
             shapes.Add(($"global {{NONE, {stage}}} -> {{NONE, COMPUTE_SHADER}}", cmd => cmd.Barrier(new GlobalBarrierDesc { before = Only(stage), after = compute })));
             shapes.Add(($"buffer {{NONE, COMPUTE_SHADER}} -> {{NONE, {stage}}}", cmd => cmd.Barrier(new NriBufferBarrier(storage, compute, Only(stage)))));

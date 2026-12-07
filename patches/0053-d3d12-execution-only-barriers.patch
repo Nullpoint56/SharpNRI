@@ -12,21 +12,35 @@ access, as texture sides already do since 48a14c3, with three rules the debug la
   without accesses whose stages include "CLEAR_STORAGE" gets "SYNC_ALL";
 - a global barrier with "COMMON" before must have "COMMON" after;
 - "UNORDERED_ACCESS" instead would be refused with "SYNC_COPY" and with the "COMMON" texture layout.
+The "AccessBits::NONE" comment in "NRIDescs.h" says so.
 
 Measured on NRI main 9880826b (RTX 4070 SUPER, Agility 1.620 and 1.621, 2026-12-07): every single stage
 on either side of an execution-only global and buffer barrier, mixed with a real access on the other
 side, texture sides with "CLEAR_STORAGE" stages, and a dispatch reading a buffer, the barrier, then a
 clear or a copy of that buffer: the errors above without the fix, all clean and in order with it.
 
+diff --git a/Include/NRIDescs.h b/Include/NRIDescs.h
+index eebe6737..bdd63fb6 100644
+--- a/Include/NRIDescs.h
++++ b/Include/NRIDescs.h
+@@ -537,7 +537,7 @@ NriBits(StageBits, uint32_t,
+ // https://docs.vulkan.org/refpages/latest/refpages/source/VkAccessFlagBits2.html
+ // https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#d3d12_barrier_access
+ NriBits(AccessBits, uint32_t,
+-    NONE                            = 0,        // Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available, leading to potential discrepancies with VK
++    NONE                            = 0,        // Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available or "stages" are not "NONE", leading to potential discrepancies with VK
+ 
+     // Buffer                                   // Access   Compatible "StageBits" (including ALL)
+     INDEX_BUFFER                    = NriBit(0),    // R        INDEX_INPUT
 diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
-index 0946959d..5547f15d 100644
+index 0946959d..00499f72 100644
 --- a/Source/D3D12/CommandBufferD3D12.hpp
 +++ b/Source/D3D12/CommandBufferD3D12.hpp
 @@ -130,6 +130,10 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
      if (stageBits == StageBits::NONE)
          return D3D12_BARRIER_SYNC_NONE;
  
-+    // A side without accesses gets conservative "COMMON" access, which is incompatible with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW"
++    // A side without accesses gets conservative "COMMON" access ("NO_ACCESS" for an undefined texture layout). The debug layer refuses "COMMON" with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW" ([1331], then "Close" fails)
 +    if (accessBits == AccessBits::NONE && (stageBits & StageBits::CLEAR_STORAGE))
 +        return D3D12_BARRIER_SYNC_ALL;
 +
@@ -38,7 +52,7 @@ index 0946959d..5547f15d 100644
  }
  
 +static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state) {
-+    // "NO_ACCESS" means "not accessed" and is incompatible with most sync values, preserve execution dependencies by using conservative access instead
++    // "NO_ACCESS" means "not accessed in this ExecuteCommandLists scope", preserve execution dependencies by using conservative access instead
 +    if (state.access == AccessBits::NONE && state.stages != StageBits::NONE)
 +        return D3D12_BARRIER_ACCESS_COMMON;
 +
@@ -57,7 +71,7 @@ index 0946959d..5547f15d 100644
 +                out.AccessBefore = GetBarrierAccessFlags(in.before);
 +                out.AccessAfter = GetBarrierAccessFlags(in.after);
 +
-+                // Global barriers require "COMMON" access after "COMMON" access, which is incompatible with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW"
++                // The debug layer requires "COMMON" access after "COMMON" access in global barriers ([1331], then "Close" fails)
 +                if (out.AccessBefore == D3D12_BARRIER_ACCESS_COMMON && out.SyncAfter != D3D12_BARRIER_SYNC_NONE) {
 +                    out.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
 +

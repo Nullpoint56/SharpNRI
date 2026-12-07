@@ -112,7 +112,7 @@ public sealed class NriTestDevice : IDisposable
         AdaptersByApi.GetOrAdd(api, a => new Lazy<IReadOnlyList<NriAdapter>>(() =>
         {
             try { return NriAdapter.Enumerate(a); }
-            catch (Exception) { return []; }
+            catch (Exception e) when (e is not EntryPointNotFoundException) { return []; } // a mismatched NRI.dll fails, it does not skip
         })).Value;
 
     // Per API and on first use: asking about Vulkan creates no D3D12 device, and the reverse.

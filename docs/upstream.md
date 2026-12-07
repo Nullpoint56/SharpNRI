@@ -1172,7 +1172,7 @@ Drafted 2026-12-07 against main 9880826b; not filed. `Creation.cpp:941-944` enum
 probes on the system runtime) before `DeviceD3D12.hpp:493-515` applies the path. Fix: apply first,
 through a helper shared with the device; `InitializeFromGlobalState` returns
 `D3D12_ERROR_INVALID_REDIST` in a process with no D3D12 use yet, which the helper reads as nothing
-to preserve (the latent upstream case: a path with an adapter not from a D3D12 enumeration fails
+to preserve when no `D3D12Core.dll` was loaded before the call (the latent upstream case: a path with an adapter not from a D3D12 enumeration fails
 `INVALID_SDK`). Measurement in the patch header.
 
 ## 0056 — `nriSetD3D12AgilitySdkPath` (proposal)

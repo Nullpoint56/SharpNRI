@@ -68,8 +68,9 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
   main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
   `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, and 0056's `nriSetD3D12AgilitySdkPath`. It builds
   the Agility SDK 1.621.0 where NRI main pins 1.620.2 (`AgilitySdkOverridesNri` in `Directory.Build.props`,
-  NRI's own cache variables, no patch; owner, 2026-12-07): 1.621 fixes the debug layer's GPU-based
-  validation removing the device once a ray tracing pipeline is bound (NVIDIA; microsoft/DirectX-Specs #291).
+  NRI's own cache variables, no patch; owner, 2026-12-07), taken for microsoft/DirectX-Specs #291's
+  fix; the GPU-based validation hang with ray tracing pipelines it was meant for remains on 1.621
+  (oddities: D3D12 and the Agility SDK).
 - **Local feed.** The engine takes packages built from `next` on the owner's machine, never from
   NuGet.org or CI: no release, no tag, win-x64 only. `pwsh tools/pack-local.ps1` builds, tests and packs
   `192.0.0-next.N`, a new number every time (NuGet keeps a version once restored), into a folder the

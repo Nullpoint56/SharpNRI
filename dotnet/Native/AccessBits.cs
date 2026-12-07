@@ -5,7 +5,7 @@ namespace SharpNRI.Native;
 [Flags]
 public enum AccessBits : uint
 {
-    /// <summary>Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available, leading to potential discrepancies with VK</summary>
+    /// <summary>Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available or "stages" are not "NONE", leading to potential discrepancies with VK</summary>
     NONE = 0,
     /// <summary>Buffer // Access Compatible "StageBits" (including ALL) R INDEX_INPUT</summary>
     INDEX_BUFFER = (1U << (0)),
