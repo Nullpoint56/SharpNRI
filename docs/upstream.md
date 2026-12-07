@@ -179,6 +179,7 @@ dedicated allocations, so they need a capability check first.
 | 0054 D3D12: GPU-based validation stays on for every later device once one asked for it | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-06); not filed; measured on main 9880826b, section below |
 | 0055 D3D12: `nriCreateDevice` with an Agility path and no adapter loads the system runtime first; `InitializeFromGlobalState` fails in a process with no D3D12 use yet | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-06); not filed; measured on main 9880826b, section below |
 | 0056 `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an application's own enumeration | proposal | patched on `next` 2026-12-07 with 0055; not filed; to go as a pull request from the fork after 0055 (owner, 2026-12-07), section below |
+| 0057 `SplitBarrierInterface`: split barriers (D3D12 `SYNC_SPLIT`, Vulkan events) | proposal | patched on `next` 2026-12-07 (requested downstream); never discussed upstream (no issue, PR or commit); not filed; to go as a pull request from the fork after the bug fixes, with a measurement from a real frame (none here showed a gain), section below |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1183,3 +1184,14 @@ an executable can), and such a host that enumerates first, the documented order,
 runtime from the probes. A process-level call matches the process-global selection; no signature
 changes. Goes after 0055, which makes the case. In the PR's terms: any host that cannot export from
 the executable; this repository and the engine stay unnamed.
+
+## 0057 — `SplitBarrierInterface` (proposal)
+
+Drafted 2026-12-07 against main 9880826b; not filed. The patch header is the report text. The
+case in NRI's terms: a render graph knows a producer and its consumer several passes apart, and
+with only `CmdBarrier` the barrier sits at one end, either blocking the passes in between or
+resolved at the consumer with nothing to overlap it. D3D12 and Vulkan both offer the split
+(`SYNC_SPLIT`, events); NRI exposes neither. The shape follows NRI's rule of no hidden allocation:
+the caller owns the `SplitBarrier` (a `VkEvent` on Vulkan). Points the maintainer may reshape: core
+versus extension, the object name, Vulkan's reset in the end half. Our measurement shows no gain on
+an RTX 4070 SUPER; a real frame's numbers should go with the PR.

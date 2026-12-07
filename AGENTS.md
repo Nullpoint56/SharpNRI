@@ -64,9 +64,9 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with patches 0053-0056 (Patches) and binds
+  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with patches 0053-0057 (Patches) and binds
   main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
-  `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, and 0056's `nriSetD3D12AgilitySdkPath`. It builds
+  `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, 0056's `nriSetD3D12AgilitySdkPath` and 0057's `SplitBarrierInterface`. It builds
   the Agility SDK 1.621.0 where NRI main pins 1.620.2 (`AgilitySdkOverridesNri` in `Directory.Build.props`,
   NRI's own cache variables, no patch; owner, 2026-12-07), taken for microsoft/DirectX-Specs #291's
   fix; the GPU-based validation hang with ray tracing pipelines it was meant for remains on 1.621
@@ -146,7 +146,7 @@ the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two call
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
 (58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 047da12a (on `next`): 242 function
 pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK` and `CreateSwapChainD3D12`;
-`next` with 0056: 20 flat exports (`nriSetD3D12AgilitySdkPath`).
+`next` with 0056 and 0057: 20 flat exports (`nriSetD3D12AgilitySdkPath`), 246 function pointers (`SplitBarrierInterface`: 4).
 
 ---
 
@@ -405,6 +405,7 @@ in git log and `docs/upstream.md`.
 | 0054 | bug | D3D12: `SetEnableGPUBasedValidation` follows each device's request, not only `true` (oddities: D3D12 and the Agility SDK) | `D3D12DebugLayerTests.GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it` |
 | 0055 | bug | D3D12: `nriCreateDevice` with an Agility path and no adapter applies the path before its enumeration; `InitializeFromGlobalState`'s `INVALID_REDIST` in a process with no D3D12 use yet means nothing to preserve | `AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime` |
 | 0056 | feature | `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an enumeration; `NriAdapter.Enumerate` calls it | the same test, its enumerate-first child |
+| 0057 | feature | `SplitBarrierInterface`: a barrier in two halves (D3D12 `SYNC_SPLIT`, Vulkan events), a `SplitBarrier` object pairing them; requested downstream (2026-12-07) for a render graph; no timing gain measured here (oddities: Barriers) | `SplitBarrierTests` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

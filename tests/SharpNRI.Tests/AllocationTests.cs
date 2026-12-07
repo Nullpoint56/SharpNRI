@@ -381,7 +381,7 @@ public sealed class AllocationTests
                     + (device.TryMeshShader is null ? 0ul : 1) + (device.TryDescriptorHeap is null ? 0ul : 1) + (device.TryStreamer is null ? 0ul : 1)
                     + (device.TrySwapChain is null ? 0ul : 1) + (device.TryLowLatency is null ? 0ul : 1) + (device.TryUpscaler is null ? 0ul : 1)
                     + (device.TryImgui is null ? 0ul : 1) + (device.TryVideo is null ? 0ul : 1) + (device.TryRayTracing is null ? 0ul : 1)
-                    + (device.TryWrapperVK is null ? 0ul : 1) + (device.TryWrapperD3D12 is null ? 0ul : 1)
+                    + (device.TryWrapperVK is null ? 0ul : 1) + (device.TryWrapperD3D12 is null ? 0ul : 1) + (device.TrySplitBarrier is null ? 0ul : 1)
                     + texture.GetNativeObject() + texture.Desc.width + (texture.IsOwned ? 1ul : 0) + storage.GetNativeObject()
                     + (ulong)texture.NriHandle + (texture.IsDisposed ? 1ul : 0) + (texture.Device == device ? 1ul : 0);
             }

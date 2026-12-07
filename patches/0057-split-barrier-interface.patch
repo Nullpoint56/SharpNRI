@@ -1,0 +1,945 @@
+Add "SplitBarrierInterface": split barriers.
+
+A barrier in two halves: "CmdBeginSplitBarrier" after the work that produces, "CmdEndSplitBarrier" before
+the work that consumes, with the same "BarrierDesc", so the GPU can resolve the barrier while the work
+recorded in between runs. A render graph with a dependency level between a producer and its consumer
+otherwise has to place the whole barrier at one end. A new extension interface with a "SplitBarrier"
+object that pairs the halves:
+- D3D12: no native object; the barrier groups twice, "D3D12_BARRIER_SYNC_SPLIT" on the begin's after side
+  and the end's before side. Without enhanced barriers, and for video buffers, the whole barrier happens
+  in the end half.
+- VK: a device-only "VkEvent"; "vkCmdSetEvent2" begins, "vkCmdWaitEvents2" ends with the same
+  "VkDependencyInfo", then "vkCmdResetEvent2" in the stages the wait releases, so the object is reusable.
+  Requires "synchronization2" and, on portability devices, "events".
+- NONE: stubs. D3D11, WGPU and Metal: "UNSUPPORTED".
+- Validation: both halves outside rendering, the end in the command buffer of the begin, no second begin
+  before the end, no ownership transfers.
+
+Measured on NRI main 9880826b (RTX 4070 SUPER, Agility 1.621, 2026-12-07): a storage-texture write and a
+buffer write each split around independent work, with one "SplitBarrier" reused, read back correct with
+NRI validation and the D3D12 debug layer / Khronos layer clean. Timing (a 4096 x 4096 texture produced,
+independent compute, the texture copied; median of 15) shows no difference on this GPU between a whole
+barrier after the producer, a whole barrier before the consumer and a split barrier, on either API.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 985df361..b568824c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -698,6 +698,7 @@ if(NRI_ENABLE_D3D12_SUPPORT)
+         "Source/D3D12/QueueD3D12.hpp"
+         "Source/D3D12/SharedD3D12.h"
+         "Source/D3D12/SharedD3D12.hpp"
++        "Source/D3D12/SplitBarrierD3D12.h"
+         "Source/D3D12/SwapChainD3D12.h"
+         "Source/D3D12/SwapChainD3D12.hpp"
+         "Source/D3D12/TextureD3D12.h"
+@@ -831,6 +832,8 @@ if(NRI_ENABLE_VK_SUPPORT)
+         "Source/VK/QueueVK.h"
+         "Source/VK/QueueVK.hpp"
+         "Source/VK/SharedVK.h"
++        "Source/VK/SplitBarrierVK.h"
++        "Source/VK/SplitBarrierVK.hpp"
+         "Source/VK/SwapChainVK.h"
+         "Source/VK/SwapChainVK.hpp"
+         "Source/VK/TextureVK.h"
+@@ -1170,6 +1173,7 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
+         "Source/Validation/QueueVal.h"
+         "Source/Validation/QueueVal.hpp"
+         "Source/Validation/SharedVal.h"
++        "Source/Validation/SplitBarrierVal.h"
+         "Source/Validation/SwapChainVal.h"
+         "Source/Validation/SwapChainVal.hpp"
+         "Source/Validation/TextureVal.h"
+@@ -1227,6 +1231,7 @@ set(NRI_EXTENSIONS
+     "Include/Extensions/NRILowLatency.h"
+     "Include/Extensions/NRIMeshShader.h"
+     "Include/Extensions/NRIRayTracing.h"
++    "Include/Extensions/NRISplitBarrier.h"
+     "Include/Extensions/NRIStreamer.h"
+     "Include/Extensions/NRISwapChain.h"
+     "Include/Extensions/NRIUpscaler.h"
+diff --git a/Include/Extensions/NRISplitBarrier.h b/Include/Extensions/NRISplitBarrier.h
+new file mode 100644
+index 00000000..979e5e05
+--- /dev/null
++++ b/Include/Extensions/NRISplitBarrier.h
+@@ -0,0 +1,34 @@
++// © 2021 NVIDIA Corporation
++
++// Goal: split barriers, begun after the producer and ended before the consumer, so the GPU can resolve them while other work runs
++// https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#split-barriers
++// https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdSetEvent2.html
++
++#pragma once
++
++#define NRI_SPLIT_BARRIER_H 1
++
++NriNamespaceBegin
++
++NriForwardStruct(SplitBarrier); // D3D12: nothing; VK: an event
++
++// Threadsafe: no
++NriStruct(SplitBarrierInterface) {
++    // Create
++    Nri(Result) (NRI_CALL *CreateSplitBarrier)  (NriRef(Device) device, NriOut NriRef(SplitBarrier*) splitBarrier);
++    void        (NRI_CALL *DestroySplitBarrier) (NriPtr(SplitBarrier) splitBarrier);
++
++    // Command buffer
++    // {
++        // Barrier (outside of rendering), split in two halves:
++        // - "CmdEndSplitBarrier" must follow "CmdBeginSplitBarrier" in the same command buffer, with the same "splitBarrier" and the same "barrierDesc"
++        // - work recorded in between neither waits for the "before" scope nor is waited for by the "after" scope
++        // - a "SplitBarrier" can be reused after "CmdEndSplitBarrier", but not begun again before it
++        // - ownership transfers ("srcQueue" / "dstQueue") are not allowed
++        // - D3D12: without enhanced barriers and for video buffers the whole barrier happens in "CmdEndSplitBarrier"
++        void    (NRI_CALL *CmdBeginSplitBarrier)    (NriRef(CommandBuffer) commandBuffer, NriRef(SplitBarrier) splitBarrier, const NriRef(BarrierDesc) barrierDesc);
++        void    (NRI_CALL *CmdEndSplitBarrier)      (NriRef(CommandBuffer) commandBuffer, NriRef(SplitBarrier) splitBarrier, const NriRef(BarrierDesc) barrierDesc);
++    // }
++};
++
++NriNamespaceEnd
+diff --git a/Source/Creation/Creation.cpp b/Source/Creation/Creation.cpp
+index 7d3eb484..3611d738 100644
+--- a/Source/Creation/Creation.cpp
++++ b/Source/Creation/Creation.cpp
+@@ -777,6 +777,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
+         realInterfaceSize = sizeof(RayTracingInterface);
+         if (realInterfaceSize == interfaceSize)
+             result = deviceBase.FillFunctionTable(*(RayTracingInterface*)interfacePtr);
++    } else if (hash == Hash(NRI_STRINGIFY(SplitBarrierInterface))) {
++        realInterfaceSize = sizeof(SplitBarrierInterface);
++        if (realInterfaceSize == interfaceSize)
++            result = deviceBase.FillFunctionTable(*(SplitBarrierInterface*)interfacePtr);
+     } else if (hash == Hash(NRI_STRINGIFY(VideoInterface))) {
+         realInterfaceSize = sizeof(VideoInterface);
+         if (realInterfaceSize == interfaceSize)
+diff --git a/Source/D3D12/CommandBufferD3D12.h b/Source/D3D12/CommandBufferD3D12.h
+index 414bf9d5..1e831573 100644
+--- a/Source/D3D12/CommandBufferD3D12.h
++++ b/Source/D3D12/CommandBufferD3D12.h
+@@ -106,7 +106,7 @@ struct CommandBufferD3D12 final : public DebugNameBase {
+     void ResolveTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion, ResolveOp resolveOp);
+     void Dispatch(const DispatchDesc& dispatchDesc);
+     void DispatchIndirect(const Buffer& buffer, uint64_t offset);
+-    void Barrier(const BarrierDesc& barrierDesc);
++    void Barrier(const BarrierDesc& barrierDesc, BarrierSplit split = BarrierSplit::NONE);
+     void ResetQueries(QueryPool& queryPool, uint32_t offset, uint32_t num);
+     void BeginQuery(QueryPool& queryPool, uint32_t offset);
+     void EndQuery(QueryPool& queryPool, uint32_t offset);
+diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
+index 00499f72..b127ae0d 100644
+--- a/Source/D3D12/CommandBufferD3D12.hpp
++++ b/Source/D3D12/CommandBufferD3D12.hpp
+@@ -291,6 +291,15 @@ static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& stat
+     return GetBarrierAccessFlags(state.access);
+ }
+ 
++template <typename T>
++static inline void SetBarrierSplit(T& barrier, BarrierSplit split) {
++    // The begin half does not block the work after it, the end half does not wait for the work before it
++    if (split == BarrierSplit::BEGIN)
++        barrier.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
++    else if (split == BarrierSplit::END)
++        barrier.SyncBefore = D3D12_BARRIER_SYNC_SPLIT;
++}
++
+ constexpr std::array<D3D12_BARRIER_LAYOUT, (size_t)Layout::MAX_NUM> g_BarrierLayouts = {
+     D3D12_BARRIER_LAYOUT_UNDEFINED,           // UNDEFINED
+     D3D12_BARRIER_LAYOUT_COMMON,              // GENERAL
+@@ -2662,7 +2671,7 @@ NRI_INLINE void CommandBufferD3D12::DispatchIndirect(const Buffer& buffer, uint6
+     GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
+ }
+ 
+-NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
++NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc, BarrierSplit split) {
+ #if NRI_ENABLE_AGILITY_SDK_SUPPORT
+     if (m_Device.GetDesc().features.enhancedBarriers) {
+         // Count
+@@ -2702,6 +2711,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                     if (out.SyncAfter & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW)
+                         out.SyncAfter = D3D12_BARRIER_SYNC_ALL;
+                 }
++
++                SetBarrierSplit(out, split);
+             }
+         }
+ 
+@@ -2743,16 +2754,18 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                 out.pResource = buffer;
+                 out.Offset = 0;
+                 out.Size = UINT64_MAX;
++
++                SetBarrierSplit(out, split);
+             }
+         }
+ 
+         // D3D12 validation rejects VIDEO_* access flags in D3D12_BUFFER_BARRIER.
+-        // Video buffers are created on the legacy state path, so route their barriers through ResourceBarrier as well.
++        // Video buffers are created on the legacy state path, so route their barriers through ResourceBarrier as well. A split barrier transitions them whole in its end half.
+         for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
+             const BufferBarrierDesc& in = barrierDesc.buffers[i];
+             const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
+ 
+-            if (!HasVideoBufferUsage(buffer.GetDesc().usage))
++            if (!HasVideoBufferUsage(buffer.GetDesc().usage) || split == BarrierSplit::BEGIN)
+                 continue;
+ 
+             videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
+@@ -2836,6 +2849,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                     dst.AccessAfter = GetTextureBarrierAccessFlags(after);
+                     dst.LayoutBefore = GetBarrierLayout(before.layout, before.access, isCopyList || IsCopyQueue(in.srcQueue));
+                     dst.LayoutAfter = GetBarrierLayout(after.layout, after.access, isCopyList || IsCopyQueue(in.dstQueue));
++
++                    SetBarrierSplit(dst, split);
+                 }
+             }
+         }
+@@ -2863,6 +2878,10 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+     } else
+ #endif
+     { // Legacy barriers
++        // A split barrier happens whole in its end half
++        if (split == BarrierSplit::BEGIN)
++            return;
++
+         // Count
+         uint32_t barrierNum = barrierDesc.bufferNum;
+ 
+diff --git a/Source/D3D12/DeviceD3D12.h b/Source/D3D12/DeviceD3D12.h
+index d109d098..5ee6117e 100644
+--- a/Source/D3D12/DeviceD3D12.h
++++ b/Source/D3D12/DeviceD3D12.h
+@@ -125,6 +125,7 @@ struct DeviceD3D12 final : public DeviceBase {
+     Result FillFunctionTable(HelperInterface& table) const override;
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
++    Result FillFunctionTable(SplitBarrierInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
+index da7b6668..07124ef7 100644
+--- a/Source/D3D12/ImplD3D12.cpp
++++ b/Source/D3D12/ImplD3D12.cpp
+@@ -20,6 +20,7 @@
+ #include "PipelineLayoutD3D12.h"
+ #include "QueryPoolD3D12.h"
+ #include "QueueD3D12.h"
++#include "SplitBarrierD3D12.h"
+ #include "SwapChainD3D12.h"
+ #include "TextureD3D12.h"
+ #include "VideoPictureD3D12.h"
+@@ -916,6 +917,36 @@ Result DeviceD3D12::FillFunctionTable(MeshShaderInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  SplitBarrier  ]
++
++static Result NRI_CALL CreateSplitBarrier(Device& device, SplitBarrier*& splitBarrier) {
++    return ((DeviceD3D12&)device).CreateImplementation<SplitBarrierD3D12>(splitBarrier);
++}
++
++static void NRI_CALL DestroySplitBarrier(SplitBarrier* splitBarrier) {
++    Destroy((SplitBarrierD3D12*)splitBarrier);
++}
++
++static void NRI_CALL CmdBeginSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier&, const BarrierDesc& barrierDesc) {
++    ((CommandBufferD3D12&)commandBuffer).Barrier(barrierDesc, BarrierSplit::BEGIN);
++}
++
++static void NRI_CALL CmdEndSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier&, const BarrierDesc& barrierDesc) {
++    ((CommandBufferD3D12&)commandBuffer).Barrier(barrierDesc, BarrierSplit::END);
++}
++
++Result DeviceD3D12::FillFunctionTable(SplitBarrierInterface& table) const {
++    table.CreateSplitBarrier = ::CreateSplitBarrier;
++    table.DestroySplitBarrier = ::DestroySplitBarrier;
++    table.CmdBeginSplitBarrier = ::CmdBeginSplitBarrier;
++    table.CmdEndSplitBarrier = ::CmdEndSplitBarrier;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/D3D12/SplitBarrierD3D12.h b/Source/D3D12/SplitBarrierD3D12.h
+new file mode 100644
+index 00000000..57c66c35
+--- /dev/null
++++ b/Source/D3D12/SplitBarrierD3D12.h
+@@ -0,0 +1,25 @@
++// © 2021 NVIDIA Corporation
++
++#pragma once
++
++namespace nri {
++
++// Split barriers need no native object in D3D12 ("D3D12_BARRIER_SYNC_SPLIT" pairs the two halves)
++struct SplitBarrierD3D12 final : public DebugNameBase {
++    inline SplitBarrierD3D12(DeviceD3D12& device)
++        : m_Device(device) {
++    }
++
++    inline DeviceD3D12& GetDevice() const {
++        return m_Device;
++    }
++
++    inline Result Create() {
++        return Result::SUCCESS;
++    }
++
++private:
++    DeviceD3D12& m_Device;
++};
++
++} // namespace nri
+diff --git a/Source/NONE/ImplNONE.cpp b/Source/NONE/ImplNONE.cpp
+index 1966e7a2..f3049b5c 100644
+--- a/Source/NONE/ImplNONE.cpp
++++ b/Source/NONE/ImplNONE.cpp
+@@ -214,6 +214,7 @@ struct DeviceNONE final : public DeviceBase {
+     Result FillFunctionTable(HelperInterface& table) const override;
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
++    Result FillFunctionTable(SplitBarrierInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -975,6 +976,35 @@ Result DeviceNONE::FillFunctionTable(MeshShaderInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  SplitBarrier  ]
++
++static Result NRI_CALL CreateSplitBarrier(Device&, SplitBarrier*& splitBarrier) {
++    splitBarrier = DummyObject<SplitBarrier>();
++
++    return Result::SUCCESS;
++}
++
++static void NRI_CALL DestroySplitBarrier(SplitBarrier*) {
++}
++
++static void NRI_CALL CmdBeginSplitBarrier(CommandBuffer&, SplitBarrier&, const BarrierDesc&) {
++}
++
++static void NRI_CALL CmdEndSplitBarrier(CommandBuffer&, SplitBarrier&, const BarrierDesc&) {
++}
++
++Result DeviceNONE::FillFunctionTable(SplitBarrierInterface& table) const {
++    table.CreateSplitBarrier = ::CreateSplitBarrier;
++    table.DestroySplitBarrier = ::DestroySplitBarrier;
++    table.CmdBeginSplitBarrier = ::CmdBeginSplitBarrier;
++    table.CmdEndSplitBarrier = ::CmdEndSplitBarrier;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/Shared/DeviceBase.h b/Source/Shared/DeviceBase.h
+index e73a9ee0..e4f8d398 100644
+--- a/Source/Shared/DeviceBase.h
++++ b/Source/Shared/DeviceBase.h
+@@ -103,6 +103,10 @@ struct DeviceBase : public DebugNameBaseVal {
+         return Result::UNSUPPORTED;
+     }
+ 
++    virtual Result FillFunctionTable(SplitBarrierInterface&) const {
++        return Result::UNSUPPORTED;
++    }
++
+     virtual Result FillFunctionTable(VideoInterface&) const {
+         return Result::UNSUPPORTED;
+     }
+diff --git a/Source/Shared/SharedExternal.h b/Source/Shared/SharedExternal.h
+index 9485875c..a6aa9ef9 100644
+--- a/Source/Shared/SharedExternal.h
++++ b/Source/Shared/SharedExternal.h
+@@ -42,6 +42,7 @@ typedef uint32_t DXGI_FORMAT;
+ #include "Extensions/NRILowLatency.h"
+ #include "Extensions/NRIMeshShader.h"
+ #include "Extensions/NRIRayTracing.h"
++#include "Extensions/NRISplitBarrier.h"
+ #include "Extensions/NRIStreamer.h"
+ #include "Extensions/NRISwapChain.h"
+ #include "Extensions/NRIUpscaler.h"
+@@ -364,6 +365,13 @@ constexpr uint32_t NODE_MASK = 0x1;               // mGPU is not planned
+ constexpr uint32_t ROOT_SIGNATURE_DWORD_NUM = 64; // https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits
+ constexpr uint64_t MAX_CACHED_HOST_COPY_RESOURCE_SIZE = 64 * 1024 * 1024;
+ 
++// The half of a split barrier a backend records ("SplitBarrierInterface")
++enum class BarrierSplit : uint8_t {
++    NONE,
++    BEGIN,
++    END,
++};
++
+ // Scratch
+ template <typename T>
+ class Scratch {
+diff --git a/Source/VK/CommandBufferVK.h b/Source/VK/CommandBufferVK.h
+index bd92cd67..93426faf 100644
+--- a/Source/VK/CommandBufferVK.h
++++ b/Source/VK/CommandBufferVK.h
+@@ -50,7 +50,7 @@ struct CommandBufferVK final : public DebugNameBase {
+     void SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc);
+     void SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc);
+     void SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc);
+-    void Barrier(const BarrierDesc& barrierDesc);
++    void Barrier(const BarrierDesc& barrierDesc, BarrierSplit split = BarrierSplit::NONE, VkEvent event = VK_NULL_HANDLE);
+     void BeginRendering(const RenderingDesc& renderingDesc);
+     void EndRendering();
+     void SetViewports(const Viewport* viewports, uint32_t viewportNum);
+diff --git a/Source/VK/CommandBufferVK.hpp b/Source/VK/CommandBufferVK.hpp
+index 83ca6f78..a5375914 100644
+--- a/Source/VK/CommandBufferVK.hpp
++++ b/Source/VK/CommandBufferVK.hpp
+@@ -2637,7 +2637,7 @@ NRI_INLINE void CommandBufferVK::DispatchIndirect(const Buffer& buffer, uint64_t
+     vk.CmdDispatchIndirect(m_Handle, bufferVK.GetHandle(), offset);
+ }
+ 
+-NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
++NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc, BarrierSplit split, VkEvent event) {
+     const VkPipelineStageFlags2 unsupportedStages = m_Device.GetUnsupportedPipelineStages();
+ 
+     // Global
+@@ -2703,7 +2703,7 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
+         };
+ 
+         // Legacy render passes need input attachment references before vkCmdBeginRenderPass.
+-        if (!m_Device.m_IsSupported.dynamicRendering) {
++        if (!m_Device.m_IsSupported.dynamicRendering && split != BarrierSplit::BEGIN) {
+             VkImageSubresourceRange range = GetSubresourceRange(textureVK, out.subresourceRange);
+             if (in.after.layout == Layout::INPUT_ATTACHMENT)
+                 AddInputAttachmentRange(m_InputAttachmentRanges, textureVK.GetHandle(), range);
+@@ -2773,7 +2773,28 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
+         dependencyInfo.dependencyFlags |= VK_DEPENDENCY_BY_REGION_BIT;
+ 
+     const auto& vk = m_Device.GetDispatchTable();
+-    vk.CmdPipelineBarrier2(m_Handle, &dependencyInfo);
++
++    if (split == BarrierSplit::BEGIN)
++        vk.CmdSetEvent2(m_Handle, event, &dependencyInfo);
++    else if (split == BarrierSplit::END) {
++        vk.CmdWaitEvents2(m_Handle, 1, &event, &dependencyInfo);
++
++        // Reset for reuse in the stages the wait releases, which orders the reset after the wait
++        VkPipelineStageFlags2 dstStages = 0;
++
++        for (uint32_t i = 0; i < barrierDesc.globalNum; i++)
++            dstStages |= memoryBarriers[i].dstStageMask;
++
++        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++)
++            dstStages |= bufferBarriers[i].dstStageMask;
++
++        for (uint32_t i = 0; i < barrierDesc.textureNum; i++)
++            dstStages |= textureBarriers[i].dstStageMask;
++
++        dstStages &= ~VK_PIPELINE_STAGE_2_HOST_BIT; // not allowed in "vkCmdResetEvent2"
++        vk.CmdResetEvent2(m_Handle, event, dstStages ? dstStages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
++    } else
++        vk.CmdPipelineBarrier2(m_Handle, &dependencyInfo);
+ }
+ 
+ NRI_INLINE void CommandBufferVK::BeginQuery(QueryPool& queryPool, uint32_t offset) {
+diff --git a/Source/VK/DeviceVK.h b/Source/VK/DeviceVK.h
+index b6966b37..7dd224ce 100644
+--- a/Source/VK/DeviceVK.h
++++ b/Source/VK/DeviceVK.h
+@@ -259,6 +259,7 @@ struct DeviceVK final : public DeviceBase {
+     Result FillFunctionTable(HelperInterface& table) const override;
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
++    Result FillFunctionTable(SplitBarrierInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -348,6 +349,7 @@ private:
+     bool m_OwnsNativeObjects = true;
+     bool m_IsMemoryZeroInitializationEnabled = false;
+     bool m_IsDeviceLostInfoReported = false;
++    bool m_IsEventSupported = true; // portability subset: "events"
+ 
+     Lock m_Lock;
+     Lock m_TransferContextLock;
+diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
+index fb11ead5..0376042a 100644
+--- a/Source/VK/DeviceVK.hpp
++++ b/Source/VK/DeviceVK.hpp
+@@ -1087,6 +1087,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+     m_IsSupported.descriptorHeap = DescriptorHeapFeatures.descriptorHeap && ShaderUntypedPointersFeatures.shaderUntypedPointers && features12.bufferDeviceAddress;
+ #ifdef __APPLE__
+     m_IsSupported.imageView2DOn3D = !IsExtensionSupported(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME, desiredDeviceExts) || PortabilitySubsetFeatures.imageView2DOn3DImage;
++    m_IsEventSupported = !IsExtensionSupported(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME, desiredDeviceExts) || PortabilitySubsetFeatures.events;
+ #else
+     m_IsSupported.imageView2DOn3D = true;
+ #endif
+@@ -2391,6 +2392,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     GET_DEVICE_CORE_FUNC(CreateQueryPool);
+     GET_DEVICE_CORE_FUNC(CreateCommandPool);
+     GET_DEVICE_CORE_FUNC(CreateSemaphore);
++    GET_DEVICE_CORE_FUNC(CreateEvent);
+     GET_DEVICE_CORE_FUNC(CreateDescriptorPool);
+     GET_DEVICE_CORE_FUNC(CreatePipelineLayout);
+     GET_DEVICE_CORE_FUNC(CreateDescriptorSetLayout);
+@@ -2411,6 +2413,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     GET_DEVICE_CORE_FUNC(DestroyQueryPool);
+     GET_DEVICE_CORE_FUNC(DestroyCommandPool);
+     GET_DEVICE_CORE_FUNC(DestroySemaphore);
++    GET_DEVICE_CORE_FUNC(DestroyEvent);
+     GET_DEVICE_CORE_FUNC(DestroyDescriptorPool);
+     GET_DEVICE_CORE_FUNC(DestroyPipelineLayout);
+     GET_DEVICE_CORE_FUNC(DestroyDescriptorSetLayout);
+@@ -2484,6 +2487,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     // v1.3 or VK_KHR_synchronization2
+     GET_DEVICE_OPTIONAL_CORE_FUNC(QueueSubmit2);
+     GET_DEVICE_OPTIONAL_CORE_FUNC(CmdPipelineBarrier2);
++    GET_DEVICE_OPTIONAL_CORE_FUNC(CmdSetEvent2);
++    GET_DEVICE_OPTIONAL_CORE_FUNC(CmdWaitEvents2);
++    GET_DEVICE_OPTIONAL_CORE_FUNC(CmdResetEvent2);
+     GET_DEVICE_OPTIONAL_CORE_FUNC(CmdWriteTimestamp2);
+ 
+     // v1.3 or VK_KHR_copy_commands2
+diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
+index ec8106ae..e653b99c 100644
+--- a/Source/VK/DispatchTable.h
++++ b/Source/VK/DispatchTable.h
+@@ -75,6 +75,7 @@ struct DispatchTable {
+     VK_FUNC(CreateQueryPool);                             // + | +
+     VK_FUNC(CreateCommandPool);                           // + | +
+     VK_FUNC(CreateSemaphore);                             // + | +
++    VK_FUNC(CreateEvent);                                 // + | +
+     VK_FUNC(CreateDescriptorPool);                        // + | +
+     VK_FUNC(CreatePipelineLayout);                        // + | +
+     VK_FUNC(CreateDescriptorSetLayout);                   // + | +
+@@ -95,6 +96,7 @@ struct DispatchTable {
+     VK_FUNC(DestroyQueryPool);                            // - | +
+     VK_FUNC(DestroyCommandPool);                          // - | +
+     VK_FUNC(DestroySemaphore);                            // - | +
++    VK_FUNC(DestroyEvent);                                // - | +
+     VK_FUNC(DestroyDescriptorPool);                       // - | +
+     VK_FUNC(DestroyPipelineLayout);                       // - | +
+     VK_FUNC(DestroyDescriptorSetLayout);                  // - | +
+@@ -165,6 +167,9 @@ struct DispatchTable {
+                                                           // v1.3 or VK_KHR_synchronization2
+     VK_FUNC(QueueSubmit2);                                // - | + may return "VK_ERROR_DEVICE_LOST"
+     VK_FUNC(CmdPipelineBarrier2);                         // - | +
++    VK_FUNC(CmdSetEvent2);                                // - | +
++    VK_FUNC(CmdWaitEvents2);                              // - | +
++    VK_FUNC(CmdResetEvent2);                              // - | +
+     VK_FUNC(CmdWriteTimestamp2);                          // - | +
+                                                           // v1.3 or VK_KHR_copy_commands2
+     VK_FUNC(CmdCopyBuffer2);                              // - | +
+diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
+index 52e7568f..d6a0e125 100644
+--- a/Source/VK/ImplVK.cpp
++++ b/Source/VK/ImplVK.cpp
+@@ -21,6 +21,7 @@
+ #include "PipelineVK.h"
+ #include "QueryPoolVK.h"
+ #include "QueueVK.h"
++#include "SplitBarrierVK.h"
+ #include "SwapChainVK.h"
+ #include "TextureVK.h"
+ #include "TransferContextVK.h"
+@@ -53,6 +54,7 @@ using namespace nri;
+ #include "PipelineVK.hpp"
+ #include "QueryPoolVK.hpp"
+ #include "QueueVK.hpp"
++#include "SplitBarrierVK.hpp"
+ #include "SwapChainVK.hpp"
+ #include "TextureVK.hpp"
+ #include "TransferContextVK.hpp"
+@@ -924,6 +926,39 @@ Result DeviceVK::FillFunctionTable(MeshShaderInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  SplitBarrier  ]
++
++static Result NRI_CALL CreateSplitBarrier(Device& device, SplitBarrier*& splitBarrier) {
++    return ((DeviceVK&)device).CreateImplementation<SplitBarrierVK>(splitBarrier);
++}
++
++static void NRI_CALL DestroySplitBarrier(SplitBarrier* splitBarrier) {
++    Destroy((SplitBarrierVK*)splitBarrier);
++}
++
++static void NRI_CALL CmdBeginSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier& splitBarrier, const BarrierDesc& barrierDesc) {
++    ((CommandBufferVK&)commandBuffer).Barrier(barrierDesc, BarrierSplit::BEGIN, (SplitBarrierVK&)splitBarrier);
++}
++
++static void NRI_CALL CmdEndSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier& splitBarrier, const BarrierDesc& barrierDesc) {
++    ((CommandBufferVK&)commandBuffer).Barrier(barrierDesc, BarrierSplit::END, (SplitBarrierVK&)splitBarrier);
++}
++
++Result DeviceVK::FillFunctionTable(SplitBarrierInterface& table) const {
++    if (!m_IsSupported.synchronization2 || !m_IsEventSupported)
++        return Result::UNSUPPORTED;
++
++    table.CreateSplitBarrier = ::CreateSplitBarrier;
++    table.DestroySplitBarrier = ::DestroySplitBarrier;
++    table.CmdBeginSplitBarrier = ::CmdBeginSplitBarrier;
++    table.CmdEndSplitBarrier = ::CmdEndSplitBarrier;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/VK/SharedVK.h b/Source/VK/SharedVK.h
+index 7cf34a0c..ed03d26a 100644
+--- a/Source/VK/SharedVK.h
++++ b/Source/VK/SharedVK.h
+@@ -7,6 +7,7 @@
+ #    include <vulkan/vulkan_beta.h>
+ #endif
+ #undef CreateSemaphore
++#undef CreateEvent
+ 
+ #include "DispatchTable.h"
+ #include "SharedExternal.h"
+diff --git a/Source/VK/SplitBarrierVK.h b/Source/VK/SplitBarrierVK.h
+new file mode 100644
+index 00000000..d8b58335
+--- /dev/null
++++ b/Source/VK/SplitBarrierVK.h
+@@ -0,0 +1,35 @@
++// © 2021 NVIDIA Corporation
++
++#pragma once
++
++namespace nri {
++
++struct SplitBarrierVK final : public DebugNameBase {
++    inline SplitBarrierVK(DeviceVK& device)
++        : m_Device(device) {
++    }
++
++    inline operator VkEvent() const {
++        return m_Handle;
++    }
++
++    inline DeviceVK& GetDevice() const {
++        return m_Device;
++    }
++
++    ~SplitBarrierVK();
++
++    Result Create();
++
++    //================================================================================================================
++    // DebugNameBase
++    //================================================================================================================
++
++    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
++
++private:
++    DeviceVK& m_Device;
++    VkEvent m_Handle = VK_NULL_HANDLE;
++};
++
++} // namespace nri
+diff --git a/Source/VK/SplitBarrierVK.hpp b/Source/VK/SplitBarrierVK.hpp
+new file mode 100644
+index 00000000..b133823c
+--- /dev/null
++++ b/Source/VK/SplitBarrierVK.hpp
+@@ -0,0 +1,24 @@
++// © 2021 NVIDIA Corporation
++
++SplitBarrierVK::~SplitBarrierVK() {
++    if (m_Handle) {
++        const auto& vk = m_Device.GetDispatchTable();
++        vk.DestroyEvent(m_Device, m_Handle, m_Device.GetVkAllocationCallbacks());
++    }
++}
++
++Result SplitBarrierVK::Create() {
++    // Set and waited for on the device only
++    VkEventCreateInfo eventCreateInfo = {VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
++    eventCreateInfo.flags = VK_EVENT_CREATE_DEVICE_ONLY_BIT;
++
++    const auto& vk = m_Device.GetDispatchTable();
++    VkResult vkResult = vk.CreateEvent((VkDevice)m_Device, &eventCreateInfo, m_Device.GetVkAllocationCallbacks(), &m_Handle);
++    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateEvent");
++
++    return Result::SUCCESS;
++}
++
++NRI_INLINE void SplitBarrierVK::SetDebugName(const char* name) {
++    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_EVENT, (uint64_t)m_Handle, name);
++}
+diff --git a/Source/Validation/CommandBufferVal.h b/Source/Validation/CommandBufferVal.h
+index 89fa6bbe..2013d926 100644
+--- a/Source/Validation/CommandBufferVal.h
++++ b/Source/Validation/CommandBufferVal.h
+@@ -77,7 +77,7 @@ struct CommandBufferVal final : public ObjectVal {
+     void ResolveTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion, ResolveOp resolveOp);
+     void Dispatch(const DispatchDesc& dispatchDesc);
+     void DispatchIndirect(const Buffer& buffer, uint64_t offset);
+-    void Barrier(const BarrierDesc& barrierDesc);
++    void Barrier(const BarrierDesc& barrierDesc, BarrierSplit split = BarrierSplit::NONE, SplitBarrier* splitBarrier = nullptr);
+     void BeginQuery(QueryPool& queryPool, uint32_t offset);
+     void EndQuery(QueryPool& queryPool, uint32_t offset);
+     void CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& dstBuffer, uint64_t dstOffset);
+diff --git a/Source/Validation/CommandBufferVal.hpp b/Source/Validation/CommandBufferVal.hpp
+index 515b07a7..126e2c17 100644
+--- a/Source/Validation/CommandBufferVal.hpp
++++ b/Source/Validation/CommandBufferVal.hpp
+@@ -1211,9 +1211,26 @@ NRI_INLINE void CommandBufferVal::DispatchIndirect(const Buffer& buffer, uint64_
+     GetCoreInterfaceImpl().CmdDispatchIndirect(*GetImpl(), *bufferImpl, offset);
+ }
+ 
+-NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
++NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc, BarrierSplit split, SplitBarrier* splitBarrier) {
+     NRI_RETURN_ON_FAILURE(&m_Device, m_IsRecordingStarted, ReturnVoid(), "the command buffer must be in the recording state");
+ 
++    SplitBarrierVal* splitBarrierVal = (SplitBarrierVal*)splitBarrier;
++    if (split != BarrierSplit::NONE) {
++        NRI_RETURN_ON_FAILURE(&m_Device, !m_IsRenderPass, ReturnVoid(), "split barriers are not allowed inside 'CmdBeginRendering/CmdEndRendering'");
++
++        if (split == BarrierSplit::BEGIN) {
++            NRI_RETURN_ON_FAILURE(&m_Device, !splitBarrierVal->GetBeginCommandBuffer(), ReturnVoid(), "'splitBarrier' is already begun ('CmdEndSplitBarrier' is missing)");
++        } else {
++            NRI_RETURN_ON_FAILURE(&m_Device, splitBarrierVal->GetBeginCommandBuffer() == (CommandBuffer*)this, ReturnVoid(), "'splitBarrier' is not begun in this command buffer");
++        }
++
++        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++)
++            NRI_RETURN_ON_FAILURE(&m_Device, !barrierDesc.buffers[i].srcQueue && !barrierDesc.buffers[i].dstQueue, ReturnVoid(), "'buffers[%u]': ownership transfers are not allowed in split barriers", i);
++
++        for (uint32_t i = 0; i < barrierDesc.textureNum; i++)
++            NRI_RETURN_ON_FAILURE(&m_Device, !barrierDesc.textures[i].srcQueue && !barrierDesc.textures[i].dstQueue, ReturnVoid(), "'textures[%u]': ownership transfers are not allowed in split barriers", i);
++    }
++
+     // Inside rendering only "Layout::INPUT_ATTACHMENT" access transitions are allowed
+     if (m_IsRenderPass) {
+         NRI_RETURN_ON_FAILURE(&m_Device, barrierDesc.globalNum == 0 && barrierDesc.bufferNum == 0, ReturnVoid(), "only texture barriers are allowed inside 'CmdBeginRendering/CmdEndRendering'");
+@@ -1259,7 +1276,14 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
+     barrierGroupDescImpl.buffers = buffers;
+     barrierGroupDescImpl.textures = textures;
+ 
+-    GetCoreInterfaceImpl().CmdBarrier(*GetImpl(), barrierGroupDescImpl);
++    if (split == BarrierSplit::BEGIN) {
++        GetSplitBarrierInterfaceImpl().CmdBeginSplitBarrier(*GetImpl(), *splitBarrierVal->GetImpl(), barrierGroupDescImpl);
++        splitBarrierVal->SetBeginCommandBuffer((CommandBuffer*)this);
++    } else if (split == BarrierSplit::END) {
++        GetSplitBarrierInterfaceImpl().CmdEndSplitBarrier(*GetImpl(), *splitBarrierVal->GetImpl(), barrierGroupDescImpl);
++        splitBarrierVal->SetBeginCommandBuffer(nullptr);
++    } else
++        GetCoreInterfaceImpl().CmdBarrier(*GetImpl(), barrierGroupDescImpl);
+ }
+ 
+ NRI_INLINE void CommandBufferVal::BeginQuery(QueryPool& queryPool, uint32_t offset) {
+diff --git a/Source/Validation/DeviceVal.h b/Source/Validation/DeviceVal.h
+index 334b5bbf..f6302785 100644
+--- a/Source/Validation/DeviceVal.h
++++ b/Source/Validation/DeviceVal.h
+@@ -7,6 +7,7 @@ namespace nri {
+ struct IsExtSupported {
+     uint32_t lowLatency     : 1;
+     uint32_t meshShader     : 1;
++    uint32_t splitBarrier   : 1;
+     uint32_t rayTracing     : 1;
+     uint32_t video          : 1;
+     uint32_t swapChain      : 1;
+@@ -49,6 +50,10 @@ struct DeviceVal final : public DeviceBase {
+         return m_iMeshShaderImpl;
+     }
+ 
++    inline const SplitBarrierInterface& GetSplitBarrierInterfaceImpl() const {
++        return m_iSplitBarrierImpl;
++    }
++
+     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
+         return m_iRayTracingImpl;
+     }
+@@ -116,6 +121,7 @@ struct DeviceVal final : public DeviceBase {
+     Result FillFunctionTable(HelperInterface& table) const override;
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
++    Result FillFunctionTable(SplitBarrierInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -158,6 +164,7 @@ struct DeviceVal final : public DeviceBase {
+     Result CreatePipelineCache(const PipelineCacheDesc& pipelineCacheDesc, PipelineCache*& pipelineCache);
+     Result CreateMicromap(const MicromapDesc& micromapDesc, Micromap*& micromap);
+     Result CreateQueryPool(const QueryPoolDesc& queryPoolDesc, QueryPool*& queryPool);
++    Result CreateSplitBarrier(SplitBarrier*& splitBarrier);
+     Result CreateQueryPool(const QueryPoolVKDesc& queryPoolVKDesc, QueryPool*& queryPool);
+     Result CreateSwapChain(const SwapChainDesc& swapChainDesc, SwapChain*& swapChain);
+     Result CreateSwapChain(const SwapChainD3D11Desc& swapChainD3D11Desc, SwapChain*& swapChain);
+@@ -202,6 +209,7 @@ struct DeviceVal final : public DeviceBase {
+     void DestroyPipelineCache(PipelineCache* pipelineCache);
+     void DestroyMicromap(Micromap* micromap);
+     void DestroyQueryPool(QueryPool* queryPool);
++    void DestroySplitBarrier(SplitBarrier* splitBarrier);
+     void DestroySwapChain(SwapChain* swapChain);
+     void DestroyDescriptor(Descriptor* descriptor);
+     void DestroyDescriptorPool(DescriptorPool* descriptorPool);
+@@ -230,6 +238,7 @@ private:
+     HelperInterface m_iHelperImpl = {};
+     LowLatencyInterface m_iLowLatencyImpl = {};
+     MeshShaderInterface m_iMeshShaderImpl = {};
++    SplitBarrierInterface m_iSplitBarrierImpl = {};
+     RayTracingInterface m_iRayTracingImpl = {};
+     VideoInterface m_iVideoImpl = {};
+     SwapChainInterface m_iSwapChainImpl = {};
+diff --git a/Source/Validation/DeviceVal.hpp b/Source/Validation/DeviceVal.hpp
+index 7e7da0d6..ec73605c 100644
+--- a/Source/Validation/DeviceVal.hpp
++++ b/Source/Validation/DeviceVal.hpp
+@@ -252,6 +252,7 @@ Result DeviceVal::Create() {
+     m_IsExtSupported.descriptorHeap = deviceBaseImpl.FillFunctionTable(m_iDescriptorHeapImpl) == Result::SUCCESS;
+     m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
+     m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
++    m_IsExtSupported.splitBarrier = deviceBaseImpl.FillFunctionTable(m_iSplitBarrierImpl) == Result::SUCCESS;
+     m_IsExtSupported.rayTracing = deviceBaseImpl.FillFunctionTable(m_iRayTracingImpl) == Result::SUCCESS;
+     m_IsExtSupported.video = deviceBaseImpl.FillFunctionTable(m_iVideoImpl) == Result::SUCCESS;
+     m_IsExtSupported.swapChain = deviceBaseImpl.FillFunctionTable(m_iSwapChainImpl) == Result::SUCCESS;
+@@ -981,6 +982,17 @@ NRI_INLINE Result DeviceVal::CreateQueryPool(const QueryPoolDesc& queryPoolDesc,
+     return result;
+ }
+ 
++NRI_INLINE Result DeviceVal::CreateSplitBarrier(SplitBarrier*& splitBarrier) {
++    SplitBarrier* splitBarrierImpl = nullptr;
++    Result result = m_iSplitBarrierImpl.CreateSplitBarrier(m_Impl, splitBarrierImpl);
++
++    splitBarrier = nullptr;
++    if (result == Result::SUCCESS)
++        result = WrapImplementation<SplitBarrierVal>(splitBarrier, splitBarrierImpl, m_iSplitBarrierImpl.DestroySplitBarrier);
++
++    return result;
++}
++
+ NRI_INLINE Result DeviceVal::CreateFence(const FenceDesc& fenceDesc, Fence*& fence) {
+     NRI_RETURN_ON_FAILURE(this, !fenceDesc.shared || GetDesc().features.sharedFences, Result::UNSUPPORTED, "'shared' fences are not supported by the device");
+ 
+@@ -1040,6 +1052,11 @@ NRI_INLINE void DeviceVal::DestroyQueryPool(QueryPool* queryPool) {
+     Destroy((QueryPoolVal*)queryPool);
+ }
+ 
++NRI_INLINE void DeviceVal::DestroySplitBarrier(SplitBarrier* splitBarrier) {
++    m_iSplitBarrierImpl.DestroySplitBarrier(NRI_GET_IMPL(SplitBarrier, splitBarrier));
++    Destroy((SplitBarrierVal*)splitBarrier);
++}
++
+ NRI_INLINE void DeviceVal::DestroyFence(Fence* fence) {
+     m_iCoreImpl.DestroyFence(NRI_GET_IMPL(Fence, fence));
+     Destroy((FenceVal*)fence);
+diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
+index 323c65a5..6ded75fb 100644
+--- a/Source/Validation/ImplVal.cpp
++++ b/Source/Validation/ImplVal.cpp
+@@ -26,6 +26,7 @@
+ #include "PipelineVal.h"
+ #include "QueryPoolVal.h"
+ #include "QueueVal.h"
++#include "SplitBarrierVal.h"
+ #include "SwapChainVal.h"
+ #include "TextureVal.h"
+ #include "VideoPictureVal.h"
+@@ -1543,6 +1544,40 @@ Result DeviceVal::FillFunctionTable(MeshShaderInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  SplitBarrier  ]
++
++static Result NRI_CALL CreateSplitBarrier(Device& device, SplitBarrier*& splitBarrier) {
++    return ((DeviceVal&)device).CreateSplitBarrier(splitBarrier);
++}
++
++static void NRI_CALL DestroySplitBarrier(SplitBarrier* splitBarrier) {
++    if (splitBarrier)
++        GetDeviceVal(*splitBarrier).DestroySplitBarrier(splitBarrier);
++}
++
++static void NRI_CALL CmdBeginSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier& splitBarrier, const BarrierDesc& barrierDesc) {
++    ((CommandBufferVal&)commandBuffer).Barrier(barrierDesc, BarrierSplit::BEGIN, &splitBarrier);
++}
++
++static void NRI_CALL CmdEndSplitBarrier(CommandBuffer& commandBuffer, SplitBarrier& splitBarrier, const BarrierDesc& barrierDesc) {
++    ((CommandBufferVal&)commandBuffer).Barrier(barrierDesc, BarrierSplit::END, &splitBarrier);
++}
++
++Result DeviceVal::FillFunctionTable(SplitBarrierInterface& table) const {
++    if (!m_IsExtSupported.splitBarrier)
++        return Result::UNSUPPORTED;
++
++    table.CreateSplitBarrier = ::CreateSplitBarrier;
++    table.DestroySplitBarrier = ::DestroySplitBarrier;
++    table.CmdBeginSplitBarrier = ::CmdBeginSplitBarrier;
++    table.CmdEndSplitBarrier = ::CmdEndSplitBarrier;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/Validation/SharedVal.h b/Source/Validation/SharedVal.h
+index d7a6f043..2fcb8791 100644
+--- a/Source/Validation/SharedVal.h
++++ b/Source/Validation/SharedVal.h
+@@ -95,6 +95,10 @@ struct ObjectVal : public DebugNameBaseVal {
+         return m_Device.GetMeshShaderInterfaceImpl();
+     }
+ 
++    inline const SplitBarrierInterface& GetSplitBarrierInterfaceImpl() const {
++        return m_Device.GetSplitBarrierInterfaceImpl();
++    }
++
+     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
+         return m_Device.GetRayTracingInterfaceImpl();
+     }
+diff --git a/Source/Validation/SplitBarrierVal.h b/Source/Validation/SplitBarrierVal.h
+new file mode 100644
+index 00000000..654f3be9
+--- /dev/null
++++ b/Source/Validation/SplitBarrierVal.h
+@@ -0,0 +1,29 @@
++// © 2021 NVIDIA Corporation
++
++#pragma once
++
++namespace nri {
++
++struct SplitBarrierVal final : public ObjectVal {
++    inline SplitBarrierVal(DeviceVal& device, SplitBarrier* splitBarrier)
++        : ObjectVal(device, splitBarrier) {
++    }
++
++    inline SplitBarrier* GetImpl() const {
++        return (SplitBarrier*)m_Impl;
++    }
++
++    // The command buffer between "CmdBeginSplitBarrier" and "CmdEndSplitBarrier", otherwise NULL
++    inline const CommandBuffer* GetBeginCommandBuffer() const {
++        return m_BeginCommandBuffer;
++    }
++
++    inline void SetBeginCommandBuffer(const CommandBuffer* commandBuffer) {
++        m_BeginCommandBuffer = commandBuffer;
++    }
++
++private:
++    const CommandBuffer* m_BeginCommandBuffer = nullptr;
++};
++
++} // namespace nri

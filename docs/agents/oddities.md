@@ -363,6 +363,17 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   structures, which the specification refuses as an after-access, recorded clean; a micromap buffer is
   not measured. Caller's rule
   without 0053: name the real access on the side before a write.
+- **Split barriers (patch 0057 on `next`, `SplitBarrierInterface`).** NRI main has none (no issue, PR or
+  commit mentions them, 2026-12-07). The patch: D3D12 records the barrier groups twice with
+  `D3D12_BARRIER_SYNC_SPLIT` on the inner sides (legacy barriers and video buffers: whole at the end);
+  Vulkan sets a device-only event with `vkCmdSetEvent2`, then `vkCmdWaitEvents2` with the same
+  `VkDependencyInfo` and `vkCmdResetEvent2` in the stages the wait releases (`HOST` masked off, which
+  the reset refuses). Correct on both APIs with validation and the layers clean, including a
+  layout transition and a reused `SplitBarrier` (`SplitBarrierTests`). Timing on RTX 4070 SUPER
+  (2026-12-07; a 4096 x 4096 RGBA8 texture produced, independent compute, the texture copied;
+  median of 15): whole after the producer, whole before the consumer and split all within 2 us, on
+  D3D12 (~280-340 us) and on Vulkan (~1300 us); shortening the independent work changed nothing.
+  The downstream renderer measures it on a real frame.
 - **The limit of a layout-only side.** Stages `NONE` say the subresource was not accessed earlier in
   the same submit, and the D3D12 layer checks the list
   (`D3D12DebugLayerTests.After_an_access_in_the_same_list_only_a_before_side_without_stages_is_refused_on_D3D12`):

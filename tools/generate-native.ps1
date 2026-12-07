@@ -79,7 +79,7 @@ $headers = @(
     "NRI.h",
     "Extensions/NRIDeviceCreation.h", "Extensions/NRIHelper.h", "Extensions/NRIDescriptorHeap.h",
     "Extensions/NRIImgui.h", "Extensions/NRILowLatency.h", "Extensions/NRIMeshShader.h",
-    "Extensions/NRIRayTracing.h", "Extensions/NRIStreamer.h", "Extensions/NRISwapChain.h",
+    "Extensions/NRIRayTracing.h", "Extensions/NRISplitBarrier.h", "Extensions/NRIStreamer.h", "Extensions/NRISwapChain.h",
     "Extensions/NRIUpscaler.h", "Extensions/NRIVideo.h",
     "Extensions/NRIWrapperVK.h", "Extensions/NRIWrapperD3D12.h"
 )
