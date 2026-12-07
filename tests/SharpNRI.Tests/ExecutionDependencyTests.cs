@@ -202,8 +202,8 @@ public sealed class ExecutionDependencyTests
         shapes.Add(("buffer {SHADER_RESOURCE_STORAGE, COMPUTE_SHADER} -> {NONE, CLEAR_STORAGE}", cmd => cmd.Barrier(new NriBufferBarrier(storage, storageWrite, Only(StageBits.CLEAR_STORAGE)))));
         using var accelerationStructures = device.Desc.tiers.rayTracing != 0
             ? device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = 64 * 1024, usage = BufferUsageBits.ACCELERATION_STRUCTURE_STORAGE })
-            : null;
-        if (accelerationStructures is not null)
+            : default;
+        if (accelerationStructures.IsValid)
             shapes.Add(("acceleration structure buffer {NONE, ACCELERATION_STRUCTURE} -> {NONE, RAY_TRACING_SHADERS | COMPUTE_SHADER}",
                 cmd => cmd.Barrier(new NriBufferBarrier(accelerationStructures, Only(StageBits.ACCELERATION_STRUCTURE), Only(StageBits.RAY_TRACING_SHADERS | StageBits.COMPUTE_SHADER)))));
         else
