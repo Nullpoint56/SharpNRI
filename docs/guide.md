@@ -1128,6 +1128,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 |---|---|---|
 | D3D12 under `dotnet` without `D3D12AgilitySdkPath` / an `AgilitySDK` directory | inbox runtime, `options22` warning | Device creation |
 | Agility applied once | inbox runtime unreachable for the rest of the process | Device creation |
+| `EnableD3D12GpuBasedValidation` with a ray tracing pipeline bound (NVIDIA, Agility 1.620 and 1.621; reported downstream) | the device hangs (`DEVICE_LOST`) in a dispatch the debug layer adds; Microsoft's, open: run ray tracing without GPU-based validation | Device creation |
 | Enumerating adapters before an inbox-runtime D3D12 device | the enumeration applied the Agility SDK: the device runs on it; enumerate with `""` too | Device creation |
 | `Microsoft.Direct3D.D3D12` of another version than NRI's (the release's Bound libraries) | `INVALID_SDK` on every D3D12 device; with `SharpNRI.AgilitySDK` a build error, `SHARPNRI011` | Agility SDK |
 | A stale `NRI.dll` or `SharpNRI.Descs` of another NRI version | `INVALID_SDK` at device creation naming both versions | Packages and install |

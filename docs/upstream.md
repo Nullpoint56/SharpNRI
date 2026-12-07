@@ -352,6 +352,17 @@ device from the factory and wrapping it with `nriCreateDeviceFromD3D12Device`, a
 what we fall back to; it loses `Robustness`, `DeviceLostInfoLevel` and ray-tracing validation,
 which only the NRI-created path offers. Patch attached, 1 header line and ~20 lines.
 
+## Not ours: D3D12 GPU-based validation hangs the GPU once a ray tracing pipeline is bound (open)
+
+Reported downstream 2026-12-06, re-measured there on 1.621 on 2026-12-07; not reproduced here. With
+GPU-based validation on, NVIDIA (RTX 4070 SUPER), the device is removed (DEVICE_HUNG) in a dispatch the
+debug layer adds after the ray-tracing work; the layer warns "[1000] ... bypasses GBV inside raytracing
+shaders" first. Fine on Agility 1.619 and on AMD; the same on 1.620 and on 1.621 with the 1.621 debug
+layer. Microsoft answered a similar report (microsoft/DirectX-Specs #291) with "try 1.621", which does not
+fix this one. Microsoft's debug layer, not NRI: nothing to patch. A report to Microsoft (their channel is
+the DirectX Discord) with a minimal repro is the owner's call; the repro here is skipped for now (owner,
+2026-12-07). `next` keeps 1.621 (owner, 2026-12-07).
+
 ## Not ours: NRI #307, Agility 1.620 deprecation warnings (2026-11-03)
 
 Filed by another user on Intel Arc. NRI v191 builds against Agility 1.620.1, whose debug layer reports
