@@ -70,7 +70,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("bool")]
     public byte enableD3D12RayTracingValidation;
 
-    /// <summary>D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, set on or off by every device created with "enableGraphicsAPIValidation", which it requires)</summary>
+    /// <summary>D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global: set on or off by every device created with "enableGraphicsAPIValidation", which it requires; don't create such devices concurrently with different values)</summary>
     [NativeTypeName("bool")]
     public byte enableD3D12GpuBasedValidation;
 

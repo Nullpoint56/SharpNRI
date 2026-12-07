@@ -12,7 +12,7 @@ written PARTIALLY_BOUND descriptor: "[938] GPU-BASED VALIDATION: Dispatch, Unini
 accessed" without the fix, nothing with it.
 
 diff --git a/Include/Extensions/NRIDeviceCreation.h b/Include/Extensions/NRIDeviceCreation.h
-index 28ae7eac..8f9fae31 100644
+index 28ae7eac..13306fd0 100644
 --- a/Include/Extensions/NRIDeviceCreation.h
 +++ b/Include/Extensions/NRIDeviceCreation.h
 @@ -96,7 +96,7 @@ NriStruct(DeviceCreationDesc) {
@@ -20,7 +20,7 @@ index 28ae7eac..8f9fae31 100644
      bool enableD3D11CommandBufferEmulation;     // enable? but why? (auto-enabled if deferred contexts are not supported)
      bool enableD3D12RayTracingValidation;       // slow but useful, can only be enabled if envvar "NV_ALLOW_RAYTRACING_VALIDATION" is set to "1"
 -    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, requires "enableGraphicsAPIValidation")
-+    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, set on or off by every device created with "enableGraphicsAPIValidation", which it requires)
++    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global: set on or off by every device created with "enableGraphicsAPIValidation", which it requires; don't create such devices concurrently with different values)
      bool enableMemoryZeroInitialization;        // page-clears are fast, but memory is not cleared by default in VK
  
      // Switches (enabled by default)
