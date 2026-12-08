@@ -50,8 +50,8 @@
   Upscalers variant with NRI_ENABLE_NGX_SDK=ON against that directory (FETCHCONTENT_SOURCE_DIR_NGX,
   so NRI downloads nothing for it) into _build/<rid>-upscalers-dlss/, and stages into
   runtimes-upscalers-dlss/<rid>/native/. This is a consumer-side build: the result is under
-  NVIDIA's RTX SDK licence, is never packed by this repository, and the nvngx_* runtimes are not
-  staged. Implies -Variant Upscalers.
+  NVIDIA's RTX SDK licence, is never published (tools/pack-local.ps1 -WithDlss packs it into the
+  local feed only), and the nvngx_* runtimes are not staged. Implies -Variant Upscalers.
 
 .PARAMETER Configuration
   CMake configuration. Release by default.
@@ -569,7 +569,7 @@ if (Test-Path $notices) { Stage $notices "licenses/THIRD-PARTY-NOTICES.md" }
 
 Write-Summary "$Variant$(if ($dlssDir) { ' + DLSS' })"
 if ($dlssDir) {
-    Write-Warning "This NRI.dll statically links NVIDIA's NGX SDK and is under the NVIDIA RTX SDKs licence. It is for your application only: do not commit or pack it. nvngx_dlss.dll / nvngx_dlssd.dll are not staged; ship them from $dlssDir/lib beside your executable."
+    Write-Warning "This NRI.dll statically links NVIDIA's NGX SDK and is under the NVIDIA RTX SDKs licence. It is for your application only: do not commit or publish it (tools/pack-local.ps1 -WithDlss packs it into the local feed only). nvngx_dlss.dll / nvngx_dlssd.dll are not staged; ship them from $dlssDir/lib beside your executable."
 }
 
 # ------------------------------------------------------------------------------------------ 5. Agility

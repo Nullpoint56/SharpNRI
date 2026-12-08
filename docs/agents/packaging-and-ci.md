@@ -13,7 +13,7 @@ Staged by `tools/build-native.ps1`, each variant in its own CMake tree `_build/<
 | `SharpNRI.Native.Upscalers` | `runtimes-upscalers/<rid>/native/` | `NRI.dll` (3.4 MB), AGS, licences; 20 files, 3.8 MB | NIS, FFX, XeSS ON, NGX OFF; `libxess.dll` delay-loaded too |
 | (Agility, tests only, never packed) | `runtimes-agility/<rid>/native/AgilitySDK/` | `D3D12Core.dll`, `d3d12SDKLayers.dll`, licence; 3 files, 10.2 MB | staged by either variant on Windows; applications take `SharpNRI.AgilitySDK` (below) |
 | `SharpNRI.AgilitySDK` (targets only) | `agility/buildTransitive/` | no binary: `SharpNRI.AgilitySDK.targets` + a props written at pack time | depends on `Microsoft.Direct3D.D3D12` `[$(AgilitySdkVersion)]` |
-| (`-WithDlss`, never packed) | `runtimes-upscalers-dlss/<rid>/native/` | 21 files, 3.2 MB; NGX static, imports `ADVAPI32.dll` too | NGX ON from `FETCHCONTENT_SOURCE_DIR_NGX` |
+| (`-WithDlss`, never published; local feed only: `pack-local.ps1 -WithDlss`) | `runtimes-upscalers-dlss/<rid>/native/` | 21 files, 3.2 MB; NGX static, imports `ADVAPI32.dll` too | NGX ON from `FETCHCONTENT_SOURCE_DIR_NGX` |
 
 - Both NRI builds: Vulkan, D3D12, NONE, NRI validation, ImGui, NVAPI (static), AGS, debug names,
   compiled against the Agility headers (`NRI_ENABLE_AGILITY_SDK_SUPPORT=ON`), Agility runtime not

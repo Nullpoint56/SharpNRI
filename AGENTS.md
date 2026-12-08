@@ -75,7 +75,10 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
   NuGet.org or CI: no release, no tag, win-x64 only. `pwsh tools/pack-local.ps1` builds, tests and packs
   `192.0.0-next.N`, a new number every time (NuGet keeps a version once restored), into a folder the
   consumer lists in its nuget.config. `SharpNRI.Descs` moves with it, so anything that pins the descs
-  exactly needs a local build too. Nothing on `next` is ever published.
+  exactly needs a local build too. `-WithDlss <DLSS SDK>` adds `SharpNRI.Native.Upscalers` with NGX
+  compiled in (`-Upscalers` without it), its upscaler tests run on that payload first (owner,
+  2026-12-08: a DLSS build may reach the engine through the local feed; it is under the NVIDIA RTX SDKs
+  licence and never leaves this machine). Nothing on `next` is ever published.
 - **Direction.** Version-independent binding work lands on master and is merged forward into
   `next` often (`git merge master`), then L0 is regenerated on `next` rather than conflicts in
   `dotnet/Native` resolved by hand. NRI-side work (patches, re-cuts, upstream reports) stays on `next`; nothing of it reaches master but
@@ -225,7 +228,7 @@ Decided; not reopened as a side effect of other work.
 git submodule update --init
 pwsh tools/build-native.ps1                          # Base + Agility, win-x64, Release
 pwsh tools/build-native.ps1 -Variant Upscalers       # optional, ~1.8 GB of _deps
-pwsh tools/build-native.ps1 -WithDlss <path-to-DLSS> # local only, never packed
+pwsh tools/build-native.ps1 -WithDlss <path-to-DLSS> # local only, never published
 dotnet build SharpNRI.slnx -c Release
 dotnet test --solution SharpNRI.slnx -c Release --no-build
 ```
