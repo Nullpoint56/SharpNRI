@@ -90,6 +90,7 @@ try {
         if ($WithDlss) {
             $native += '-p:Description=NRI native library for SharpNRI with the NIS, FSR, XeSS and DLSS upscalers compiled in (NVIDIA NGX SDK, static: under the NVIDIA RTX SDKs licence; local build, never published). Replaces the NRI library of the SharpNRI package. Vendor runtimes (FidelityFX, XeSS, nvngx_dlss*) are not included: the application ships them.'
             $native += '-p:PackageTags=nri;upscaler;fsr;xess;nis;dlss;native'
+            $native = $native | ForEach-Object { $_.Replace(',', '%2C').Replace(';', '%3B') } # MSBuild splits -p: values at both
         }
         Invoke-Step "pack native/SharpNRI.Native.Upscalers.csproj ($payload)" { dotnet pack (Join-Path $root 'native/SharpNRI.Native.Upscalers.csproj') -c Release @props @native "-p:PackageOutputPath=$out" -v quiet --nologo }
     }
