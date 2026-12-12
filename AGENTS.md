@@ -402,7 +402,7 @@ for after the release.
 ## Patches
 
 None on master. On `next`, against NRI main 9880826b, each with its test (red without it, measured) and
-its report text in `docs/upstream.md`; none filed yet. Patches of earlier releases (up to 192.0.0-beta.2) are
+its report text and filing state in `docs/upstream.md`. Patches of earlier releases (up to 192.0.0-beta.2) are
 in git log and `docs/upstream.md`.
 
 | Patch | Kind | What | Test |

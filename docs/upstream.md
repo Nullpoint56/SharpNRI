@@ -1212,8 +1212,9 @@ an RTX 4070 SUPER; a real frame's numbers should go with the PR.
 
 Drafted 2026-12-12 against main b42df217; not filed. The patch header is the report text. On main
 `CommandBufferD3D12.hpp:2167`, `:2240` and `CommandBufferD3D11.hpp:243`, `:267`, `:310` pass
-`&color.f.x` to `ClearRenderTargetView` / `ClearView` for every format; the float-only clear is as
-old as the D3D clears, and `LoadOp::CLEAR` inherited it in 110a667e. Fix: `GetRenderTargetClearColor`
+`&color.f.x` to `ClearRenderTargetView` / `ClearView` for every format, since the initial commit
+(0c5f5740, `FrameBufferD3D12.cpp:83`); `LoadOp::CLEAR` inherited it in 110a667e. The test, run against
+NRI built from main b42df217 and from the PR branch: red on D3D12, then green. Fix: `GetRenderTargetClearColor`
 (`SharedExternal.h`) converts `ui` / `i` for integer formats, as `CmdClearStorage` already chooses by
 `isInteger`; D3D12's optimized clear value at texture creation (`TextureD3D12.hpp:28-31`, `:93-96`)
 goes through it too, since it must equal the clear's (found by the NRI-standard review; its mismatch
