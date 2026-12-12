@@ -1,6 +1,6 @@
 // Texture-to-texture copies (CmdCopyTexture: whole, regions, across subresources, across formats
 // of one family, block-compressed), storage clears (CmdClearStorage on typed buffer views and
-// storage texture views), the single global barrier (CmdBarrier with one GlobalBarrierDesc), and
+// storage texture views), integer colour attachment clears, the single global barrier (CmdBarrier with one GlobalBarrierDesc), and
 // synchronous host-memory texture I/O (UploadHostMemoryToTexture, ReadbackTextureToHostMemory).
 //
 // Every texture starts from bytes the test chose, uploaded with CmdUploadBufferToTexture or with a
@@ -357,6 +357,77 @@ public sealed class TextureCopyTests
         AssertBytes(Pattern(61, Size(floats, layers[0])), floatImages[0], "RGBA32_SFLOAT layer 0, outside the view");
         AssertBytes(clearedFloats, floatImages[1], "RGBA32_SFLOAT layer 1, the view");
         Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// An integer colour attachment takes the integer clear value, through both clears of a render
+    /// pass: CmdBeginRendering with LoadOp CLEAR, and CmdClearAttachments with no rects. R32_UINT
+    /// takes 0x00ABCDEF and R32_SINT -0x00ABCDEF, both below 2^24, so exact as floats too (D3D12's
+    /// ClearRenderTargetView takes floats and converts them to the target's format). Before patch
+    /// 0058 NRI's D3D12 backend passed the value's bits as floats: 0x00ABCDEF is a denormal there and
+    /// -0x00ABCDEF a NaN, and both targets came out 0.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void An_integer_colour_attachment_takes_the_integer_clear_value(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        (Format Format, uint Bits, Color Value)[] cases =
+        [
+            (Format.R32_UINT, 0x00ABCDEFu, new Color { ui = new Color32ui { x = 0x00ABCDEF } }),
+            (Format.R32_SINT, unchecked((uint)-0x00ABCDEF), new Color { i = new Color32i { x = -0x00ABCDEF } }),
+        ];
+        foreach (var (format, _, _) in cases)
+            Assert.SkipWhen((device.GetFormatSupport(format) & FormatSupportBits.COLOR_ATTACHMENT) == 0, $"{backend}: {format} lacks COLOR_ATTACHMENT");
+
+        (ushort Mip, ushort Layer)[] whole = [(0, 0)];
+        var targets = new List<(string What, uint Bits, NriTexture Texture, NriDescriptor View, TextureReadback Readback)>();
+        try
+        {
+            foreach (var (format, bits, _) in cases)
+                foreach (var how in new[] { "LoadOp.CLEAR", "ClearAttachments" })
+                {
+                    var texture = CreateTexture(device, format, 4, 4, usage: TextureUsageBits.COLOR_ATTACHMENT);
+                    targets.Add(($"{format}, {how}", bits, texture, texture.CreateView(TextureView.COLOR_ATTACHMENT, format), new TextureReadback(device, texture, whole)));
+                }
+
+            Run(device, cmd =>
+            {
+                foreach (var t in targets) cmd.Barrier(new NriTextureBarrier(t.Texture, Undefined, ColorAttachment));
+                for (var c = 0; c < cases.Length; c++)
+                {
+                    cmd.BeginRendering([new NriAttachment(targets[2 * c].View, new ClearValue { color = cases[c].Value }, LoadOp.CLEAR, StoreOp.STORE)]);
+                    cmd.EndRendering();
+                    cmd.BeginRendering([new NriAttachment(targets[2 * c + 1].View, default, LoadOp.LOAD, StoreOp.STORE)]);
+                    cmd.ClearAttachments([new ClearAttachmentDesc { planes = PlaneBits.COLOR, colorAttachmentIndex = 0, value = new ClearValue { color = cases[c].Value } }]);
+                    cmd.EndRendering();
+                }
+                foreach (var t in targets)
+                {
+                    cmd.Barrier(new NriTextureBarrier(t.Texture, ColorAttachment, TextureCopySource));
+                    t.Readback.Record(cmd);
+                }
+            });
+
+            foreach (var t in targets)
+            {
+                var expected = new byte[Size(t.Texture, whole[0])];
+                MemoryMarshal.Cast<byte, uint>(expected).Fill(t.Bits);
+                AssertBytes(expected, t.Readback.Read()[0], t.What);
+            }
+            Assert.DoesNotContain(messages, m => m.IsError);
+        }
+        finally
+        {
+            foreach (var t in targets)
+            {
+                t.Readback.Dispose();
+                t.View.Dispose();
+                t.Texture.Dispose();
+            }
+        }
     }
 
     /// <summary>

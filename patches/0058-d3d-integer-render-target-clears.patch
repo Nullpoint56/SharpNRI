@@ -1,0 +1,154 @@
+D3D12, D3D11: integer render targets take the integer clear value.
+
+"CmdBeginRendering" with "LoadOp::CLEAR" and "CmdClearAttachments" passed "&color.f.x" to
+"ClearRenderTargetView" (and D3D11's "ClearView") whatever the format. D3D converts those floats to an
+integer target's values, so a "Color32ui" or "Color32i" clear became its own bits read as floats: a
+denormal or a NaN, cleared to 0, where Vulkan clears the integers ("VkClearColorValue" is the same
+union). "CmdClearStorage" already chooses by "FormatProps::isInteger"; the render target clears now
+convert "ui" / "i" to floats for integer formats ("GetRenderTargetClearColor", "SharedExternal.h"),
+and so does the D3D12 optimized clear value at texture creation, so the two still match. A float holds
+an integer exactly only up to 2^24, so larger values are still not exact on D3D.
+
+Measured on NRI main 9880826b with 0053-0057 (RTX 4070 SUPER, 2026-12-12): R32_UINT cleared to
+0x00ABCDEF and R32_SINT to -0x00ABCDEF through both clears read back 0 on D3D12 and exact on Vulkan;
+exact on both with the fix. D3D11 is built with the same change, not run; the optimized clear value
+is converted by D3D12's rule (it must equal the clear's), not measured: the debug layer's mismatch
+warning does not reach NRI's callback.
+
+diff --git a/Source/D3D11/CommandBufferD3D11.hpp b/Source/D3D11/CommandBufferD3D11.hpp
+index 17e1bc52..fabb9ea0 100644
+--- a/Source/D3D11/CommandBufferD3D11.hpp
++++ b/Source/D3D11/CommandBufferD3D11.hpp
+@@ -239,9 +239,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc*
+         for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
+             const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
+ 
+-            if (clearAttachmentDesc.planes & PlaneBits::COLOR)
+-                m_DeferredContext->ClearRenderTargetView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x);
+-            else {
++            if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
++                const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
++                Color32f color = GetRenderTargetClearColor(attachment.GetFormat(), clearAttachmentDesc.value.color);
++                m_DeferredContext->ClearRenderTargetView(attachment, &color.x);
++            } else {
+                 uint32_t clearFlags = 0;
+                 if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
+                     clearFlags |= D3D11_CLEAR_DEPTH;
+@@ -263,9 +265,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc*
+             for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
+                 const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
+ 
+-                if (clearAttachmentDesc.planes & PlaneBits::COLOR)
+-                    m_DeferredContext->ClearView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x, rectsD3D, rectNum);
+-                else
++                if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
++                    const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
++                    Color32f color = GetRenderTargetClearColor(attachment.GetFormat(), clearAttachmentDesc.value.color);
++                    m_DeferredContext->ClearView(attachment, &color.x, rectsD3D, rectNum);
++                } else
+                     NRI_CHECK(false, "Rectangular depth-stencil attachment clears are unsupported");
+             }
+         } else
+@@ -306,8 +310,10 @@ NRI_INLINE void CommandBufferD3D11::BeginRendering(const RenderingDesc& renderin
+ 
+     // Clear
+     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
+-        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR)
+-            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &renderingDesc.colors[i].clearValue.color.f.x);
++        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR) {
++            Color32f color = GetRenderTargetClearColor(m_RenderTargets[i].attachment->GetFormat(), renderingDesc.colors[i].clearValue.color);
++            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &color.x);
++        }
+     }
+ 
+     const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
+diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
+index fb46132f..7b4090c1 100644
+--- a/Source/D3D12/CommandBufferD3D12.hpp
++++ b/Source/D3D12/CommandBufferD3D12.hpp
+@@ -2118,8 +2118,10 @@ NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc*
+         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
+ 
+         if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
+-            D3D12_CPU_DESCRIPTOR_HANDLE handle = {m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment->GetDescriptorHandleCPU()};
+-            GetGraphicsCommandList()->ClearRenderTargetView(handle, &clearAttachmentDesc.value.color.f.x, rectNum, d3dRects);
++            const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
++            D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
++            Color32f color = GetRenderTargetClearColor(attachment->GetFormat(), clearAttachmentDesc.value.color);
++            GetGraphicsCommandList()->ClearRenderTargetView(handle, &color.x, rectNum, d3dRects);
+         } else {
+             D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
+             if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
+@@ -2191,8 +2193,10 @@ NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderin
+     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
+         const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
+ 
+-        if (attachmentDesc.loadOp == LoadOp::CLEAR)
+-            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &attachmentDesc.clearValue.color.f.x, 0, nullptr);
++        if (attachmentDesc.loadOp == LoadOp::CLEAR) {
++            Color32f color = GetRenderTargetClearColor(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
++            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
++        }
+     }
+ 
+     const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
+diff --git a/Source/D3D12/TextureD3D12.hpp b/Source/D3D12/TextureD3D12.hpp
+index 006aed01..a8dc62a3 100644
+--- a/Source/D3D12/TextureD3D12.hpp
++++ b/Source/D3D12/TextureD3D12.hpp
+@@ -25,10 +25,11 @@ Result TextureD3D12::Allocate(MemoryLocation memoryLocation, float priority, boo
+         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
+         clearValue.DepthStencil.Stencil = m_Desc.optimizedClearValue.depthStencil.stencil;
+     } else {
+-        clearValue.Color[0] = m_Desc.optimizedClearValue.color.f.x;
+-        clearValue.Color[1] = m_Desc.optimizedClearValue.color.f.y;
+-        clearValue.Color[2] = m_Desc.optimizedClearValue.color.f.z;
+-        clearValue.Color[3] = m_Desc.optimizedClearValue.color.f.w;
++        Color32f color = GetRenderTargetClearColor(m_Desc.format, m_Desc.optimizedClearValue.color);
++        clearValue.Color[0] = color.x;
++        clearValue.Color[1] = color.y;
++        clearValue.Color[2] = color.z;
++        clearValue.Color[3] = color.w;
+     }
+ 
+     uint32_t flags = D3D12MA::ALLOCATION_FLAG_STRATEGY_MIN_MEMORY;
+@@ -90,10 +91,11 @@ Result TextureD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
+         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
+         clearValue.DepthStencil.Stencil = m_Desc.optimizedClearValue.depthStencil.stencil;
+     } else {
+-        clearValue.Color[0] = m_Desc.optimizedClearValue.color.f.x;
+-        clearValue.Color[1] = m_Desc.optimizedClearValue.color.f.y;
+-        clearValue.Color[2] = m_Desc.optimizedClearValue.color.f.z;
+-        clearValue.Color[3] = m_Desc.optimizedClearValue.color.f.w;
++        Color32f color = GetRenderTargetClearColor(m_Desc.format, m_Desc.optimizedClearValue.color);
++        clearValue.Color[0] = color.x;
++        clearValue.Color[1] = color.y;
++        clearValue.Color[2] = color.z;
++        clearValue.Color[3] = color.w;
+     }
+ 
+     const D3D12_HEAP_DESC& heapDesc = memory.GetHeapDesc();
+diff --git a/Source/Shared/SharedExternal.h b/Source/Shared/SharedExternal.h
+index a6aa9ef9..5c10f22f 100644
+--- a/Source/Shared/SharedExternal.h
++++ b/Source/Shared/SharedExternal.h
+@@ -683,6 +683,19 @@ static inline bool IsStencilReadOnly(Layout layout) {
+     return layout == Layout::DEPTH_STENCIL_READONLY || layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
+ }
+ 
++// D3D render target clears take floats, converted to the format: integer values are exact up to 2^24
++static inline Color32f GetRenderTargetClearColor(Format format, const Color& color) {
++    const FormatProps& formatProps = GetFormatProps(format);
++
++    if (formatProps.isInteger && formatProps.isSigned)
++        return {(float)color.i.x, (float)color.i.y, (float)color.i.z, (float)color.i.w};
++
++    if (formatProps.isInteger)
++        return {(float)color.ui.x, (float)color.ui.y, (float)color.ui.z, (float)color.ui.w};
++
++    return color.f;
++}
++
+ constexpr std::array<Layout, (size_t)TextureView::MAX_NUM> g_TextureViewLayouts = {
+     Layout::SHADER_RESOURCE,          // TEXTURE
+     Layout::SHADER_RESOURCE,          // TEXTURE_ARRAY

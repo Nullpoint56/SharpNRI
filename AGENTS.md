@@ -64,7 +64,7 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with patches 0053-0057 (Patches) and binds
+  one library cannot do both). `next` pins NRI main 9880826b (2026-12-03) with patches 0053-0058 (Patches) and binds
   main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
   `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, 0056's `nriSetD3D12AgilitySdkPath` and 0057's `SplitBarrierInterface`. It builds
   the Agility SDK 1.621.0 where NRI main pins 1.620.2 (`AgilitySdkOverridesNri` in `Directory.Build.props`,
@@ -412,6 +412,7 @@ in git log and `docs/upstream.md`.
 | 0055 | bug | D3D12: `nriCreateDevice` with an Agility path and no adapter applies the path before its enumeration; `InitializeFromGlobalState`'s `INVALID_REDIST` in a process with no D3D12 use yet means nothing to preserve | `AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime` |
 | 0056 | feature | `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an enumeration; `NriAdapter.Enumerate` calls it | the same test, its enumerate-first child |
 | 0057 | feature | `SplitBarrierInterface`: a barrier in two halves (D3D12 `SYNC_SPLIT`, Vulkan events), a `SplitBarrier` object pairing them; requested downstream (2026-12-07) for a render graph; no timing gain measured here (oddities: Barriers) | `SplitBarrierTests` |
+| 0058 | bug | D3D12, D3D11: render target clears of integer formats pass the `ui` / `i` value converted to floats instead of its bits read as floats (oddities: Draws, render state and attachments) | `TextureCopyTests.An_integer_colour_attachment_takes_the_integer_clear_value` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

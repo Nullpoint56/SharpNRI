@@ -510,6 +510,18 @@ pixels of a 64x64 target exactly).
   `stencil-only-clear` so a crash fails the test, not the run). D3D12 did not clear the stencil of a
   depth-stencil view passed as `depth` only, which "may be treated as depth-stencil" (N4, #298,
   c8fe3b2; `A_depth_stencil_view_passed_as_depth_alone_clears_its_stencil_too`).
+- **Integer colour attachments cleared with the value's bits as floats (D3D12, D3D11; patch 0058 on `next`).**
+  `CmdBeginRendering` with `LoadOp::CLEAR` and `CmdClearAttachments` passed `&color.f.x` to
+  `ClearRenderTargetView` (D3D11 also `ClearView`) whatever the format, and D3D converts floats to an
+  integer target's values: `R32_UINT` cleared to 0x00ABCDEF (a denormal as float) and `R32_SINT` to
+  -0x00ABCDEF (a NaN) read back 0 on D3D12, exact on Vulkan (NRI main 9880826b, 2026-12-12, reported
+  downstream). `CmdClearStorage` already chose by `isInteger`. 0058 converts `ui` / `i` to floats,
+  in the clears and in D3D12's optimized clear value at creation, which must equal the clear's
+  (`TextureCopyTests.An_integer_colour_attachment_takes_the_integer_clear_value`; the debug layer's
+  mismatch warning does not reach NRI's callback, so the creation side is not measured). A float holds an
+  integer exactly only up to 2^24, so a render target clear of a larger integer is inexact on D3D even
+  with the fix (0xFFFFFFFF reads back 0 downstream); caller's rule: clear integer targets to values
+  up to 2^24 (0 is exact everywhere), or exactly through `CmdClearStorage` on a storage view.
 - **Dynamic depth bias exists only for a pipeline with a non-zero static bias.** `SetDepthBias` on
   another pipeline draws "VUID-vkCmdDraw-None-08608" on Vulkan and "[1366] ... without the
   D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS flag is undefined" on D3D12; NVIDIA Vulkan then

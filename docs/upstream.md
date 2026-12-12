@@ -180,6 +180,7 @@ dedicated allocations, so they need a capability check first.
 | 0055 D3D12: `nriCreateDevice` with an Agility path and no adapter loads the system runtime first; `InitializeFromGlobalState` fails in a process with no D3D12 use yet | bug | patched on `next` 2026-12-07 (reported downstream 2026-12-06); filed 2026-12-07 as [PR #338](https://github.com/NVIDIA-RTX/NRI/pull/338), Codex: no findings; measured on main 9880826b, section below |
 | 0056 `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an application's own enumeration | proposal | patched on `next` 2026-12-07 with 0055; filed 2026-12-07 as [PR #341](https://github.com/NVIDIA-RTX/NRI/pull/341) (on #338's branch), Codex: no findings; section below |
 | 0057 `SplitBarrierInterface`: split barriers (D3D12 `SYNC_SPLIT`, Vulkan events) | proposal | patched on `next` 2026-12-07 (requested downstream); never discussed upstream (no issue, PR or commit); not filed; no gain measured: synthetic here (both APIs) and a real frame downstream (Sponza, D3D12, 11 splits per frame, 964-966 vs 964-965 frames per 5 s), RTX 4070 SUPER; section below |
+| 0058 D3D12, D3D11: integer render targets cleared with the clear value's bits read as floats (0 instead of the integers) | bug | patched on `next` 2026-12-12 (reported downstream); PR drafted on the fork (`d3d-integer-render-target-clears`, main b42df217), not filed; measured on main 9880826b, section below |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1206,3 +1207,17 @@ resolved at the consumer with nothing to overlap it. D3D12 and Vulkan both offer
 the caller owns the `SplitBarrier` (a `VkEvent` on Vulkan). Points the maintainer may reshape: core
 versus extension, the object name, Vulkan's reset in the end half. Our measurement shows no gain on
 an RTX 4070 SUPER; a real frame's numbers should go with the PR.
+
+## 0058 — D3D12, D3D11: integer render targets take the clear value's bits as floats
+
+Drafted 2026-12-12 against main b42df217; not filed. The patch header is the report text. On main
+`CommandBufferD3D12.hpp:2167`, `:2240` and `CommandBufferD3D11.hpp:243`, `:267`, `:310` pass
+`&color.f.x` to `ClearRenderTargetView` / `ClearView` for every format; the float-only clear is as
+old as the D3D clears, and `LoadOp::CLEAR` inherited it in 110a667e. Fix: `GetRenderTargetClearColor`
+(`SharedExternal.h`) converts `ui` / `i` for integer formats, as `CmdClearStorage` already chooses by
+`isInteger`; D3D12's optimized clear value at texture creation (`TextureD3D12.hpp:28-31`, `:93-96`)
+goes through it too, since it must equal the clear's (found by the NRI-standard review; its mismatch
+warning does not reach NRI's callback, so not measured). Not fixable within the call: integers above
+2^24 stay inexact (D3D takes floats). WGPU's `BeginRendering` (`CommandBufferWGPU.hpp:1373`) passes
+`color.f` for every format too (its `ClearAttachments` already chooses); not touched (WGPU is not built
+here), named in the PR. Measurements: `docs/agents/oddities.md` (Draws, render state and attachments).
