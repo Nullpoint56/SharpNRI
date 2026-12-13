@@ -108,12 +108,14 @@ public sealed class TilingTests
 
     /// <summary>
     /// A 512 x 512 RGBA8 texture with 10 mips: tiles are 128 x 128 texels (64 KiB of 4-byte
-    /// texels); the mips from 64 x 64 down are packed. One tile of mip 0 and the packed mips bound
-    /// to memory hold what is uploaded there: a 128 x 128 block of mip 0 and the 1 x 1 mip 9.
+    /// texels). One tile of mip 0 and the tiles of mip 9 bound to memory hold what is uploaded
+    /// there: a 128 x 128 block of mip 0 and the 1 x 1 mip 9. Mip 9 is bound as a packed mip where
+    /// the device packs it (NVIDIA: mips from 64 x 64 down, in one tile), as a one-tile standard mip
+    /// where it does not (lavapipe: no packed mips).
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void A_tiled_texture_holds_data_in_a_bound_tile_and_in_its_packed_mips(Backend backend)
+    public void A_tiled_texture_holds_data_in_bound_tiles_of_its_first_and_last_mip(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
@@ -137,10 +139,12 @@ public sealed class TilingTests
         Record($"{backend}: tile {desc.tileWidth} x {desc.tileHeight} x {desc.tileDepth}, standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s)");
         Assert.Equal((128, 128, 1), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.tileDepth));
         Assert.Equal(mipNum, desc.standardMipNum + desc.packedMipNum);
-        Assert.InRange(desc.standardMipNum, 1, 3);
-        Assert.InRange(desc.packedTileNum, 1u, 16u);
+        Assert.InRange(desc.standardMipNum, 1, mipNum);
+        Assert.True(desc.packedMipNum == 0 ? desc.packedTileNum == 0 : desc.packedTileNum is >= 1 and <= 16, $"{backend}: {desc.packedTileNum} tile(s) for {desc.packedMipNum} packed mip(s)");
+        var lastIsPacked = mipNum - 1 >= desc.standardMipNum;
+        var lastTiles = lastIsPacked ? desc.packedTileNum : 1u;
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = (1 + desc.packedTileNum) * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = (1 + lastTiles) * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
 
         var alignment = device.Desc.memoryAlignment;
         var block = new TextureRegionDesc { x = 128, y = 0, width = 128, height = 128, depth = 1 };
@@ -164,7 +168,7 @@ public sealed class TilingTests
         NriTextureTileBinding[] bindings =
         [
             new(texture, block with { mipOffset = 0 }, memory),
-            new(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum }, memory, Tile),
+            new(texture, lastIsPacked ? new TextureRegionDesc { mipOffset = desc.standardMipNum } : last, memory, Tile),
         ];
         tiling.BindTiles(queue, [], bindings, signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd =>
@@ -179,7 +183,7 @@ public sealed class TilingTests
 
         var read = readback.Map();
         Assert.True(read[..(int)Tile].SequenceEqual(blockBytes), $"{backend}: the bound tile of mip 0 does not hold the uploaded block");
-        Assert.True(read.Slice((int)lastLayout.offset, 4).SequenceEqual(lastBytes), $"{backend}: the packed mip 9 does not hold the uploaded texel");
+        Assert.True(read.Slice((int)lastLayout.offset, 4).SequenceEqual(lastBytes), $"{backend}: mip 9 does not hold the uploaded texel");
         readback.Unmap();
         Assert.DoesNotContain(messages, m => m.IsError);
     }

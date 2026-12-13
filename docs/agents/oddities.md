@@ -348,6 +348,8 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   both; RGBA8 512 x 512 x 10 mips: 128 x 128 tiles, 3 standard mips, 7 packed into one tile, on both;
   a buffer tile and texture tiles hold uploads, an unbound tile reads 0 and reads its memory again
   once bound (`TilingTests`); NRI validation, the D3D12 debug layer and the Khronos layer silent.
+  Lavapipe (WSL, 2026-12-14): tier 1 (no `residencyNonResidentStrict`) and no packed mips at all (all
+  10 mips standard), which Vulkan allows: code must not assume a mip tail.
   `BindTiles` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan aliasing within a command
   buffer:** two tiled buffers with a tile bound to the same memory tile: a copy into the first, a global
   barrier (copy write to copy read, also with all stages), a copy from the second reads zeros; in two
