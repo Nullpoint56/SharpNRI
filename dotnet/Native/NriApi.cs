@@ -133,6 +133,9 @@ public static unsafe partial class NriApi
     [NativeTypeName("const uint64_t")]
     public const ulong SWAPCHAIN_SEMAPHORE = unchecked((ulong)(-1));
 
+    [NativeTypeName("const uint32_t")]
+    public const uint TILE_SIZE = 65536;
+
     [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
     [return: NativeTypeName("nri::Result")]
     public static extern Result nriCreateDeviceFromVKDevice([NativeTypeName("const DeviceCreationVKDesc &")] DeviceCreationVKDesc* deviceDesc, [NativeTypeName("Device *&")] Device** device);

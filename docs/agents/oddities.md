@@ -327,6 +327,33 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   before NRI reads past it; subresources layer-major; exact on VK, D3D12, WARP. **NV12 refused**: VK
   VUID-VkCopyBufferToImageInfo2-dstImage-07981 (both planes in one region), D3D12 error 1417 (the
   second plane's barrier).
+- **Tiled resources (patch 0059 on `next`, `TilingInterface`).** NRI main has none; the maintainer asked
+  for them in #26 (open since 2024-01) and reviewed a draft interface there (2024-01-30: tiles from
+  `Memory`, no pool object; usage bits; one batched queue call); the draft PR #28 (D3D12 only) was
+  closed unmerged by its author in 2026-02. 0059 follows that review. D3D12: `CreateReservedResource2`
+  (`CreateReservedResource1` without enhanced barriers), 64 KB undefined-swizzle textures,
+  `UpdateTileMappings` per binding, `GetResourceTiling`; tier = D3D12's capped at 3 (4 needs texture
+  arrays, which 0059 leaves out). Vulkan: sparse binding, residency and aliased flags,
+  `vkQueueBindSparse` with timeline semaphores, `vkGetImageSparseMemoryRequirements2`; tier 1 needs
+  `sparseBinding`, `sparseResidencyBuffer`, `sparseResidencyImage2D`, `sparseResidencyAliased` and the
+  standard 2D block shape (tiles equal D3D12's) and sparse buffer blocks dividing 64 KiB (probed with a
+  buffer), tier 2 `residencyNonResidentStrict`, `shaderResourceResidency`, `shaderResourceMinLod`, tier 3
+  3D images with the standard 3D shape; a wrapped device with unknown features reports tier 0 (it may
+  not have enabled them). From the NRI-standard review (2026-12-14): sparse requirements are read in full
+  at creation (a metadata aspect, which 0059 cannot bind, makes creation `UNSUPPORTED`),
+  `FormatSupportBits::TILED` reports per-format support (D3D12 `SUPPORT2_TILED`, Vulkan's sparse image
+  format query), tiled 3D textures drop `2D_ARRAY_COMPATIBLE` (VUID-VkImageCreateInfo-flags-09403) and
+  so take no attachment usage, and a tiled buffer gets its device address at creation.
+  Measured (NRI main 9880826b + 0053-0059, RTX 4070 SUPER, driver 621.14, 2026-12-14): tier 3 on
+  both; RGBA8 512 x 512 x 10 mips: 128 x 128 tiles, 3 standard mips, 7 packed into one tile, on both;
+  a buffer tile and texture tiles hold uploads, an unbound tile reads 0 and reads its memory again
+  once bound (`TilingTests`); NRI validation, the D3D12 debug layer and the Khronos layer silent.
+  `BindTiles` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan aliasing within a command
+  buffer:** two tiled buffers with a tile bound to the same memory tile: a copy into the first, a global
+  barrier (copy write to copy read, also with all stages), a copy from the second reads zeros; in two
+  submissions ordered by a fence it reads the bytes, and D3D12 reads them in one command list. A
+  driver behaviour (NRI's barrier is a plain `VkMemoryBarrier2`), not patched; caller's rule: on Vulkan,
+  alias tiles of different resources across submissions.
 
 ## Barriers
 

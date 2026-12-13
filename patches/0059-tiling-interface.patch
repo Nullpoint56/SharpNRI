@@ -1,0 +1,1373 @@
+Add "TilingInterface": tiled resources (aka reserved or sparse).
+
+Buffers and textures created with "BufferUsageBits::TILED" / "TextureUsageBits::TILED" have no memory
+behind them; their tiles ("TILE_SIZE", 64 KB) are bound to and unbound from "Memory" on a queue, ordered
+with fences as a submission, so a streamed resource is created once and its pages or mips come and go
+without copies. The shape follows the review in issue #26: tiles come from "Memory" (no pool object),
+usage bits mark the resources, bindings of many resources are grouped into one queue call. A new
+extension interface:
+- "GetTextureTiling": the tile shape in texels, the standard mips (bound by tile-aligned regions) and
+  the packed mips with their tile count (bound together);
+- "QueueBindTiles": buffer ranges and texture regions bound to "Memory" ("memory = NULL" unbinds),
+  after wait fences and before signal fences;
+- "tiers.tiledResources": 1 - buffers and 2D textures, 2 - unbound tiles read 0, residency feedback and
+  LOD clamp in shaders, 3 - 3D textures; "FormatSupportBits::TILED" per format.
+Backends:
+- D3D12: "CreateReservedResource2" ("CreateReservedResource1" without enhanced barriers), textures in
+  "D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE", "UpdateTileMappings" per binding, "GetResourceTiling";
+  the tier is D3D12's, capped at 3 (4 adds texture arrays, not supported here yet).
+- VK: sparse binding, residency and aliased create flags, "vkQueueBindSparse" with timeline semaphores,
+  "vkGetImageSparseMemoryRequirements2" (read once at creation; a format needing metadata is "UNSUPPORTED");
+  tier 1 requires the standard 2D block shape, so tiles match D3D12's, and sparse buffer blocks dividing
+  "TILE_SIZE"; tiled 3D textures are not "2D_ARRAY_COMPATIBLE" (not allowed with sparse binding);
+  "QueueBindTiles" on a family without "VK_QUEUE_SPARSE_BINDING_BIT" returns "UNSUPPORTED".
+- NONE: stubs. D3D11, WGPU and Metal: "UNSUPPORTED" (tier 0).
+- Validation: tiled textures are "TEXTURE_2D" ("TEXTURE_3D" at tier 3, without attachment usage), one
+  layer, one sample, a format with "FormatSupportBits::TILED", no host transfer or video usage; tiled
+  buffers are not acceleration structure or micromap storage; tiled resources are never bound or created
+  in memory as a whole; bindings are tile-aligned, in bounds, in "DEVICE" memory, not on video queues.
+
+Measured on NRI main 9880826b (RTX 4070 SUPER, driver 621.14, 2026-12-14): tier 3 on D3D12 and VK; a
+512 x 512 RGBA8 texture with 10 mips has 128 x 128 tiles, 3 standard mips and 7 packed into one tile on
+both; a buffer tile, a texture tile and the packed mips hold what is uploaded, two buffers with a tile
+bound to the same memory share its bytes, an unbound tile reads 0; NRI validation, the D3D12 debug
+layer and the Khronos layer silent.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b568824c..2b6573ac 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1234,6 +1234,7 @@ set(NRI_EXTENSIONS
+     "Include/Extensions/NRISplitBarrier.h"
+     "Include/Extensions/NRIStreamer.h"
+     "Include/Extensions/NRISwapChain.h"
++    "Include/Extensions/NRITiling.h"
+     "Include/Extensions/NRIUpscaler.h"
+     "Include/Extensions/NRIVideo.h"
+     "Include/Extensions/NRIWrapperD3D11.h"
+diff --git a/Include/Extensions/NRITiling.h b/Include/Extensions/NRITiling.h
+new file mode 100644
+index 00000000..53a7310a
+--- /dev/null
++++ b/Include/Extensions/NRITiling.h
+@@ -0,0 +1,69 @@
++// © 2026 NVIDIA Corporation
++
++// Goal: tiled resources (aka reserved or sparse), created without memory, whose tiles are bound to "Memory" on a queue
++// https://learn.microsoft.com/en-us/windows/win32/direct3d12/volume-tiled-resources
++// https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-updatetilemappings
++// https://docs.vulkan.org/spec/latest/chapters/sparsemem.html
++
++#pragma once
++
++#define NRI_TILING_H 1
++
++NriNamespaceBegin
++
++static const uint32_t NriConstant(TILE_SIZE) = 65536; // bytes of memory in a tile
++
++// Tiled resources:
++// - created by "CreateBuffer" / "CreateTexture" with "BufferUsageBits::TILED" / "TextureUsageBits::TILED", never bound to memory as a whole
++// - textures: "TEXTURE_2D" ("TEXTURE_3D" requires "tiers.tiledResources >= 3", no attachment usage), "layerNum = 1", "sampleNum = 1",
++//   a format with "FormatSupportBits::TILED"
++// - memory for tiles: "AllocateMemory" with the "type" of "GetBufferMemoryDesc" / "GetTextureMemoryDesc" in "MemoryLocation::DEVICE" ("size" there is the whole resource),
++//   one "Memory" can hold tiles of many resources ("tiers.memory = 0": of one category only, i.e. buffers, attachments or other textures),
++//   "vma.enable" requires "vma.alignment" to be a multiple of "TILE_SIZE"
++// - a tile not bound to memory: reads return undefined values and writes don't affect other memory ("tiers.tiledResources >= 2": reads return 0, writes are discarded)
++
++NriStruct(TextureTilingDesc) {
++    Nri(Dim_t) tileWidth;       // in texels
++    Nri(Dim_t) tileHeight;      // in texels
++    Nri(Dim_t) tileDepth;       // in texels
++    Nri(Dim_t) standardMipNum;  // mips "[0; standardMipNum)" are bound by regions, tile by tile
++    Nri(Dim_t) packedMipNum;    // mips "[standardMipNum; mipNum)" are packed into "packedTileNum" tiles, bound together
++    uint32_t packedTileNum;
++};
++
++NriStruct(BufferTileBindingDesc) {
++    NriPtr(Buffer) buffer;
++    uint64_t offset;                    // a multiple of "TILE_SIZE"
++    uint64_t size;                      // a multiple of "TILE_SIZE", or up to the end of the buffer
++    NriOptional NriPtr(Memory) memory;  // NULL unbinds
++    uint64_t memoryOffset;              // a multiple of "TILE_SIZE"
++};
++
++NriStruct(TextureTileBindingDesc) {
++    NriPtr(Texture) texture;
++    Nri(TextureRegionDesc) region;      // in texels, a multiple of the tile size or up to the edge of the mip; a packed mip binds all packed mips ("x", "y", "z" and sizes are ignored)
++    NriOptional NriPtr(Memory) memory;  // NULL unbinds
++    uint64_t memoryOffset;              // a multiple of "TILE_SIZE"; the tiles of a region take consecutive tiles of memory
++};
++
++NriStruct(BindTilesDesc) {
++    const NriPtr(FenceSubmitDesc) waitFences; // "stages" are ignored
++    uint32_t waitFenceNum;
++    const NriPtr(BufferTileBindingDesc) buffers;
++    uint32_t bufferNum;
++    const NriPtr(TextureTileBindingDesc) textures;
++    uint32_t textureNum;
++    const NriPtr(FenceSubmitDesc) signalFences; // "stages" are ignored
++    uint32_t signalFenceNum;
++};
++
++// Available if "nriGetInterface" succeeds (requires "tiers.tiledResources != 0")
++// Threadsafe: "GetTextureTiling" - yes, "QueueBindTiles" - no (as "QueueSubmit")
++NriStruct(TilingInterface) {
++    void        (NRI_CALL *GetTextureTiling)    (const NriRef(Texture) texture, NriOut NriRef(TextureTilingDesc) textureTilingDesc);
++
++    // Ordered with other work on the queue, as "QueueSubmit"; not on video queues (VK: requires a queue family with "VK_QUEUE_SPARSE_BINDING_BIT", otherwise "UNSUPPORTED")
++    Nri(Result) (NRI_CALL *QueueBindTiles)      (NriRef(Queue) queue, const NriRef(BindTilesDesc) bindTilesDesc);
++};
++
++NriNamespaceEnd
+diff --git a/Include/NRIDescs.h b/Include/NRIDescs.h
+index bdd63fb6..e83817dd 100644
+--- a/Include/NRIDescs.h
++++ b/Include/NRIDescs.h
+@@ -417,7 +417,10 @@ NriBits(FormatSupportBits, uint32_t,
+     STORAGE_WRITE_WITHOUT_FORMAT    = NriBit(15),   // storage write with unknown format
+ 
+     // Host (generally supported for non-depth/stencil formats with "TEXTURE" bit support)
+-    HOST_COPY                       = NriBit(16)    // synchronous host copies are supported
++    HOST_COPY                       = NriBit(16),   // synchronous host copies are supported
++
++    // Tiled resources
++    TILED                           = NriBit(17)    // tiled 2D texture ("TextureUsageBits::TILED", see "NRITiling.h")
+ );
+ 
+ #pragma endregion
+@@ -740,7 +743,8 @@ NriBits(TextureUsageBits, uint16_t,                 // Min compatible access:
+     VIDEO_DECODE                        = NriBit(7),    // VIDEO_DECODE                             Video decode output / DPB picture
+     VIDEO_ENCODE                        = NriBit(8),    // VIDEO_ENCODE                             Video encode input / DPB picture
+     VIDEO_REFERENCE_ONLY                = NriBit(9),    // VIDEO_*                                  Video DPB/reference-only allocation
+-    VIDEO_OUTPUT_ONLY                   = NriBit(10)    // VIDEO_*                                  Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)
++    VIDEO_OUTPUT_ONLY                   = NriBit(10),   // VIDEO_*                                  Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)
++    TILED                               = NriBit(11)    // -                                        Tiled texture, created without memory (see "NRITiling.h", requires "tiers.tiledResources != 0")
+ );
+ 
+ // https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferUsageFlagBits.html
+@@ -759,7 +763,8 @@ NriBits(BufferUsageBits, uint16_t,                  // Min compatible access:
+     MICROMAP_BUILD_INPUT                = NriBit(10),   // SHADER_RESOURCE                          Read-only input in "CmdBuildMicromaps" command
+     MICROMAP_STORAGE                    = NriBit(11),   // MICROMAP_READ/WRITE                      (INTERNAL) micromap storage
+     VIDEO_DECODE                        = NriBit(12),   // VIDEO_DECODE                             Video decode bitstream input
+-    VIDEO_ENCODE                        = NriBit(13)    // VIDEO_ENCODE                             Video encode bitstream output
++    VIDEO_ENCODE                        = NriBit(13),   // VIDEO_ENCODE                             Video encode bitstream output
++    TILED                               = NriBit(14)    // -                                        Tiled buffer, created without memory (see "NRITiling.h", requires "tiers.tiledResources != 0")
+ );
+ 
+ NriEnum(VideoCodec, uint8_t,
+@@ -2289,6 +2294,12 @@ NriStruct(DeviceDesc) {
+         // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_resource_heap_tier
+         // 1 - a "Memory" can support resources from all 3 categories: buffers, attachments, all other textures
+         uint8_t memory;
++
++        // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_tiled_resources_tier
++        // 1 - tiled buffers and 2D textures (see "NRITiling.h")
++        // 2 - adds: reads of unbound tiles return 0 and writes are discarded, residency feedback and LOD clamp in shaders
++        // 3 - adds: tiled 3D textures
++        uint8_t tiledResources;
+     } tiers;
+ 
+     // Features
+diff --git a/README.md b/README.md
+index e6dd2e40..a5bd6dfd 100644
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,7 @@ Available interfaces:
+ - `NRISplitBarrier.h` - split barriers
+ - `NRIStreamer.h` - a convenient way to stream data into resources
+ - `NRISwapChain.h` - swap chain and related functionality
++- `NRITiling.h` - tiled resources (aka reserved or sparse)
+ - `NRIUpscaler.h` - a configurable collection of common upscalers (*NIS*, *FSR*, *XeSS*, *DLSS-SR*, *DLSS-RR*, *MetalFX*)
+ - `NRIVideo.h` - hardware video encoding and decoding
+ - `NRIWrapperD3D11.h`, `NRIWrapperD3D12.h`, `NRIWrapperVK.h`, `NRIWrapperMetal.h` - interoperability with native GAPI devices and resources
+diff --git a/Source/Creation/Creation.cpp b/Source/Creation/Creation.cpp
+index 3611d738..7b1abbdb 100644
+--- a/Source/Creation/Creation.cpp
++++ b/Source/Creation/Creation.cpp
+@@ -781,6 +781,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
+         realInterfaceSize = sizeof(SplitBarrierInterface);
+         if (realInterfaceSize == interfaceSize)
+             result = deviceBase.FillFunctionTable(*(SplitBarrierInterface*)interfacePtr);
++    } else if (hash == Hash(NRI_STRINGIFY(TilingInterface))) {
++        realInterfaceSize = sizeof(TilingInterface);
++        if (realInterfaceSize == interfaceSize)
++            result = deviceBase.FillFunctionTable(*(TilingInterface*)interfacePtr);
+     } else if (hash == Hash(NRI_STRINGIFY(VideoInterface))) {
+         realInterfaceSize = sizeof(VideoInterface);
+         if (realInterfaceSize == interfaceSize)
+diff --git a/Source/D3D12/BufferD3D12.hpp b/Source/D3D12/BufferD3D12.hpp
+index 602a32c6..2e068530 100644
+--- a/Source/D3D12/BufferD3D12.hpp
++++ b/Source/D3D12/BufferD3D12.hpp
+@@ -3,6 +3,23 @@
+ Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
+     m_Desc = bufferDesc;
+ 
++    if (m_Desc.usage & BufferUsageBits::TILED) {
++        D3D12_RESOURCE_DESC1 desc1 = {};
++        m_Device.GetResourceDesc(m_Desc, desc1);
++
++#if NRI_ENABLE_AGILITY_SDK_SUPPORT
++        if (m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers) {
++            HRESULT hr = m_Device->CreateReservedResource2((D3D12_RESOURCE_DESC*)&desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, NO_CASTABLE_FORMATS, IID_PPV_ARGS(&m_Buffer));
++            NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device10::CreateReservedResource2");
++
++            return Result::SUCCESS;
++        }
++#endif
++
++        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, nullptr, IID_PPV_ARGS(&m_Buffer));
++        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
++    }
++
+     return Result::SUCCESS;
+ }
+ 
+diff --git a/Source/D3D12/DeviceD3D12.h b/Source/D3D12/DeviceD3D12.h
+index 5ee6117e..aff04b79 100644
+--- a/Source/D3D12/DeviceD3D12.h
++++ b/Source/D3D12/DeviceD3D12.h
+@@ -126,6 +126,7 @@ struct DeviceD3D12 final : public DeviceBase {
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SplitBarrierInterface& table) const override;
++    Result FillFunctionTable(TilingInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
+index 99358a59..00ba6b33 100644
+--- a/Source/D3D12/DeviceD3D12.hpp
++++ b/Source/D3D12/DeviceD3D12.hpp
+@@ -1202,6 +1202,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
+     m_Desc.tiers.rayTracing = (uint8_t)std::max(options5.RaytracingTier - D3D12_RAYTRACING_TIER_1_0 + 1, 0);
+     m_Desc.tiers.shadingRate = (uint8_t)options6.VariableShadingRateTier;
+     m_Desc.tiers.memory = options.ResourceHeapTier == D3D12_RESOURCE_HEAP_TIER_2 ? 1 : 0;
++    m_Desc.tiers.tiledResources = (uint8_t)std::min((uint32_t)options.TiledResourcesTier, 3u); // 4 needs texture arrays
+ 
+     if (m_Desc.tiers.rayTracing && m_Desc.shaderModel >= NriShaderModel(6, 9)) {
+         m_Desc.tiers.shaderExecutionReordering = 1;
+@@ -1538,7 +1539,7 @@ void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_D
+     desc.Flags = GetBufferFlags(bufferDesc.usage);
+ 
+ #if NRI_ENABLE_AGILITY_SDK_SUPPORT
+-    if (m_TightAlignmentTier != 0) {
++    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::TILED)) {
+         desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
+ 
+         // Tight buffer alignment may be smaller than AS and micromap address requirements
+@@ -1569,6 +1570,13 @@ void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE
+     if (textureDesc.sharingMode == SharingMode::SIMULTANEOUS)
+         desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+ 
++    // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
++    if (textureDesc.usage & TextureUsageBits::TILED) {
++        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
++
++        return;
++    }
++
+     // https://github.com/microsoft/DirectX-Specs/blob/master/d3d/D3D12TightPlacedResourceAlignment.md
+ #if NRI_ENABLE_AGILITY_SDK_SUPPORT
+     if (m_TightAlignmentTier > 1)
+@@ -1592,7 +1600,7 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
+             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+         else if (isRTorDS) {
+             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
+-            mustBeDedicated = true;
++            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // tiles of tiled textures share memory
+         } else
+             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+     }
+@@ -2389,6 +2397,9 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const
+         if (supportBits & FormatSupportBits::STORAGE_BUFFER)
+             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+ 
++        if (m_Desc.tiers.tiledResources)
++            UPDATE_SUPPORT2_BITS(D3D12_FORMAT_SUPPORT2_TILED, FormatSupportBits::TILED);
++
+         D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
+         for (uint32_t i = 0; i < 3; i++) {
+             qualityLevels.SampleCount = 2 << i;
+diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
+index 07124ef7..096da9e3 100644
+--- a/Source/D3D12/ImplD3D12.cpp
++++ b/Source/D3D12/ImplD3D12.cpp
+@@ -947,6 +947,29 @@ Result DeviceD3D12::FillFunctionTable(SplitBarrierInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  Tiling  ]
++
++static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
++    textureTilingDesc = ((TextureD3D12&)texture).GetTilingDesc();
++}
++
++static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
++    return ((QueueD3D12&)queue).BindTiles(bindTilesDesc);
++}
++
++Result DeviceD3D12::FillFunctionTable(TilingInterface& table) const {
++    if (!m_Desc.tiers.tiledResources)
++        return Result::UNSUPPORTED;
++
++    table.GetTextureTiling = ::GetTextureTiling;
++    table.QueueBindTiles = ::QueueBindTiles;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/D3D12/QueueD3D12.h b/Source/D3D12/QueueD3D12.h
+index 2bce2613..428e6b01 100644
+--- a/Source/D3D12/QueueD3D12.h
++++ b/Source/D3D12/QueueD3D12.h
+@@ -44,6 +44,7 @@ struct QueueD3D12 final : public DebugNameBase {
+     void Annotation(const char* name, uint32_t bgra);
+     void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
+     Result Submit(const QueueSubmitDesc& queueSubmitDesc);
++    Result BindTiles(const BindTilesDesc& bindTilesDesc);
+     Result WaitIdle();
+ 
+ private:
+diff --git a/Source/D3D12/QueueD3D12.hpp b/Source/D3D12/QueueD3D12.hpp
+index 7cb62ff7..f7e5f3b2 100644
+--- a/Source/D3D12/QueueD3D12.hpp
++++ b/Source/D3D12/QueueD3D12.hpp
+@@ -1,5 +1,15 @@
+ // © 2021 NVIDIA Corporation
+ 
++static inline void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, const D3D12_TILED_RESOURCE_COORDINATE& coordinate, const D3D12_TILE_REGION_SIZE& regionSize, const MemoryD3D12* memory, uint64_t memoryOffset) {
++    D3D12_TILE_RANGE_FLAGS rangeFlags = memory ? D3D12_TILE_RANGE_FLAG_NONE : D3D12_TILE_RANGE_FLAG_NULL;
++    UINT heapRangeStartOffset = memory ? (UINT)((memory->GetOffset() + memoryOffset) / TILE_SIZE) : 0;
++    UINT rangeTileCount = regionSize.NumTiles;
++    ID3D12Heap* heap = memory ? (ID3D12Heap*)*memory : nullptr;
++    NRI_CHECK(!memory || (heap && (memory->GetOffset() + memoryOffset) % TILE_SIZE == 0), "Tiles need memory with a heap and a tile-aligned offset");
++
++    queue->UpdateTileMappings(resource, 1, &coordinate, &regionSize, heap, 1, &rangeFlags, &heapRangeStartOffset, &rangeTileCount, D3D12_TILE_MAPPING_FLAG_NONE);
++}
++
+ Result QueueD3D12::Create(QueueType queueType, float priority) {
+     D3D12_COMMAND_QUEUE_DESC queueDesc = {};
+     queueDesc.Priority = priority > 0.0f ? D3D12_COMMAND_QUEUE_PRIORITY_HIGH : D3D12_COMMAND_QUEUE_PRIORITY_NORMAL; // TODO: check priority support
+@@ -81,6 +91,73 @@ NRI_INLINE Result QueueD3D12::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+     return Result::SUCCESS;
+ }
+ 
++NRI_INLINE Result QueueD3D12::BindTiles(const BindTilesDesc& bindTilesDesc) {
++    for (uint32_t i = 0; i < bindTilesDesc.waitFenceNum; i++) {
++        const FenceSubmitDesc& fenceSubmitDesc = bindTilesDesc.waitFences[i];
++        FenceD3D12* fence = (FenceD3D12*)fenceSubmitDesc.fence;
++        fence->QueueWait(*this, fenceSubmitDesc.value);
++    }
++
++    for (uint32_t i = 0; i < bindTilesDesc.bufferNum; i++) {
++        const BufferTileBindingDesc& bufferTileBindingDesc = bindTilesDesc.buffers[i];
++        const BufferD3D12& buffer = *(BufferD3D12*)bufferTileBindingDesc.buffer;
++
++        D3D12_TILED_RESOURCE_COORDINATE coordinate = {};
++        coordinate.X = (UINT)(bufferTileBindingDesc.offset / TILE_SIZE);
++
++        D3D12_TILE_REGION_SIZE regionSize = {};
++        regionSize.NumTiles = (UINT)((bufferTileBindingDesc.size + TILE_SIZE - 1) / TILE_SIZE);
++
++        UpdateTileMappings(m_Queue, buffer, coordinate, regionSize, (MemoryD3D12*)bufferTileBindingDesc.memory, bufferTileBindingDesc.memoryOffset);
++    }
++
++    for (uint32_t i = 0; i < bindTilesDesc.textureNum; i++) {
++        const TextureTileBindingDesc& textureTileBindingDesc = bindTilesDesc.textures[i];
++        const TextureRegionDesc& region = textureTileBindingDesc.region;
++        const TextureD3D12& texture = *(TextureD3D12*)textureTileBindingDesc.texture;
++
++        const TextureTilingDesc& textureTilingDesc = texture.GetTilingDesc();
++
++        D3D12_TILED_RESOURCE_COORDINATE coordinate = {};
++        D3D12_TILE_REGION_SIZE regionSize = {};
++
++        if (region.mipOffset >= textureTilingDesc.standardMipNum) {
++            // Any packed mip addresses the packed tiles
++            coordinate.Subresource = textureTilingDesc.standardMipNum;
++            regionSize.NumTiles = textureTilingDesc.packedTileNum;
++        } else {
++            Dim_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) - region.x : region.width;
++            Dim_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) - region.y : region.height;
++            Dim_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) - region.z : region.depth;
++
++            coordinate.X = region.x / textureTilingDesc.tileWidth;
++            coordinate.Y = region.y / textureTilingDesc.tileHeight;
++            coordinate.Z = region.z / textureTilingDesc.tileDepth;
++            coordinate.Subresource = region.mipOffset;
++
++            regionSize.UseBox = TRUE;
++            regionSize.Width = (width + textureTilingDesc.tileWidth - 1) / textureTilingDesc.tileWidth;
++            regionSize.Height = (UINT16)((height + textureTilingDesc.tileHeight - 1) / textureTilingDesc.tileHeight);
++            regionSize.Depth = (UINT16)((depth + textureTilingDesc.tileDepth - 1) / textureTilingDesc.tileDepth);
++            regionSize.NumTiles = regionSize.Width * regionSize.Height * regionSize.Depth;
++        }
++
++        UpdateTileMappings(m_Queue, texture, coordinate, regionSize, (MemoryD3D12*)textureTileBindingDesc.memory, textureTileBindingDesc.memoryOffset);
++    }
++
++    for (uint32_t i = 0; i < bindTilesDesc.signalFenceNum; i++) {
++        const FenceSubmitDesc& fenceSubmitDesc = bindTilesDesc.signalFences[i];
++        FenceD3D12* fence = (FenceD3D12*)fenceSubmitDesc.fence;
++        fence->QueueSignal(*this, fenceSubmitDesc.value);
++    }
++
++    // Is device lost?
++    HRESULT hr = m_Device->GetDeviceRemovedReason() == S_OK ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
++    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "BindTiles");
++
++    return Result::SUCCESS;
++}
++
+ NRI_INLINE Result QueueD3D12::WaitIdle() {
+     FenceD3D12* fence = nullptr;
+     FenceDesc fenceDesc = {};
+diff --git a/Source/D3D12/TextureD3D12.h b/Source/D3D12/TextureD3D12.h
+index b7de818a..fa9f0cc1 100644
+--- a/Source/D3D12/TextureD3D12.h
++++ b/Source/D3D12/TextureD3D12.h
+@@ -28,6 +28,10 @@ struct TextureD3D12 final : public DebugNameBase {
+         return GetDimension(GraphicsAPI::D3D12, m_Desc, dimensionIndex, mip);
+     }
+ 
++    inline const TextureTilingDesc& GetTilingDesc() const {
++        return m_TilingDesc;
++    }
++
+     Result Create(const TextureDesc& textureDesc);
+     Result Create(const TextureD3D12Desc& textureD3D12Desc);
+     Result Allocate(MemoryLocation memoryLocation, float priority, bool committed);
+@@ -47,6 +51,7 @@ private:
+     ComPtr<ID3D12ResourceBest> m_Texture;
+     ComPtr<D3D12MA::Allocation> m_VmaAllocation = nullptr;
+     TextureDesc m_Desc = {};
++    TextureTilingDesc m_TilingDesc = {}; // tiled textures
+ };
+ 
+ } // namespace nri
+diff --git a/Source/D3D12/TextureD3D12.hpp b/Source/D3D12/TextureD3D12.hpp
+index a8dc62a3..a8d5672b 100644
+--- a/Source/D3D12/TextureD3D12.hpp
++++ b/Source/D3D12/TextureD3D12.hpp
+@@ -3,6 +3,35 @@
+ Result TextureD3D12::Create(const TextureDesc& textureDesc) {
+     m_Desc = FixTextureDesc(textureDesc);
+ 
++    if (!(m_Desc.usage & TextureUsageBits::TILED))
++        return Result::SUCCESS;
++
++    D3D12_RESOURCE_DESC1 desc1 = {};
++    m_Device.GetResourceDesc(m_Desc, desc1);
++
++#if NRI_ENABLE_AGILITY_SDK_SUPPORT
++    if (m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers) {
++        HRESULT hr = m_Device->CreateReservedResource2((D3D12_RESOURCE_DESC*)&desc1, D3D12_BARRIER_LAYOUT_COMMON, nullptr, nullptr, NO_CASTABLE_FORMATS, IID_PPV_ARGS(&m_Texture));
++        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device10::CreateReservedResource2");
++    } else
++#endif
++    {
++        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, nullptr, IID_PPV_ARGS(&m_Texture));
++        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
++    }
++
++    // The tiling never changes
++    D3D12_PACKED_MIP_INFO packedMipInfo = {};
++    D3D12_TILE_SHAPE tileShape = {};
++    m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
++
++    m_TilingDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
++    m_TilingDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
++    m_TilingDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
++    m_TilingDesc.standardMipNum = packedMipInfo.NumStandardMips;
++    m_TilingDesc.packedMipNum = packedMipInfo.NumPackedMips;
++    m_TilingDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
++
+     return Result::SUCCESS;
+ }
+ 
+diff --git a/Source/NONE/ImplNONE.cpp b/Source/NONE/ImplNONE.cpp
+index f3049b5c..ddf1b59a 100644
+--- a/Source/NONE/ImplNONE.cpp
++++ b/Source/NONE/ImplNONE.cpp
+@@ -215,6 +215,7 @@ struct DeviceNONE final : public DeviceBase {
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SplitBarrierInterface& table) const override;
++    Result FillFunctionTable(TilingInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -1005,6 +1006,29 @@ Result DeviceNONE::FillFunctionTable(SplitBarrierInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  Tiling  ]
++
++static void NRI_CALL GetTextureTiling(const Texture&, TextureTilingDesc& textureTilingDesc) {
++    textureTilingDesc = {};
++    textureTilingDesc.tileWidth = 1;
++    textureTilingDesc.tileHeight = 1;
++    textureTilingDesc.tileDepth = 1;
++}
++
++static Result NRI_CALL QueueBindTiles(Queue&, const BindTilesDesc&) {
++    return Result::SUCCESS;
++}
++
++Result DeviceNONE::FillFunctionTable(TilingInterface& table) const {
++    table.GetTextureTiling = ::GetTextureTiling;
++    table.QueueBindTiles = ::QueueBindTiles;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/Shared/DeviceBase.h b/Source/Shared/DeviceBase.h
+index e4f8d398..43f45cff 100644
+--- a/Source/Shared/DeviceBase.h
++++ b/Source/Shared/DeviceBase.h
+@@ -107,6 +107,10 @@ struct DeviceBase : public DebugNameBaseVal {
+         return Result::UNSUPPORTED;
+     }
+ 
++    virtual Result FillFunctionTable(TilingInterface&) const {
++        return Result::UNSUPPORTED;
++    }
++
+     virtual Result FillFunctionTable(VideoInterface&) const {
+         return Result::UNSUPPORTED;
+     }
+diff --git a/Source/Shared/SharedExternal.h b/Source/Shared/SharedExternal.h
+index 5c10f22f..a321bcd8 100644
+--- a/Source/Shared/SharedExternal.h
++++ b/Source/Shared/SharedExternal.h
+@@ -45,6 +45,7 @@ typedef uint32_t DXGI_FORMAT;
+ #include "Extensions/NRISplitBarrier.h"
+ #include "Extensions/NRIStreamer.h"
+ #include "Extensions/NRISwapChain.h"
++#include "Extensions/NRITiling.h"
+ #include "Extensions/NRIUpscaler.h"
+ #include "Extensions/NRIVideo.h"
+ #include "Extensions/NRIWrapperD3D11.h"
+diff --git a/Source/VK/BufferVK.hpp b/Source/VK/BufferVK.hpp
+index 71c45fa4..3372cf40 100644
+--- a/Source/VK/BufferVK.hpp
++++ b/Source/VK/BufferVK.hpp
+@@ -53,6 +53,10 @@ Result BufferVK::Create(const BufferDesc& bufferDesc) {
+ 
+     m_Handle = handle;
+ 
++    // Tiled buffers are never bound to memory as a whole, but have an address
++    if (m_Desc.usage & BufferUsageBits::TILED)
++        UpdateDeviceAddress();
++
+     return Result::SUCCESS;
+ }
+ 
+diff --git a/Source/VK/DeviceVK.h b/Source/VK/DeviceVK.h
+index 7dd224ce..65507500 100644
+--- a/Source/VK/DeviceVK.h
++++ b/Source/VK/DeviceVK.h
+@@ -260,6 +260,7 @@ struct DeviceVK final : public DeviceBase {
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SplitBarrierInterface& table) const override;
++    Result FillFunctionTable(TilingInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
+index 0376042a..b0093cac 100644
+--- a/Source/VK/DeviceVK.hpp
++++ b/Source/VK/DeviceVK.hpp
+@@ -1625,6 +1625,32 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+         m_Desc.tiers.resourceBinding = features12.descriptorBindingPartiallyBound ? 2 : 0;
+         m_Desc.tiers.memory = 1;
+ 
++        // Standard block shapes make tiles match D3D12 tiles (a wrapped device with unknown features may not have enabled sparse features)
++        const VkPhysicalDeviceSparseProperties& sparseProps = props.properties.sparseProperties;
++
++        if (!unknownFeatures && features.features.sparseBinding &&features.features.sparseResidencyBuffer && features.features.sparseResidencyImage2D && features.features.sparseResidencyAliased && sparseProps.residencyStandard2DBlockShape)
++            m_Desc.tiers.tiledResources = 1;
++        if (m_Desc.tiers.tiledResources == 1 && sparseProps.residencyNonResidentStrict && features.features.shaderResourceResidency && features.features.shaderResourceMinLod)
++            m_Desc.tiers.tiledResources = 2;
++        if (m_Desc.tiers.tiledResources == 2 && features.features.sparseResidencyImage3D && sparseProps.residencyStandard3DBlockShape)
++            m_Desc.tiers.tiledResources = 3;
++
++        // Standard image blocks are "TILE_SIZE", sparse buffer blocks ("alignment") must divide it
++        if (m_Desc.tiers.tiledResources) {
++            BufferDesc bufferDesc = {};
++            bufferDesc.size = TILE_SIZE;
++            bufferDesc.usage = BufferUsageBits::TILED;
++
++            BufferVK buffer(*this);
++            MemoryDesc memoryDesc = {};
++
++            if (buffer.Create(bufferDesc) == Result::SUCCESS)
++                buffer.GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
++
++            if (!memoryDesc.alignment || TILE_SIZE % memoryDesc.alignment != 0)
++                m_Desc.tiers.tiledResources = 0;
++        }
++
+         m_Desc.features.swapChain = IsExtensionSupported(VK_KHR_SWAPCHAIN_EXTENSION_NAME, desiredDeviceExts);
+         m_Desc.features.presentFromCompute = true;
+         m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentId2Features.presentId2 != 0 && PresentWait2Features.presentWait2 != 0;
+@@ -1831,6 +1857,9 @@ void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo&
+ 
+     if (m_IsSupported.videoMaintenance1 && (bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)))
+         info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
++
++    if (bufferDesc.usage & BufferUsageBits::TILED)
++        info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
+ }
+ 
+ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
+@@ -1845,10 +1874,12 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
+         flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT; // format can be used to create a view with an uncompressed format (1 texel covers 1 block)
+     if (textureDesc.layerNum >= 6 && textureDesc.width == textureDesc.height)
+         flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; // allow cube maps
+-    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D)
+-        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
++    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D && !(textureDesc.usage & TextureUsageBits::TILED))
++        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers (not allowed with sparse binding) // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
+     if (m_Desc.tiers.sampleLocations && formatProps.isDepth)
+         flags |= VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
++    if (textureDesc.usage & TextureUsageBits::TILED)
++        flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT;
+ 
+     const VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
+     const bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
+@@ -2333,6 +2364,7 @@ Result DeviceVK::ResolveInstanceDispatchTable(const Vector<const char*>& desired
+     GET_INSTANCE_FUNC(GetDeviceGroupPeerMemoryFeatures);
+     GET_INSTANCE_FUNC(GetPhysicalDeviceFormatProperties2);
+     GET_INSTANCE_FUNC(GetPhysicalDeviceImageFormatProperties2);
++    GET_INSTANCE_FUNC(GetPhysicalDeviceSparseImageFormatProperties2);
+     GET_INSTANCE_FUNC(GetPhysicalDeviceExternalBufferProperties);
+     GET_INSTANCE_FUNC(GetPhysicalDeviceExternalSemaphoreProperties);
+     GET_INSTANCE_FUNC(CreateDevice);
+@@ -2427,6 +2459,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     GET_DEVICE_CORE_FUNC(InvalidateMappedMemoryRanges);
+     GET_DEVICE_CORE_FUNC(QueueSubmit);
+     GET_DEVICE_CORE_FUNC(QueueWaitIdle);
++    GET_DEVICE_CORE_FUNC(QueueBindSparse);
+     GET_DEVICE_CORE_FUNC(ResetCommandPool);
+     GET_DEVICE_CORE_FUNC(ResetDescriptorPool);
+     GET_DEVICE_CORE_FUNC(AllocateCommandBuffers);
+@@ -2474,6 +2507,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+     GET_DEVICE_CORE_FUNC(BindImageMemory2);
+     GET_DEVICE_CORE_FUNC(GetBufferMemoryRequirements2);
+     GET_DEVICE_CORE_FUNC(GetImageMemoryRequirements2);
++    GET_DEVICE_CORE_FUNC(GetImageSparseMemoryRequirements2);
+ 
+     // v1.2
+     GET_DEVICE_CORE_FUNC(CreateRenderPass2);
+@@ -4091,6 +4125,52 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
+     if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
+         supportBits |= FormatSupportBits::MULTISAMPLE_8X;
+ 
++    // Tiled: a sparse 2D image with one color aspect in standard blocks, as "TextureVK" creates it
++    if (m_Desc.tiers.tiledResources && (supportBits & FormatSupportBits::TEXTURE) && !formatProps.isDepth && !formatProps.isStencil) {
++        TextureDesc textureDesc = {};
++        textureDesc.type = TextureType::TEXTURE_2D;
++        textureDesc.usage = TextureUsageBits::TILED | TextureUsageBits::SHADER_RESOURCE;
++        textureDesc.format = format;
++
++        VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
++        FillCreateInfo(textureDesc, createInfo);
++
++        VkPhysicalDeviceImageFormatInfo2 sparseImageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
++        sparseImageInfo.format = createInfo.format;
++        sparseImageInfo.type = createInfo.imageType;
++        sparseImageInfo.tiling = createInfo.tiling;
++        sparseImageInfo.usage = createInfo.usage;
++        sparseImageInfo.flags = createInfo.flags;
++
++        VkImageFormatProperties2 sparseImageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
++        VkResult vkResult = m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &sparseImageInfo, &sparseImageProps);
++
++        VkPhysicalDeviceSparseImageFormatInfo2 sparseInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SPARSE_IMAGE_FORMAT_INFO_2};
++        sparseInfo.format = createInfo.format;
++        sparseInfo.type = createInfo.imageType;
++        sparseInfo.samples = VK_SAMPLE_COUNT_1_BIT;
++        sparseInfo.usage = createInfo.usage;
++        sparseInfo.tiling = createInfo.tiling;
++
++        std::array<VkSparseImageFormatProperties2, 4> sparseProps = {};
++        for (VkSparseImageFormatProperties2& props : sparseProps)
++            props = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_FORMAT_PROPERTIES_2};
++
++        uint32_t sparsePropNum = (uint32_t)sparseProps.size();
++        m_VK.GetPhysicalDeviceSparseImageFormatProperties2(m_PhysicalDevice, &sparseInfo, &sparsePropNum, sparseProps.data());
++
++        bool hasColor = false;
++        bool hasUnsupported = false;
++        for (uint32_t i = 0; i < sparsePropNum; i++) {
++            const VkSparseImageFormatProperties& props = sparseProps[i].properties;
++            hasColor |= (props.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
++            hasUnsupported |= (props.aspectMask & VK_IMAGE_ASPECT_METADATA_BIT) || (props.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT);
++        }
++
++        if (vkResult == VK_SUCCESS && hasColor && !hasUnsupported)
++            supportBits |= FormatSupportBits::TILED;
++    }
++
+     return supportBits;
+ }
+ 
+diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
+index e653b99c..f9e3bf0c 100644
+--- a/Source/VK/DispatchTable.h
++++ b/Source/VK/DispatchTable.h
+@@ -20,6 +20,7 @@ struct DispatchTable {
+     VK_FUNC(GetDeviceGroupPeerMemoryFeatures);
+     VK_FUNC(GetPhysicalDeviceFormatProperties2);
+     VK_FUNC(GetPhysicalDeviceImageFormatProperties2);
++    VK_FUNC(GetPhysicalDeviceSparseImageFormatProperties2);
+     VK_FUNC(GetPhysicalDeviceExternalBufferProperties);
+     VK_FUNC(GetPhysicalDeviceExternalSemaphoreProperties);
+     VK_FUNC(CreateDevice); // may return "VK_ERROR_DEVICE_LOST"
+@@ -110,6 +111,7 @@ struct DispatchTable {
+     VK_FUNC(InvalidateMappedMemoryRanges);                // + | +
+     VK_FUNC(QueueSubmit);                                 // - | + may return "VK_ERROR_DEVICE_LOST"
+     VK_FUNC(QueueWaitIdle);                               // - | + may return "VK_ERROR_DEVICE_LOST"
++    VK_FUNC(QueueBindSparse);                             // - | + may return "VK_ERROR_DEVICE_LOST"
+     VK_FUNC(ResetCommandPool);                            // - | +
+     VK_FUNC(ResetDescriptorPool);                         // - | +
+     VK_FUNC(AllocateCommandBuffers);                      // - | +
+@@ -156,6 +158,7 @@ struct DispatchTable {
+     VK_FUNC(BindImageMemory2);                            // + | +
+     VK_FUNC(GetBufferMemoryRequirements2);                // + | +
+     VK_FUNC(GetImageMemoryRequirements2);                 // + | +
++    VK_FUNC(GetImageSparseMemoryRequirements2);           // + | +
+                                                           // v1.2
+     VK_FUNC(CreateRenderPass2);                           // + | +
+     VK_FUNC(GetSemaphoreCounterValue);                    // + | + TODO: may return "VK_ERROR_DEVICE_LOST"
+diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
+index d6a0e125..b00f75f2 100644
+--- a/Source/VK/ImplVK.cpp
++++ b/Source/VK/ImplVK.cpp
+@@ -959,6 +959,29 @@ Result DeviceVK::FillFunctionTable(SplitBarrierInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  Tiling  ]
++
++static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
++    ((TextureVK&)texture).GetTiling(textureTilingDesc);
++}
++
++static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
++    return ((QueueVK&)queue).BindTiles(bindTilesDesc);
++}
++
++Result DeviceVK::FillFunctionTable(TilingInterface& table) const {
++    if (!m_Desc.tiers.tiledResources)
++        return Result::UNSUPPORTED;
++
++    table.GetTextureTiling = ::GetTextureTiling;
++    table.QueueBindTiles = ::QueueBindTiles;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/VK/QueueVK.h b/Source/VK/QueueVK.h
+index 4a5aeba8..335f822d 100644
+--- a/Source/VK/QueueVK.h
++++ b/Source/VK/QueueVK.h
+@@ -46,6 +46,7 @@ struct QueueVK final : public DebugNameBase {
+     void Annotation(const char* name, uint32_t bgra);
+     void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
+     Result Submit(const QueueSubmitDesc& queueSubmitDesc);
++    Result BindTiles(const BindTilesDesc& bindTilesDesc);
+     Result WaitIdle();
+ 
+ private:
+@@ -55,6 +56,7 @@ private:
+     uint32_t m_FamilyIndex = INVALID_FAMILY_INDEX;
+     QueueType m_Type = QueueType(-1);
+     Lock m_OwnLock; // storage used when this wrapper owns the lock
++    bool m_IsSparseBindingSupported = false;
+ };
+ 
+ } // namespace nri
+diff --git a/Source/VK/QueueVK.hpp b/Source/VK/QueueVK.hpp
+index 0c1584af..52d647e5 100644
+--- a/Source/VK/QueueVK.hpp
++++ b/Source/VK/QueueVK.hpp
+@@ -6,6 +6,21 @@ Result QueueVK::Create(QueueType type, uint32_t familyIndex, VkQueue handle, Loc
+     m_Handle = handle;
+     m_Lock = sharedLock ? sharedLock : &m_OwnLock;
+ 
++    // "QueueBindTiles" requires sparse binding support
++    const auto& vk = m_Device.GetDispatchTable();
++
++    uint32_t familyNum = 0;
++    vk.GetPhysicalDeviceQueueFamilyProperties2(m_Device, &familyNum, nullptr);
++
++    Scratch<VkQueueFamilyProperties2> familyProps = NRI_ALLOCATE_SCRATCH(m_Device, VkQueueFamilyProperties2, familyNum);
++    for (uint32_t i = 0; i < familyNum; i++)
++        familyProps[i] = {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2};
++
++    vk.GetPhysicalDeviceQueueFamilyProperties2(m_Device, &familyNum, familyProps);
++
++    if (familyIndex < familyNum)
++        m_IsSparseBindingSupported = (familyProps[familyIndex].queueFamilyProperties.queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) != 0;
++
+     return Result::SUCCESS;
+ }
+ 
+@@ -175,6 +190,113 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+     return Result::SUCCESS;
+ }
+ 
++NRI_INLINE Result QueueVK::BindTiles(const BindTilesDesc& bindTilesDesc) {
++    if (!m_IsSparseBindingSupported)
++        return Result::UNSUPPORTED;
++
++    ExclusiveScope lock(*m_Lock);
++
++    Scratch<VkSemaphore> waitSemaphores = NRI_ALLOCATE_SCRATCH(m_Device, VkSemaphore, bindTilesDesc.waitFenceNum);
++    Scratch<uint64_t> waitValues = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, bindTilesDesc.waitFenceNum);
++    for (uint32_t i = 0; i < bindTilesDesc.waitFenceNum; i++) {
++        waitSemaphores[i] = *(FenceVK*)bindTilesDesc.waitFences[i].fence;
++        waitValues[i] = bindTilesDesc.waitFences[i].value;
++    }
++
++    Scratch<VkSparseMemoryBind> bufferBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, bindTilesDesc.bufferNum);
++    Scratch<VkSparseBufferMemoryBindInfo> bufferBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseBufferMemoryBindInfo, bindTilesDesc.bufferNum);
++    for (uint32_t i = 0; i < bindTilesDesc.bufferNum; i++) {
++        const BufferTileBindingDesc& bufferTileBindingDesc = bindTilesDesc.buffers[i];
++        const MemoryVK* memory = (MemoryVK*)bufferTileBindingDesc.memory;
++        NRI_CHECK(!memory || (memory->GetHandle() && (memory->GetOffset() + bufferTileBindingDesc.memoryOffset) % TILE_SIZE == 0), "Tiles need memory with a handle and a tile-aligned offset");
++
++        VkSparseMemoryBind& bind = bufferBinds[i];
++        bind = {};
++        bind.resourceOffset = bufferTileBindingDesc.offset;
++        bind.size = bufferTileBindingDesc.size;
++        bind.memory = memory ? memory->GetHandle() : VK_NULL_HANDLE;
++        bind.memoryOffset = memory ? memory->GetOffset() + bufferTileBindingDesc.memoryOffset : 0;
++
++        bufferBindInfos[i] = {((BufferVK*)bufferTileBindingDesc.buffer)->GetHandle(), 1, &bind};
++    }
++
++    // Standard mips are bound by regions, packed mips as an opaque range
++    Scratch<VkSparseImageMemoryBind> imageBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryBind, bindTilesDesc.textureNum);
++    Scratch<VkSparseImageMemoryBindInfo> imageBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryBindInfo, bindTilesDesc.textureNum);
++    Scratch<VkSparseMemoryBind> opaqueBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, bindTilesDesc.textureNum);
++    Scratch<VkSparseImageOpaqueMemoryBindInfo> opaqueBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageOpaqueMemoryBindInfo, bindTilesDesc.textureNum);
++    uint32_t imageBindNum = 0;
++    uint32_t opaqueBindNum = 0;
++
++    for (uint32_t i = 0; i < bindTilesDesc.textureNum; i++) {
++        const TextureTileBindingDesc& textureTileBindingDesc = bindTilesDesc.textures[i];
++        const TextureRegionDesc& region = textureTileBindingDesc.region;
++        const TextureVK& texture = *(TextureVK*)textureTileBindingDesc.texture;
++        const MemoryVK* memory = (MemoryVK*)textureTileBindingDesc.memory;
++        NRI_CHECK(!memory || (memory->GetHandle() && (memory->GetOffset() + textureTileBindingDesc.memoryOffset) % TILE_SIZE == 0), "Tiles need memory with a handle and a tile-aligned offset");
++
++        const VkSparseImageMemoryRequirements& sparseMemoryRequirements = texture.GetSparseMemoryRequirements();
++
++        VkDeviceMemory memoryHandle = memory ? memory->GetHandle() : VK_NULL_HANDLE;
++        VkDeviceSize memoryOffset = memory ? memory->GetOffset() + textureTileBindingDesc.memoryOffset : 0;
++
++        if (region.mipOffset >= sparseMemoryRequirements.imageMipTailFirstLod) {
++            VkSparseMemoryBind& bind = opaqueBinds[opaqueBindNum];
++            bind = {};
++            bind.resourceOffset = sparseMemoryRequirements.imageMipTailOffset;
++            bind.size = sparseMemoryRequirements.imageMipTailSize;
++            bind.memory = memoryHandle;
++            bind.memoryOffset = memoryOffset;
++
++            opaqueBindInfos[opaqueBindNum++] = {texture.GetHandle(), 1, &bind};
++        } else {
++            VkSparseImageMemoryBind& bind = imageBinds[imageBindNum];
++            bind = {};
++            bind.subresource = {VK_IMAGE_ASPECT_COLOR_BIT, region.mipOffset, 0};
++            bind.offset = {(int32_t)region.x, (int32_t)region.y, (int32_t)region.z};
++            bind.extent.width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) - region.x : region.width;
++            bind.extent.height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) - region.y : region.height;
++            bind.extent.depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) - region.z : region.depth;
++            bind.memory = memoryHandle;
++            bind.memoryOffset = memoryOffset;
++
++            imageBindInfos[imageBindNum++] = {texture.GetHandle(), 1, &bind};
++        }
++    }
++
++    Scratch<VkSemaphore> signalSemaphores = NRI_ALLOCATE_SCRATCH(m_Device, VkSemaphore, bindTilesDesc.signalFenceNum);
++    Scratch<uint64_t> signalValues = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, bindTilesDesc.signalFenceNum);
++    for (uint32_t i = 0; i < bindTilesDesc.signalFenceNum; i++) {
++        signalSemaphores[i] = *(FenceVK*)bindTilesDesc.signalFences[i].fence;
++        signalValues[i] = bindTilesDesc.signalFences[i].value;
++    }
++
++    VkTimelineSemaphoreSubmitInfo timelineInfo = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
++    timelineInfo.waitSemaphoreValueCount = bindTilesDesc.waitFenceNum;
++    timelineInfo.pWaitSemaphoreValues = waitValues;
++    timelineInfo.signalSemaphoreValueCount = bindTilesDesc.signalFenceNum;
++    timelineInfo.pSignalSemaphoreValues = signalValues;
++
++    VkBindSparseInfo bindSparseInfo = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
++    bindSparseInfo.pNext = &timelineInfo;
++    bindSparseInfo.waitSemaphoreCount = bindTilesDesc.waitFenceNum;
++    bindSparseInfo.pWaitSemaphores = waitSemaphores;
++    bindSparseInfo.bufferBindCount = bindTilesDesc.bufferNum;
++    bindSparseInfo.pBufferBinds = bufferBindInfos;
++    bindSparseInfo.imageOpaqueBindCount = opaqueBindNum;
++    bindSparseInfo.pImageOpaqueBinds = opaqueBindInfos;
++    bindSparseInfo.imageBindCount = imageBindNum;
++    bindSparseInfo.pImageBinds = imageBindInfos;
++    bindSparseInfo.signalSemaphoreCount = bindTilesDesc.signalFenceNum;
++    bindSparseInfo.pSignalSemaphores = signalSemaphores;
++
++    const auto& vk = m_Device.GetDispatchTable();
++    VkResult vkResult = vk.QueueBindSparse(m_Handle, 1, &bindSparseInfo, VK_NULL_HANDLE);
++    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkQueueBindSparse");
++
++    return Result::SUCCESS;
++}
++
+ NRI_INLINE Result QueueVK::WaitIdle() {
+     ExclusiveScope lock(*m_Lock);
+ 
+diff --git a/Source/VK/TextureVK.h b/Source/VK/TextureVK.h
+index 04775ad9..22d8e7f7 100644
+--- a/Source/VK/TextureVK.h
++++ b/Source/VK/TextureVK.h
+@@ -33,6 +33,10 @@ struct TextureVK final : public DebugNameBase {
+         return GetDimension(GraphicsAPI::VK, m_Desc, dimensionIndex, mip);
+     }
+ 
++    inline const VkSparseImageMemoryRequirements& GetSparseMemoryRequirements() const {
++        return m_SparseMemoryRequirements;
++    }
++
+     ~TextureVK();
+ 
+     Result Create(const TextureDesc& textureDesc);
+@@ -41,6 +45,7 @@ struct TextureVK final : public DebugNameBase {
+     Result BindMemory(const MemoryVK& memory, uint64_t offset);
+     Result GetSharedHandle(SharedHandle& sharedHandle) const;
+     void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
++    void GetTiling(TextureTilingDesc& textureTilingDesc) const;
+ 
+     //================================================================================================================
+     // DebugNameBase
+@@ -52,6 +57,7 @@ private:
+     DeviceVK& m_Device;
+     VkImage m_Handle = VK_NULL_HANDLE;
+     TextureDesc m_Desc = {};
++    VkSparseImageMemoryRequirements m_SparseMemoryRequirements = {}; // tiled textures
+     VmaAllocation m_VmaAllocation = nullptr;
+     VkDeviceMemory m_SharedMemory = VK_NULL_HANDLE;
+     uint64_t m_SharedSize = 0;
+diff --git a/Source/VK/TextureVK.hpp b/Source/VK/TextureVK.hpp
+index 4f84b8ca..1e97a341 100644
+--- a/Source/VK/TextureVK.hpp
++++ b/Source/VK/TextureVK.hpp
+@@ -70,6 +70,39 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
+ 
+     m_Handle = handle;
+ 
++    if (!(m_Desc.usage & TextureUsageBits::TILED))
++        return Result::SUCCESS;
++
++    // The sparse layout never changes. Expected: one color aspect with standard blocks, no metadata (binding it is not exposed)
++    VkImageSparseMemoryRequirementsInfo2 sparseInfo = {VK_STRUCTURE_TYPE_IMAGE_SPARSE_MEMORY_REQUIREMENTS_INFO_2};
++    sparseInfo.image = m_Handle;
++
++    uint32_t requirementNum = 0;
++    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, nullptr);
++
++    Scratch<VkSparseImageMemoryRequirements2> requirements = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryRequirements2, requirementNum);
++    for (uint32_t i = 0; i < requirementNum; i++)
++        requirements[i] = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_MEMORY_REQUIREMENTS_2};
++
++    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, requirements);
++
++    bool isColorFound = false;
++    for (uint32_t i = 0; i < requirementNum; i++) {
++        const VkSparseImageMemoryRequirements& sparseMemoryRequirements = requirements[i].memoryRequirements;
++        const VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
++
++        if (aspects & VK_IMAGE_ASPECT_METADATA_BIT)
++            return Result::UNSUPPORTED;
++
++        if (aspects & VK_IMAGE_ASPECT_COLOR_BIT) {
++            m_SparseMemoryRequirements = sparseMemoryRequirements;
++            isColorFound = true;
++        }
++    }
++
++    if (!isColorFound || (m_SparseMemoryRequirements.formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT))
++        return Result::UNSUPPORTED;
++
+     return Result::SUCCESS;
+ }
+ 
+@@ -216,6 +249,20 @@ void TextureVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryD
+     m_Device.GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+ }
+ 
++void TextureVK::GetTiling(TextureTilingDesc& textureTilingDesc) const {
++    const VkSparseImageMemoryRequirements& sparseMemoryRequirements = m_SparseMemoryRequirements;
++    const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
++    Dim_t standardMipNum = (Dim_t)std::min(sparseMemoryRequirements.imageMipTailFirstLod, (uint32_t)m_Desc.mipNum);
++
++    textureTilingDesc = {};
++    textureTilingDesc.tileWidth = (Dim_t)granularity.width;
++    textureTilingDesc.tileHeight = (Dim_t)granularity.height;
++    textureTilingDesc.tileDepth = (Dim_t)granularity.depth;
++    textureTilingDesc.standardMipNum = standardMipNum;
++    textureTilingDesc.packedMipNum = m_Desc.mipNum - standardMipNum;
++    textureTilingDesc.packedTileNum = textureTilingDesc.packedMipNum ? (uint32_t)(sparseMemoryRequirements.imageMipTailSize / TILE_SIZE) : 0;
++}
++
+ NRI_INLINE void TextureVK::SetDebugName(const char* name) {
+     m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Handle, name);
+ }
+diff --git a/Source/Validation/DeviceVal.h b/Source/Validation/DeviceVal.h
+index f6302785..418f8675 100644
+--- a/Source/Validation/DeviceVal.h
++++ b/Source/Validation/DeviceVal.h
+@@ -8,6 +8,7 @@ struct IsExtSupported {
+     uint32_t lowLatency     : 1;
+     uint32_t meshShader     : 1;
+     uint32_t splitBarrier   : 1;
++    uint32_t tiling         : 1;
+     uint32_t rayTracing     : 1;
+     uint32_t video          : 1;
+     uint32_t swapChain      : 1;
+@@ -54,6 +55,10 @@ struct DeviceVal final : public DeviceBase {
+         return m_iSplitBarrierImpl;
+     }
+ 
++    inline const TilingInterface& GetTilingInterfaceImpl() const {
++        return m_iTilingImpl;
++    }
++
+     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
+         return m_iRayTracingImpl;
+     }
+@@ -122,6 +127,7 @@ struct DeviceVal final : public DeviceBase {
+     Result FillFunctionTable(LowLatencyInterface& table) const override;
+     Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SplitBarrierInterface& table) const override;
++    Result FillFunctionTable(TilingInterface& table) const override;
+     Result FillFunctionTable(RayTracingInterface& table) const override;
+     Result FillFunctionTable(VideoInterface& table) const override;
+     Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -239,6 +245,7 @@ private:
+     LowLatencyInterface m_iLowLatencyImpl = {};
+     MeshShaderInterface m_iMeshShaderImpl = {};
+     SplitBarrierInterface m_iSplitBarrierImpl = {};
++    TilingInterface m_iTilingImpl = {};
+     RayTracingInterface m_iRayTracingImpl = {};
+     VideoInterface m_iVideoImpl = {};
+     SwapChainInterface m_iSwapChainImpl = {};
+diff --git a/Source/Validation/DeviceVal.hpp b/Source/Validation/DeviceVal.hpp
+index 0050e9aa..9a3a666b 100644
+--- a/Source/Validation/DeviceVal.hpp
++++ b/Source/Validation/DeviceVal.hpp
+@@ -253,6 +253,7 @@ Result DeviceVal::Create() {
+     m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
+     m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
+     m_IsExtSupported.splitBarrier = deviceBaseImpl.FillFunctionTable(m_iSplitBarrierImpl) == Result::SUCCESS;
++    m_IsExtSupported.tiling = deviceBaseImpl.FillFunctionTable(m_iTilingImpl) == Result::SUCCESS;
+     m_IsExtSupported.rayTracing = deviceBaseImpl.FillFunctionTable(m_iRayTracingImpl) == Result::SUCCESS;
+     m_IsExtSupported.video = deviceBaseImpl.FillFunctionTable(m_iVideoImpl) == Result::SUCCESS;
+     m_IsExtSupported.swapChain = deviceBaseImpl.FillFunctionTable(m_iSwapChainImpl) == Result::SUCCESS;
+@@ -397,12 +398,21 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferDesc& bufferDesc, Buffer*&
+     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
+     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
+ 
++    const bool isTiled = bufferDesc.usage & BufferUsageBits::TILED;
++    NRI_RETURN_ON_FAILURE(this, !isTiled || GetDesc().tiers.tiledResources, Result::UNSUPPORTED, "'tiers.tiledResources' is 0");
++    NRI_RETURN_ON_FAILURE(this, !isTiled || !(bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)), Result::INVALID_ARGUMENT, "'TILED' buffers can't have video usage");
++    NRI_RETURN_ON_FAILURE(this, !isTiled || !(bufferDesc.usage & (BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE | BufferUsageBits::MICROMAP_STORAGE)), Result::INVALID_ARGUMENT, "'TILED' buffers can't be acceleration structure or micromap storage");
++
+     Buffer* bufferImpl = nullptr;
+     Result result = m_iCoreImpl.CreateBuffer(m_Impl, bufferDesc, bufferImpl);
+ 
++    // Tiled buffers are usable without memory and never host visible
+     buffer = nullptr;
+     if (result == Result::SUCCESS)
+-        result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, false);
++        result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, isTiled);
++
++    if (result == Result::SUCCESS && isTiled)
++        ((BufferVal*)buffer)->SetMemoryLocation(MemoryLocation::DEVICE);
+ 
+     return result;
+ }
+@@ -431,12 +441,29 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureDesc& textureDesc, Textu
+     constexpr TextureUsageBits attachmentBits = TextureUsageBits::COLOR_ATTACHMENT | TextureUsageBits::DEPTH_STENCIL_ATTACHMENT | TextureUsageBits::SHADING_RATE_ATTACHMENT;
+     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode != SharingMode::EXCLUSIVE || (textureDesc.usage & attachmentBits), Result::INVALID_ARGUMENT, "'EXCLUSIVE' is needed only for attachments to enable DCC on some HW");
+ 
++    const bool isTiled = textureDesc.usage & TextureUsageBits::TILED;
++
++    if (isTiled) {
++        constexpr TextureUsageBits untiledBits = TextureUsageBits::HOST_TRANSFER | TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY | TextureUsageBits::VIDEO_OUTPUT_ONLY;
++        const FormatProps& formatProps = GetFormatProps(textureDesc.format);
++        const uint8_t tier = GetDesc().tiers.tiledResources;
++
++        NRI_RETURN_ON_FAILURE(this, tier, Result::UNSUPPORTED, "'tiers.tiledResources' is 0");
++        NRI_RETURN_ON_FAILURE(this, textureDesc.type == TextureType::TEXTURE_2D || (textureDesc.type == TextureType::TEXTURE_3D && tier >= 3), Result::UNSUPPORTED, "'TILED' textures must be 'TEXTURE_2D' ('TEXTURE_3D' requires 'tiers.tiledResources >= 3')");
++        NRI_RETURN_ON_FAILURE(this, textureDesc.layerNum <= 1 && textureDesc.sampleNum <= 1, Result::INVALID_ARGUMENT, "'TILED' textures must have 'layerNum = 1' and 'sampleNum = 1'");
++        NRI_RETURN_ON_FAILURE(this, !formatProps.isDepth && !formatProps.isStencil, Result::INVALID_ARGUMENT, "'TILED' textures must have a color format");
++        NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & untiledBits), Result::INVALID_ARGUMENT, "'TILED' textures can't have host transfer or video usage");
++        NRI_RETURN_ON_FAILURE(this, textureDesc.type != TextureType::TEXTURE_3D || !(textureDesc.usage & attachmentBits), Result::INVALID_ARGUMENT, "'TILED' 3D textures can't have attachment usage");
++        NRI_RETURN_ON_FAILURE(this, GetFormatSupport(textureDesc.format) & FormatSupportBits::TILED, Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::TILED'");
++    }
++
+     Texture* textureImpl = nullptr;
+     Result result = m_iCoreImpl.CreateTexture(m_Impl, textureDesc, textureImpl);
+ 
++    // Tiled textures are usable without memory
+     texture = nullptr;
+     if (result == Result::SUCCESS)
+-        result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, false);
++        result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, isTiled);
+ 
+     return result;
+ }
+@@ -1070,6 +1097,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
+     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
+     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
+     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
++    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::TILED), Result::INVALID_ARGUMENT, "'TILED' buffers must be created with 'CreateBuffer'");
+ 
+     Buffer* bufferImpl = nullptr;
+     Result result = m_iCoreImpl.CreateCommittedBuffer(m_Impl, memoryLocation, priority, bufferDesc, bufferImpl);
+@@ -1085,6 +1113,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
+ 
+ NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
+     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || GetDesc().features.sharedResources, Result::UNSUPPORTED, "'shared' resources are not supported by the device");
++    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::TILED), Result::INVALID_ARGUMENT, "'TILED' textures must be created with 'CreateTexture'");
+     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
+     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
+     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
+@@ -1199,6 +1228,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedAccelerationStructure(MemoryLocation
+ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
+     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
+     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
++    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::TILED), Result::INVALID_ARGUMENT, "'TILED' buffers must be created with 'CreateBuffer'");
+ 
+     if (memory) {
+         MemoryVal& memoryVal = *(MemoryVal*)memory;
+@@ -1240,6 +1270,7 @@ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset,
+ 
+ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
+     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared, Result::INVALID_ARGUMENT, "'shared' textures must be created with 'CreateCommittedTexture'");
++    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::TILED), Result::INVALID_ARGUMENT, "'TILED' textures must be created with 'CreateTexture'");
+     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
+     NRI_RETURN_ON_FAILURE(this, textureDesc.format > Format::UNKNOWN && textureDesc.format < Format::MAX_NUM, Result::INVALID_ARGUMENT, "'format' is invalid");
+     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
+@@ -2133,6 +2164,7 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
+         MemoryVal& memoryVal = *(MemoryVal*)bindBufferMemoryDesc.memory;
+         BufferVal& bufferVal = *(BufferVal*)bindBufferMemoryDesc.buffer;
+ 
++        NRI_RETURN_ON_FAILURE(this, !(bufferVal.GetDesc().usage & BufferUsageBits::TILED), Result::INVALID_ARGUMENT, "'[%u].buffer' is tiled (see 'QueueBindTiles')", i);
+         NRI_RETURN_ON_FAILURE(this, !bufferVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'[%u].buffer' is already bound to memory", i);
+ 
+         BindBufferMemoryDesc& bindBufferMemoryDescImpl = bindBufferMemoryDescsImpl[i];
+@@ -2177,6 +2209,7 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
+         MemoryVal& memoryVal = *(MemoryVal*)bindTextureMemoryDesc.memory;
+         TextureVal& textureVal = *(TextureVal*)bindTextureMemoryDesc.texture;
+ 
++        NRI_RETURN_ON_FAILURE(this, !(textureVal.GetDesc().usage & TextureUsageBits::TILED), Result::INVALID_ARGUMENT, "'[%u].texture' is tiled (see 'QueueBindTiles')", i);
+         NRI_RETURN_ON_FAILURE(this, !textureVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'[%u].texture' is already bound to memory", i);
+ 
+         BindTextureMemoryDesc& bindTextureMemoryDescImpl = bindTextureMemoryDescsImpl[i];
+diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
+index 6ded75fb..febf8cbe 100644
+--- a/Source/Validation/ImplVal.cpp
++++ b/Source/Validation/ImplVal.cpp
+@@ -1578,6 +1578,34 @@ Result DeviceVal::FillFunctionTable(SplitBarrierInterface& table) const {
+ 
+ #pragma endregion
+ 
++//============================================================================================================================================================================================
++#pragma region[  Tiling  ]
++
++static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
++    const TextureVal& textureVal = (TextureVal&)texture;
++
++    textureTilingDesc = {};
++    NRI_RETURN_ON_FAILURE(&textureVal.GetDevice(), textureVal.GetDesc().usage & TextureUsageBits::TILED, ReturnVoid(), "'texture' is not 'TILED'");
++
++    textureVal.GetTilingInterfaceImpl().GetTextureTiling(*textureVal.GetImpl(), textureTilingDesc);
++}
++
++static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
++    return ((QueueVal&)queue).BindTiles(bindTilesDesc);
++}
++
++Result DeviceVal::FillFunctionTable(TilingInterface& table) const {
++    if (!m_IsExtSupported.tiling)
++        return Result::UNSUPPORTED;
++
++    table.GetTextureTiling = ::GetTextureTiling;
++    table.QueueBindTiles = ::QueueBindTiles;
++
++    return Result::SUCCESS;
++}
++
++#pragma endregion
++
+ //============================================================================================================================================================================================
+ #pragma region[  RayTracing  ]
+ 
+diff --git a/Source/Validation/QueueVal.h b/Source/Validation/QueueVal.h
+index cd96920d..39eee128 100644
+--- a/Source/Validation/QueueVal.h
++++ b/Source/Validation/QueueVal.h
+@@ -31,6 +31,7 @@ struct QueueVal final : public ObjectVal {
+     void Annotation(const char* name, uint32_t bgra);
+     void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
+     Result Submit(const QueueSubmitDesc& queueSubmitDesc);
++    Result BindTiles(const BindTilesDesc& bindTilesDesc);
+     Result WaitIdle();
+ 
+ private:
+diff --git a/Source/Validation/QueueVal.hpp b/Source/Validation/QueueVal.hpp
+index dd2983b8..97e887f8 100644
+--- a/Source/Validation/QueueVal.hpp
++++ b/Source/Validation/QueueVal.hpp
+@@ -48,6 +48,101 @@ NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+     return GetCoreInterfaceImpl().QueueSubmit(*GetImpl(), queueSubmitDescImpl);
+ }
+ 
++NRI_INLINE Result QueueVal::BindTiles(const BindTilesDesc& bindTilesDesc) {
++    NRI_RETURN_ON_FAILURE(&m_Device, m_QueueType == QueueType::GRAPHICS || m_QueueType == QueueType::COMPUTE || m_QueueType == QueueType::COPY, Result::INVALID_ARGUMENT, "'QueueBindTiles' is not allowed on video queues");
++
++    const DeviceDesc& deviceDesc = m_Device.GetDesc();
++    auto bindTilesDescImpl = bindTilesDesc;
++
++    Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindTilesDesc.waitFenceNum);
++    for (uint32_t i = 0; i < bindTilesDesc.waitFenceNum; i++) {
++        waitFences[i] = bindTilesDesc.waitFences[i];
++        waitFences[i].fence = NRI_GET_IMPL(Fence, waitFences[i].fence);
++    }
++    bindTilesDescImpl.waitFences = waitFences;
++
++    Scratch<BufferTileBindingDesc> buffers = NRI_ALLOCATE_SCRATCH(m_Device, BufferTileBindingDesc, bindTilesDesc.bufferNum);
++    for (uint32_t i = 0; i < bindTilesDesc.bufferNum; i++) {
++        const BufferTileBindingDesc& bufferTileBindingDesc = bindTilesDesc.buffers[i];
++        NRI_RETURN_ON_FAILURE(&m_Device, bufferTileBindingDesc.buffer, Result::INVALID_ARGUMENT, "'buffers[%u].buffer' is NULL", i);
++
++        const BufferDesc& bufferDesc = ((BufferVal*)bufferTileBindingDesc.buffer)->GetDesc();
++        const uint64_t end = bufferTileBindingDesc.offset + bufferTileBindingDesc.size;
++        const uint64_t tileNum = (bufferTileBindingDesc.size + TILE_SIZE - 1) / TILE_SIZE;
++        const MemoryVal* memoryVal = (MemoryVal*)bufferTileBindingDesc.memory;
++
++        NRI_RETURN_ON_FAILURE(&m_Device, bufferDesc.usage & BufferUsageBits::TILED, Result::INVALID_ARGUMENT, "'buffers[%u].buffer' is not 'TILED'", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, bufferTileBindingDesc.size != 0 && end <= bufferDesc.size, Result::INVALID_ARGUMENT, "'buffers[%u]' is out of bounds", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, bufferTileBindingDesc.offset % TILE_SIZE == 0 && (bufferTileBindingDesc.size % TILE_SIZE == 0 || end == bufferDesc.size), Result::INVALID_ARGUMENT,
++            "'buffers[%u].offset' and 'size' must be multiples of 'TILE_SIZE'", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || bufferTileBindingDesc.memoryOffset % TILE_SIZE == 0, Result::INVALID_ARGUMENT, "'buffers[%u].memoryOffset' must be a multiple of 'TILE_SIZE'", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || memoryVal->IsWrapped() || bufferTileBindingDesc.memoryOffset + tileNum * TILE_SIZE <= memoryVal->GetSize(), Result::INVALID_ARGUMENT,
++            "'buffers[%u]' tiles are out of memory bounds", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || memoryVal->IsWrapped() || memoryVal->GetMemoryLocation() == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'buffers[%u].memory' must be in 'DEVICE' memory", i);
++
++        buffers[i] = bufferTileBindingDesc;
++        buffers[i].buffer = NRI_GET_IMPL(Buffer, bufferTileBindingDesc.buffer);
++        buffers[i].memory = NRI_GET_IMPL(Memory, bufferTileBindingDesc.memory);
++    }
++    bindTilesDescImpl.buffers = buffers;
++
++    Scratch<TextureTileBindingDesc> textures = NRI_ALLOCATE_SCRATCH(m_Device, TextureTileBindingDesc, bindTilesDesc.textureNum);
++    for (uint32_t i = 0; i < bindTilesDesc.textureNum; i++) {
++        const TextureTileBindingDesc& textureTileBindingDesc = bindTilesDesc.textures[i];
++        NRI_RETURN_ON_FAILURE(&m_Device, textureTileBindingDesc.texture, Result::INVALID_ARGUMENT, "'textures[%u].texture' is NULL", i);
++
++        const TextureVal& textureVal = *(TextureVal*)textureTileBindingDesc.texture;
++        const TextureDesc& textureDesc = textureVal.GetDesc();
++        const TextureRegionDesc& region = textureTileBindingDesc.region;
++        const MemoryVal* memoryVal = (MemoryVal*)textureTileBindingDesc.memory;
++
++        NRI_RETURN_ON_FAILURE(&m_Device, textureDesc.usage & TextureUsageBits::TILED, Result::INVALID_ARGUMENT, "'textures[%u].texture' is not 'TILED'", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, region.mipOffset < textureDesc.mipNum && region.layerOffset == 0, Result::INVALID_ARGUMENT, "'textures[%u].region' is out of bounds", i);
++
++        TextureTilingDesc textureTilingDesc = {};
++        GetTilingInterfaceImpl().GetTextureTiling(*textureVal.GetImpl(), textureTilingDesc);
++        NRI_RETURN_ON_FAILURE(&m_Device, textureTilingDesc.tileWidth && textureTilingDesc.tileHeight && textureTilingDesc.tileDepth, Result::UNSUPPORTED, "'textures[%u].texture' has no tile shape", i);
++
++        uint64_t tileNum = textureTilingDesc.packedTileNum;
++
++        if (region.mipOffset < textureTilingDesc.standardMipNum) {
++            const Dim_t mipWidth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, region.mipOffset);
++            const Dim_t mipHeight = GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, region.mipOffset);
++            const Dim_t mipDepth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, region.mipOffset);
++            const Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
++            const Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
++            const Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
++
++            NRI_RETURN_ON_FAILURE(&m_Device, region.x + width <= mipWidth && region.y + height <= mipHeight && region.z + depth <= mipDepth, Result::INVALID_ARGUMENT, "'textures[%u].region' is out of bounds", i);
++            NRI_RETURN_ON_FAILURE(&m_Device, region.x % textureTilingDesc.tileWidth == 0 && region.y % textureTilingDesc.tileHeight == 0 && region.z % textureTilingDesc.tileDepth == 0, Result::INVALID_ARGUMENT,
++                "'textures[%u].region' must start at a tile", i);
++            NRI_RETURN_ON_FAILURE(&m_Device, (width % textureTilingDesc.tileWidth == 0 || region.x + width == mipWidth) && (height % textureTilingDesc.tileHeight == 0 || region.y + height == mipHeight) && (depth % textureTilingDesc.tileDepth == 0 || region.z + depth == mipDepth), Result::INVALID_ARGUMENT,
++                "'textures[%u].region' must end at a tile or at the edge of the mip", i);
++
++            tileNum = (uint64_t)((width + textureTilingDesc.tileWidth - 1) / textureTilingDesc.tileWidth) * ((height + textureTilingDesc.tileHeight - 1) / textureTilingDesc.tileHeight) * ((depth + textureTilingDesc.tileDepth - 1) / textureTilingDesc.tileDepth);
++        }
++
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || textureTileBindingDesc.memoryOffset % TILE_SIZE == 0, Result::INVALID_ARGUMENT, "'textures[%u].memoryOffset' must be a multiple of 'TILE_SIZE'", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || memoryVal->IsWrapped() || textureTileBindingDesc.memoryOffset + tileNum * TILE_SIZE <= memoryVal->GetSize(), Result::INVALID_ARGUMENT,
++            "'textures[%u]' tiles are out of memory bounds", i);
++        NRI_RETURN_ON_FAILURE(&m_Device, !memoryVal || memoryVal->IsWrapped() || memoryVal->GetMemoryLocation() == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'textures[%u].memory' must be in 'DEVICE' memory", i);
++
++        textures[i] = textureTileBindingDesc;
++        textures[i].texture = NRI_GET_IMPL(Texture, textureTileBindingDesc.texture);
++        textures[i].memory = NRI_GET_IMPL(Memory, textureTileBindingDesc.memory);
++    }
++    bindTilesDescImpl.textures = textures;
++
++    Scratch<FenceSubmitDesc> signalFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindTilesDesc.signalFenceNum);
++    for (uint32_t i = 0; i < bindTilesDesc.signalFenceNum; i++) {
++        signalFences[i] = bindTilesDesc.signalFences[i];
++        signalFences[i].fence = NRI_GET_IMPL(Fence, signalFences[i].fence);
++    }
++    bindTilesDescImpl.signalFences = signalFences;
++
++    return GetTilingInterfaceImpl().QueueBindTiles(*GetImpl(), bindTilesDescImpl);
++}
++
+ NRI_INLINE Result QueueVal::WaitIdle() {
+     return GetCoreInterfaceImpl().QueueWaitIdle(GetImpl());
+ }
+diff --git a/Source/Validation/SharedVal.h b/Source/Validation/SharedVal.h
+index 2fcb8791..b4c801e4 100644
+--- a/Source/Validation/SharedVal.h
++++ b/Source/Validation/SharedVal.h
+@@ -99,6 +99,10 @@ struct ObjectVal : public DebugNameBaseVal {
+         return m_Device.GetSplitBarrierInterfaceImpl();
+     }
+ 
++    inline const TilingInterface& GetTilingInterfaceImpl() const {
++        return m_Device.GetTilingInterfaceImpl();
++    }
++
+     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
+         return m_Device.GetRayTracingInterfaceImpl();
+     }

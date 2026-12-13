@@ -621,6 +621,7 @@ Acquired once per device on first use. `device.TryX` is null when the backend la
 |---|---|---|---|
 | `RayTracing`, `MeshShader`, `DescriptorHeap`, `Streamer`, `SwapChain`, `LowLatency`, `Upscaler`, `Imgui`, `Video` | yes | per device | per device |
 | `SplitBarrier` | yes | `synchronization2` (and `events` on portability devices) | yes |
+| `Tiling` | yes | `tiers.tiledResources != 0` | `tiers.tiledResources != 0` |
 | `WrapperVK` | no | yes | no |
 | `WrapperD3D12` | no | no | yes |
 
@@ -966,6 +967,28 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   (`vkCmdSetEvent2`, then `vkCmdWaitEvents2` and a reset); on `COPY` queues the whole barrier at `End`.
   A hint: on an RTX 4070 SUPER (NRI main 9880826b + 0057) no placement was faster than a whole barrier
   before the consumer (`SplitBarrierTests`); measure your own frame.
+
+### Tiling
+
+- Tiled resources (D3D12 reserved, Vulkan sparse): `device.CreateBuffer` / `CreateTexture` with
+  `BufferUsageBits.TILED` / `TextureUsageBits.TILED`, never bound to memory as a whole.
+  `device.Tiling.BindTiles(queue, buffers, textures, waits, signals)` binds tiles of
+  `NriApi.TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory, on a queue,
+  after the waits and before the signals; work that uses the tiles waits on a signalled fence
+  (Vulkan does not order sparse binding with later submissions by itself). No heap allocation.
+- Textures: `TEXTURE_2D` (`TEXTURE_3D` at `tiers.tiledResources >= 3`, no attachment usage), one
+  layer, one sample, a format with `FormatSupportBits.TILED`. Tiled buffers have a device address
+  but are no acceleration-structure or micromap storage. `GetTextureTiling(texture)` gives the tile shape in texels and the mips: below
+  `standardMipNum` a mip binds by tile-aligned regions (a region may end at the mip's edge), the
+  rest are packed into `packedTileNum` tiles bound together by naming any packed mip.
+- Memory for tiles: `AllocateMemory` with the `type` of the tiled resource's `GetMemoryDesc(DEVICE)`
+  (its `size` is the whole resource's). One `NriMemory` holds tiles of many resources;
+  `tiers.memory` 0 keeps buffers, attachments and other textures apart. Freeing memory that tiles
+  are bound to is undefined (not tracked).
+- Unbound tiles: undefined reads at tier 1; reads return 0 at tier 2. RTX 4070 SUPER: tier 3 on both
+  APIs, 128 x 128 tiles for RGBA8. NVIDIA's Vulkan driver does not show a write through one tiled
+  buffer through another bound to the same memory later in the same command buffer; across
+  submissions it does (`TilingTests`).
 
 ### MeshShader, DescriptorHeap, Imgui
 

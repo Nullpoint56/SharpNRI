@@ -181,6 +181,7 @@ dedicated allocations, so they need a capability check first.
 | 0056 `nriSetD3D12AgilitySdkPath`: the Agility SDK for the process before an application's own enumeration | proposal | patched on `next` 2026-12-07 with 0055; filed 2026-12-07 as [PR #341](https://github.com/NVIDIA-RTX/NRI/pull/341) (on #338's branch), Codex: no findings; section below |
 | 0057 `SplitBarrierInterface`: split barriers (D3D12 `SYNC_SPLIT`, Vulkan events) | proposal | patched on `next` 2026-12-07 (requested downstream); never discussed upstream (no issue, PR or commit); not filed; no gain measured: synthetic here (both APIs) and a real frame downstream (Sponza, D3D12, 11 splits per frame, 964-966 vs 964-965 frames per 5 s), RTX 4070 SUPER; section below |
 | 0058 D3D12, D3D11: integer render targets cleared with the clear value's bits read as floats (0 instead of the integers) | bug | patched on `next` 2026-12-12 (reported downstream); filed 2026-12-12 as [PR #342](https://github.com/NVIDIA-RTX/NRI/pull/342) from the fork (`d3d-integer-render-target-clears`, d06af154 on main b42df217), Codex: no findings; measured on main 9880826b, section below |
+| 0059 `TilingInterface`: tiled resources (D3D12 reserved, Vulkan sparse) | proposal (the maintainer's own request) | patched on `next` 2026-12-13 (requested downstream for streaming); answers #26, open since 2024-01, in the shape the maintainer reviewed there (draft PR #28 by another contributor, D3D12 only, closed unmerged 2026-02); not filed; section below |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1222,3 +1223,18 @@ warning does not reach NRI's callback, so not measured). Not fixable within the 
 2^24 stay inexact (D3D takes floats). WGPU's `BeginRendering` (`CommandBufferWGPU.hpp:1373`) passes
 `color.f` for every format too (its `ClearAttachments` already chooses); not touched (WGPU is not built
 here), named in the PR. Measurements: `docs/agents/oddities.md` (Draws, render state and attachments).
+
+## 0059 — `TilingInterface` (tiled resources)
+
+Drafted 2026-12-13 against main 9880826b; not filed. The maintainer's own request: #26 ("Sparse
+resources", opened 2024-01-23 by another contributor) is open, and his review of the draft interface
+there (2024-01-30) set the shape 0059 follows: tiles bound from `Memory` (no pool object), sparse
+usage bits on `TextureUsageBits` / `BufferUsageBits`, the subresource made explicit, tile bindings of
+many resources grouped into one queue call; he wanted it as an extension first, expecting it to move
+into core, and later called binding one resource's tiles from several memories "very useful". The
+draft PR #28 (D3D12 only, no Vulkan) was closed unmerged by its author on 2026-02-19. Owner's call
+(2026-12-13): no comment on #26 first, deliver it in his shape. Left out, for a follow-up: texture
+arrays (D3D12 tier 4), multisampled and depth-stencil tiled textures, sampler feedback, D3D11 (its tile
+pools), Metal and WGPU. Points he may reshape: core versus extension, the names (`TILED`, `Tiling`),
+regions in texels (his draft) against tiles, `TILE_SIZE` as a constant, the Vulkan tier mapping.
+Measurements: `docs/agents/oddities.md` (Memory and resources).

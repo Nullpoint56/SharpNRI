@@ -41,4 +41,6 @@ public enum FormatSupportBits : uint
     STORAGE_WRITE_WITHOUT_FORMAT = (1U << (15)),
     /// <summary>Host (generally supported for non-depth/stencil formats with "TEXTURE" bit support) synchronous host copies are supported</summary>
     HOST_COPY = (1U << (16)),
+    /// <summary>Tiled resources tiled 2D texture ("TextureUsageBits::TILED", see "NRITiling.h")</summary>
+    TILED = (1U << (17)),
 }
