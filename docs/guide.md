@@ -986,9 +986,13 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   `tiers.memory` 0 keeps buffers, attachments and other textures apart. Freeing memory that tiles
   are bound to is undefined (not tracked).
 - Unbound tiles: undefined reads at tier 1; reads return 0 at tier 2. RTX 4070 SUPER: tier 3 on both
-  APIs, 128 x 128 tiles for RGBA8. NVIDIA's Vulkan driver does not show a write through one tiled
-  buffer through another bound to the same memory later in the same command buffer; across
-  submissions it does (`TilingTests`).
+  APIs, 128 x 128 tiles for RGBA8.
+- Aliasing: tiles of several resources (or several tiles of one) may be bound to the same memory.
+  NVIDIA's Vulkan driver (621.14) returns stale data through one alias after a write through another
+  in the same command buffer, barriers notwithstanding, against the spec; across submissions it is
+  correct, as is D3D12. On Vulkan, write through one alias and read through another in different
+  submissions. `BindTiles` itself is fine on `COMPUTE` / `COPY` queues where
+  `features.bindTilesOnCompute` / `bindTilesOnCopy` (both on the RTX 4070 SUPER, both APIs).
 
 ### MeshShader, DescriptorHeap, Imgui
 

@@ -64,10 +64,10 @@ public partial struct DeviceDesc
     [NativeTypeName("__AnonymousRecord_NRIDescs_L2306_C5")]
     public _features_e__Struct features;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2390_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2394_C5")]
     public _shaderFeatures_e__Struct shaderFeatures;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2438_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2442_C5")]
     public _videoFeatures_e__Struct videoFeatures;
 
     public partial struct _viewport_e__Struct
@@ -673,6 +673,12 @@ public partial struct DeviceDesc
         public byte sharedFences;
 
         [NativeTypeName("bool")]
+        public byte bindTilesOnCompute;
+
+        [NativeTypeName("bool")]
+        public byte bindTilesOnCopy;
+
+        [NativeTypeName("bool")]
         public byte textureCompressionBC;
 
         [NativeTypeName("bool")]
@@ -906,10 +912,10 @@ public partial struct DeviceDesc
 
     public partial struct _videoFeatures_e__Struct
     {
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2439_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2443_C9")]
         public _decode_e__Struct decode;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2445_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2449_C9")]
         public _encode_e__Struct encode;
 
         public partial struct _decode_e__Struct

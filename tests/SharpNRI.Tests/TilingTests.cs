@@ -4,6 +4,7 @@
 // tiles (Vulkan does not order sparse binding with later submissions by itself).
 
 using SharpNRI.Native;
+using SharpNRI.Testing;
 using Xunit;
 using static SharpNRI.Tests.GpuWork;
 
@@ -24,9 +25,62 @@ public sealed class TilingTests
 
         var tier = device.Desc.tiers.tiledResources;
         var rgba8 = device.GetFormatSupport(Format.RGBA8_UNORM);
-        Record($"{backend}: tiers.tiledResources = {tier}, RGBA8_UNORM {rgba8}");
+        var features = device.Desc.features;
+        Record($"{backend}: tiers.tiledResources = {tier}, bindTilesOnCompute {features.bindTilesOnCompute}, bindTilesOnCopy {features.bindTilesOnCopy}, RGBA8_UNORM {rgba8}");
         Assert.Equal(tier != 0, device.TryTiling is not null);
         Assert.Equal(tier != 0, (rgba8 & FormatSupportBits.TILED) != 0);
+        Assert.True(tier != 0 || (features.bindTilesOnCompute == 0 && features.bindTilesOnCopy == 0), $"{backend}: queue features without a tier");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    public static TheoryData<Backend, QueueType> GpuBackendsAndBindingQueues
+    {
+        get
+        {
+            var data = new TheoryData<Backend, QueueType>();
+            foreach (var api in NriTestDevice.GpuBackends)
+                foreach (var queueType in new[] { QueueType.COMPUTE, QueueType.COPY })
+                    data.Add(new Backend(api), queueType);
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// Tiles bound on a COMPUTE or COPY queue (where <c>features.bindTilesOnCompute</c> /
+    /// <c>bindTilesOnCopy</c> says so) are used on the GRAPHICS queue after its fence: a buffer tile
+    /// written and read back there holds the bytes.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(GpuBackendsAndBindingQueues))]
+    public void Tiles_bound_on_a_compute_or_copy_queue_serve_the_graphics_queue(Backend backend, QueueType queueType)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages, b => b.QueueFamilies = [new NriQueueFamily(QueueType.GRAPHICS), new NriQueueFamily(QueueType.COMPUTE), new NriQueueFamily(QueueType.COPY)]);
+        var tiling = RequireTiling(device, 1);
+        var supported = queueType == QueueType.COMPUTE ? device.Desc.features.bindTilesOnCompute : device.Desc.features.bindTilesOnCopy;
+        Assert.SkipWhen(supported == 0, $"{backend}: features.bindTilesOn{(queueType == QueueType.COMPUTE ? "Compute" : "Copy")} = 0");
+        Assert.SkipWhen(device.Desc.adapterDesc.queueNum[(int)queueType] == 0, $"{backend}: adapterDesc.queueNum[{queueType}] = 0");
+
+        using var buffer = device.CreateBuffer(new BufferDesc { size = Tile, usage = BufferUsageBits.TILED });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
+        var pattern = Pattern(17, (int)Tile);
+        pattern.CopyTo(upload.Map());
+        upload.Unmap();
+
+        using var fence = device.CreateFence();
+        tiling.BindTiles(device.GetQueue(queueType), [new NriBufferTileBinding(buffer, 0, Tile, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        SubmitAfter(device, fence, 1, cmd =>
+        {
+            cmd.CopyBuffer(buffer, 0, upload, 0, Tile);
+            cmd.Barrier(new NriBufferBarrier(buffer, CopyDestination, CopySource));
+            cmd.CopyBuffer(readback, 0, buffer, 0, Tile);
+        });
+
+        Assert.True(readback.Map().SequenceEqual(pattern), $"{backend}: the tile bound on the {queueType} queue does not hold the bytes");
+        readback.Unmap();
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -56,9 +110,9 @@ public sealed class TilingTests
         var queue = device.GetQueue(QueueType.GRAPHICS);
         using var fence = device.CreateFence();
         tiling.BindTiles(queue, [new NriBufferTileBinding(a, Tile, Tile, memory, Tile), new NriBufferTileBinding(b, 3 * Tile, Tile, memory, Tile)], [], signals: [new NriFenceSubmit(fence, 1)]);
-        // Two submissions: NVIDIA's Vulkan driver (621.14) does not make a write through one sparse buffer
-        // visible through an aliased one later in the same command buffer, even after a global barrier
-        // over all stages (oddities: Memory and resources); D3D12 does
+        // Two submissions: NVIDIA's Vulkan driver (621.14) returns stale data through one sparse alias after a
+        // write through another in the same command buffer, despite the barriers the spec asks for
+        // (oddities: Memory and resources); D3D12 and two submissions are correct
         SubmitAfter(device, fence, 1, cmd => cmd.CopyBuffer(a, Tile, upload, 0, Tile));
         SubmitAfter(device, fence, 2, cmd => cmd.CopyBuffer(readback, 0, b, 3 * Tile, Tile));
 

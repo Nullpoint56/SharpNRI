@@ -350,12 +350,21 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   once bound (`TilingTests`); NRI validation, the D3D12 debug layer and the Khronos layer silent.
   Lavapipe (WSL, 2026-12-14): tier 1 (no `residencyNonResidentStrict`) and no packed mips at all (all
   10 mips standard), which Vulkan allows: code must not assume a mip tail.
-  `BindTiles` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan aliasing within a command
-  buffer:** two tiled buffers with a tile bound to the same memory tile: a copy into the first, a global
-  barrier (copy write to copy read, also with all stages), a copy from the second reads zeros; in two
-  submissions ordered by a fence it reads the bytes, and D3D12 reads them in one command list. A
-  driver behaviour (NRI's barrier is a plain `VkMemoryBarrier2`), not patched; caller's rule: on Vulkan,
-  alias tiles of different resources across submissions.
+  `BindTiles` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan: aliased sparse memory
+  reads stale within a command buffer (driver defect, not patched).** The spec ("Sparse Memory
+  Aliasing"): with `sparseResidencyAliased` and every resource created `SPARSE_ALIASED`, buffers only,
+  "reading physical memory from multiple aliased locations will return the same value", given "memory
+  dependencies ... to separate writes to one alias from reads or writes to another alias". Measured
+  (driver 621.14, 2026-12-14; a temporary probe, all with the Khronos layer silent): memory holding
+  pattern 1, then in one command buffer a copy of pattern 2 through alias A, a global barrier (copy write
+  to copy read; also all stages; also buffer barriers on both), a copy through alias B: B returns all
+  65,536 bytes of pattern 1. The same with A and B two tiles of one buffer, with an empty submission
+  first, and in the reverse direction; the write and read through one alias are fine, two ordinary placed
+  buffers at the same memory offset are fine (so it is sparse-specific), across two submissions ordered by
+  a fence B returns pattern 2, and D3D12 on the same GPU returns it in one command list. NRI's barrier
+  is a plain `VkMemoryBarrier2`. Caller's rule on NVIDIA Vulkan: write through one alias and read
+  through another (another resource, or another tile of the same one) only across submissions.
+  Reportable to NVIDIA (third-party reports are the owner's call, deferred like the AV1 one).
 
 ## Barriers
 

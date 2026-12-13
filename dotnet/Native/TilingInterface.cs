@@ -6,7 +6,7 @@ public unsafe partial struct TilingInterface
     [NativeTypeName("void (*)(const Texture &, TextureTilingDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Texture*, TextureTilingDesc*, void> GetTextureTiling;
 
-    /// <summary>Ordered with other work on the queue, as "QueueSubmit"; not on video queues (VK: requires a queue family with "VK_QUEUE_SPARSE_BINDING_BIT", otherwise "UNSUPPORTED")</summary>
+    /// <summary>Ordered with other work on the queue, as "QueueSubmit": "GRAPHICS" queues, "COMPUTE" and "COPY" queues if "features.bindTilesOnCompute" / "features.bindTilesOnCopy"</summary>
     [NativeTypeName("Result (*)(Queue &, const BindTilesDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Queue*, BindTilesDesc*, Result> QueueBindTiles;
 }

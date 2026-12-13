@@ -11,21 +11,25 @@ extension interface:
 - "QueueBindTiles": buffer ranges and texture regions bound to "Memory" ("memory = NULL" unbinds),
   after wait fences and before signal fences;
 - "tiers.tiledResources": 1 - buffers and 2D textures, 2 - unbound tiles read 0, residency feedback and
-  LOD clamp in shaders, 3 - 3D textures; "FormatSupportBits::TILED" per format.
+  LOD clamp in shaders, 3 - 3D textures; "FormatSupportBits::TILED" per format. "QueueBindTiles" works on
+  "GRAPHICS" queues, on "COMPUTE" / "COPY" queues where "features.bindTilesOnCompute" / "bindTilesOnCopy".
 Backends:
 - D3D12: "CreateReservedResource2" ("CreateReservedResource1" without enhanced barriers), textures in
   "D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE", "UpdateTileMappings" per binding, "GetResourceTiling";
   the tier is D3D12's, capped at 3 (4 adds texture arrays, not supported here yet).
 - VK: sparse binding, residency and aliased create flags, "vkQueueBindSparse" with timeline semaphores,
   "vkGetImageSparseMemoryRequirements2" (read once at creation; a format needing metadata is "UNSUPPORTED");
-  tier 1 requires the standard 2D block shape, so tiles match D3D12's, and sparse buffer blocks dividing
-  "TILE_SIZE"; tiled 3D textures are not "2D_ARRAY_COMPATIBLE" (not allowed with sparse binding);
-  "QueueBindTiles" on a family without "VK_QUEUE_SPARSE_BINDING_BIT" returns "UNSUPPORTED".
+  tier 1 requires the standard 2D block shape, so tiles match D3D12's, sparse binding on the graphics
+  family and sparse buffer blocks dividing "TILE_SIZE" (a wrapped device with unknown features gets tier
+  0); the queue features follow each family's "VK_QUEUE_SPARSE_BINDING_BIT", recorded once per device;
+  tiled 3D textures are not "2D_ARRAY_COMPATIBLE" (not allowed with sparse binding); "QueueBindTiles"
+  on a family without "VK_QUEUE_SPARSE_BINDING_BIT" returns "UNSUPPORTED".
 - NONE: stubs. D3D11, WGPU and Metal: "UNSUPPORTED" (tier 0).
 - Validation: tiled textures are "TEXTURE_2D" ("TEXTURE_3D" at tier 3, without attachment usage), one
   layer, one sample, a format with "FormatSupportBits::TILED", no host transfer or video usage; tiled
   buffers are not acceleration structure or micromap storage; tiled resources are never bound or created
-  in memory as a whole; bindings are tile-aligned, in bounds, in "DEVICE" memory, not on video queues.
+  in memory as a whole; bindings are tile-aligned, in bounds, in "DEVICE" memory, on a
+  queue the features allow.
 
 Measured on NRI main 9880826b (RTX 4070 SUPER, driver 621.14, 2026-12-14): tier 3 on D3D12 and VK; a
 512 x 512 RGBA8 texture with 10 mips has 128 x 128 tiles, 3 standard mips and 7 packed into one tile on
@@ -47,7 +51,7 @@ index b568824c..2b6573ac 100644
      "Include/Extensions/NRIWrapperD3D11.h"
 diff --git a/Include/Extensions/NRITiling.h b/Include/Extensions/NRITiling.h
 new file mode 100644
-index 00000000..53a7310a
+index 00000000..7abd8719
 --- /dev/null
 +++ b/Include/Extensions/NRITiling.h
 @@ -0,0 +1,69 @@
@@ -115,13 +119,13 @@ index 00000000..53a7310a
 +NriStruct(TilingInterface) {
 +    void        (NRI_CALL *GetTextureTiling)    (const NriRef(Texture) texture, NriOut NriRef(TextureTilingDesc) textureTilingDesc);
 +
-+    // Ordered with other work on the queue, as "QueueSubmit"; not on video queues (VK: requires a queue family with "VK_QUEUE_SPARSE_BINDING_BIT", otherwise "UNSUPPORTED")
++    // Ordered with other work on the queue, as "QueueSubmit": "GRAPHICS" queues, "COMPUTE" and "COPY" queues if "features.bindTilesOnCompute" / "features.bindTilesOnCopy"
 +    Nri(Result) (NRI_CALL *QueueBindTiles)      (NriRef(Queue) queue, const NriRef(BindTilesDesc) bindTilesDesc);
 +};
 +
 +NriNamespaceEnd
 diff --git a/Include/NRIDescs.h b/Include/NRIDescs.h
-index bdd63fb6..e83817dd 100644
+index bdd63fb6..144df924 100644
 --- a/Include/NRIDescs.h
 +++ b/Include/NRIDescs.h
 @@ -417,7 +417,10 @@ NriBits(FormatSupportBits, uint32_t,
@@ -169,6 +173,17 @@ index bdd63fb6..e83817dd 100644
      } tiers;
  
      // Features
+@@ -2310,6 +2321,10 @@ NriStruct(DeviceDesc) {
+         bool sharedResources;                                     // see "BufferDesc::shared" and "TextureDesc::shared"
+         bool sharedFences;                                        // see "FenceDesc::shared"
+ 
++        // Tiled resources ("QueueBindTiles" on "GRAPHICS" queues requires "tiers.tiledResources != 0")
++        bool bindTilesOnCompute;                                  // "QueueBindTiles" on "COMPUTE" queues
++        bool bindTilesOnCopy;                                     // "QueueBindTiles" on "COPY" queues
++
+         // Texture compression
+         bool textureCompressionBC;                                // all "BC" texture formats are supported
+         bool textureCompressionETC2;                              // all "ETC2" texture formats are supported
 diff --git a/README.md b/README.md
 index e6dd2e40..a5bd6dfd 100644
 --- a/README.md
@@ -237,18 +252,20 @@ index 5ee6117e..aff04b79 100644
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index 99358a59..00ba6b33 100644
+index 99358a59..e6d244c8 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
-@@ -1202,6 +1202,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
+@@ -1202,6 +1202,9 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
      m_Desc.tiers.rayTracing = (uint8_t)std::max(options5.RaytracingTier - D3D12_RAYTRACING_TIER_1_0 + 1, 0);
      m_Desc.tiers.shadingRate = (uint8_t)options6.VariableShadingRateTier;
      m_Desc.tiers.memory = options.ResourceHeapTier == D3D12_RESOURCE_HEAP_TIER_2 ? 1 : 0;
 +    m_Desc.tiers.tiledResources = (uint8_t)std::min((uint32_t)options.TiledResourcesTier, 3u); // 4 needs texture arrays
++    m_Desc.features.bindTilesOnCompute = m_Desc.tiers.tiledResources != 0;
++    m_Desc.features.bindTilesOnCopy = m_Desc.tiers.tiledResources != 0;
  
      if (m_Desc.tiers.rayTracing && m_Desc.shaderModel >= NriShaderModel(6, 9)) {
          m_Desc.tiers.shaderExecutionReordering = 1;
-@@ -1538,7 +1539,7 @@ void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_D
+@@ -1538,7 +1541,7 @@ void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_D
      desc.Flags = GetBufferFlags(bufferDesc.usage);
  
  #if NRI_ENABLE_AGILITY_SDK_SUPPORT
@@ -257,7 +274,7 @@ index 99358a59..00ba6b33 100644
          desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
  
          // Tight buffer alignment may be smaller than AS and micromap address requirements
-@@ -1569,6 +1570,13 @@ void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE
+@@ -1569,6 +1572,13 @@ void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE
      if (textureDesc.sharingMode == SharingMode::SIMULTANEOUS)
          desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
  
@@ -271,7 +288,7 @@ index 99358a59..00ba6b33 100644
      // https://github.com/microsoft/DirectX-Specs/blob/master/d3d/D3D12TightPlacedResourceAlignment.md
  #if NRI_ENABLE_AGILITY_SDK_SUPPORT
      if (m_TightAlignmentTier > 1)
-@@ -1592,7 +1600,7 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
+@@ -1592,7 +1602,7 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
              heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
          else if (isRTorDS) {
              heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
@@ -280,7 +297,7 @@ index 99358a59..00ba6b33 100644
          } else
              heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
      }
-@@ -2389,6 +2397,9 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const
+@@ -2389,6 +2399,9 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const
          if (supportBits & FormatSupportBits::STORAGE_BUFFER)
              UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
  
@@ -578,10 +595,21 @@ index 71c45fa4..3372cf40 100644
  }
  
 diff --git a/Source/VK/DeviceVK.h b/Source/VK/DeviceVK.h
-index 7dd224ce..65507500 100644
+index 7dd224ce..e3bfd4a6 100644
 --- a/Source/VK/DeviceVK.h
 +++ b/Source/VK/DeviceVK.h
-@@ -260,6 +260,7 @@ struct DeviceVK final : public DeviceBase {
+@@ -160,6 +160,10 @@ struct DeviceVK final : public DeviceBase {
+         return m_Instance;
+     }
+ 
++    inline bool IsSparseBindingFamily(uint32_t familyIndex) const {
++        return familyIndex < 64 && ((m_SparseBindingFamilyMask >> familyIndex) & 1) != 0;
++    }
++
+     inline VkTimeDomainKHR GetCalibratedTimestampCPUTimeDomain() const {
+         return m_CalibratedTimestampCPUTimeDomain;
+     }
+@@ -260,6 +264,7 @@ struct DeviceVK final : public DeviceBase {
      Result FillFunctionTable(LowLatencyInterface& table) const override;
      Result FillFunctionTable(MeshShaderInterface& table) const override;
      Result FillFunctionTable(SplitBarrierInterface& table) const override;
@@ -589,18 +617,39 @@ index 7dd224ce..65507500 100644
      Result FillFunctionTable(RayTracingInterface& table) const override;
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
+@@ -321,6 +326,7 @@ private:
+     VkPhysicalDevice m_PhysicalDevice = nullptr;
+     std::array<uint32_t, (size_t)QueueType::MAX_NUM> m_ActiveQueueFamilyIndices = {};
+     std::array<VkVideoCodecOperationFlagsKHR, (size_t)QueueType::MAX_NUM> m_VideoCodecOperations = {};
++    uint64_t m_SparseBindingFamilyMask = 0; // families with "VK_QUEUE_SPARSE_BINDING_BIT"
+     std::array<Vector<QueueVK*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
+     Vector<RenderPassCacheEntry> m_RenderPasses;
+     Vector<FramebufferCacheEntry> m_Framebuffers;
 diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
-index 0376042a..b0093cac 100644
+index 0376042a..60f770a4 100644
 --- a/Source/VK/DeviceVK.hpp
 +++ b/Source/VK/DeviceVK.hpp
-@@ -1625,6 +1625,32 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+@@ -843,6 +843,12 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+ 
+     m_VK.GetPhysicalDeviceQueueFamilyProperties2(m_PhysicalDevice, &familyNum, familyProps2);
+ 
++    // "QueueBindTiles" needs sparse binding
++    for (uint32_t i = 0; i < familyNum && i < 64; i++) {
++        if (familyProps2[i].queueFamilyProperties.queueFlags & VK_QUEUE_SPARSE_BINDING_BIT)
++            m_SparseBindingFamilyMask |= 1ull << i;
++    }
++
+     // Queue family indices
+     std::array<uint32_t, (size_t)QueueType::MAX_NUM> queueFamilyIndices = {};
+     queueFamilyIndices.fill(INVALID_FAMILY_INDEX);
+@@ -1625,6 +1631,35 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
          m_Desc.tiers.resourceBinding = features12.descriptorBindingPartiallyBound ? 2 : 0;
          m_Desc.tiers.memory = 1;
  
 +        // Standard block shapes make tiles match D3D12 tiles (a wrapped device with unknown features may not have enabled sparse features)
 +        const VkPhysicalDeviceSparseProperties& sparseProps = props.properties.sparseProperties;
 +
-+        if (!unknownFeatures && features.features.sparseBinding &&features.features.sparseResidencyBuffer && features.features.sparseResidencyImage2D && features.features.sparseResidencyAliased && sparseProps.residencyStandard2DBlockShape)
++        if (!unknownFeatures && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::GRAPHICS]) && features.features.sparseBinding && features.features.sparseResidencyBuffer && features.features.sparseResidencyImage2D && features.features.sparseResidencyAliased && sparseProps.residencyStandard2DBlockShape)
 +            m_Desc.tiers.tiledResources = 1;
 +        if (m_Desc.tiers.tiledResources == 1 && sparseProps.residencyNonResidentStrict && features.features.shaderResourceResidency && features.features.shaderResourceMinLod)
 +            m_Desc.tiers.tiledResources = 2;
@@ -623,10 +672,13 @@ index 0376042a..b0093cac 100644
 +                m_Desc.tiers.tiledResources = 0;
 +        }
 +
++        m_Desc.features.bindTilesOnCompute = m_Desc.tiers.tiledResources && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::COMPUTE]);
++        m_Desc.features.bindTilesOnCopy = m_Desc.tiers.tiledResources && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::COPY]);
++
          m_Desc.features.swapChain = IsExtensionSupported(VK_KHR_SWAPCHAIN_EXTENSION_NAME, desiredDeviceExts);
          m_Desc.features.presentFromCompute = true;
          m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentId2Features.presentId2 != 0 && PresentWait2Features.presentWait2 != 0;
-@@ -1831,6 +1857,9 @@ void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo&
+@@ -1831,6 +1866,9 @@ void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo&
  
      if (m_IsSupported.videoMaintenance1 && (bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)))
          info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
@@ -636,7 +688,7 @@ index 0376042a..b0093cac 100644
  }
  
  void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
-@@ -1845,10 +1874,12 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
+@@ -1845,10 +1883,12 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
          flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT; // format can be used to create a view with an uncompressed format (1 texel covers 1 block)
      if (textureDesc.layerNum >= 6 && textureDesc.width == textureDesc.height)
          flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; // allow cube maps
@@ -651,7 +703,7 @@ index 0376042a..b0093cac 100644
  
      const VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
      const bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
-@@ -2333,6 +2364,7 @@ Result DeviceVK::ResolveInstanceDispatchTable(const Vector<const char*>& desired
+@@ -2333,6 +2373,7 @@ Result DeviceVK::ResolveInstanceDispatchTable(const Vector<const char*>& desired
      GET_INSTANCE_FUNC(GetDeviceGroupPeerMemoryFeatures);
      GET_INSTANCE_FUNC(GetPhysicalDeviceFormatProperties2);
      GET_INSTANCE_FUNC(GetPhysicalDeviceImageFormatProperties2);
@@ -659,7 +711,7 @@ index 0376042a..b0093cac 100644
      GET_INSTANCE_FUNC(GetPhysicalDeviceExternalBufferProperties);
      GET_INSTANCE_FUNC(GetPhysicalDeviceExternalSemaphoreProperties);
      GET_INSTANCE_FUNC(CreateDevice);
-@@ -2427,6 +2459,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2427,6 +2468,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
      GET_DEVICE_CORE_FUNC(InvalidateMappedMemoryRanges);
      GET_DEVICE_CORE_FUNC(QueueSubmit);
      GET_DEVICE_CORE_FUNC(QueueWaitIdle);
@@ -667,7 +719,7 @@ index 0376042a..b0093cac 100644
      GET_DEVICE_CORE_FUNC(ResetCommandPool);
      GET_DEVICE_CORE_FUNC(ResetDescriptorPool);
      GET_DEVICE_CORE_FUNC(AllocateCommandBuffers);
-@@ -2474,6 +2507,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2474,6 +2516,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
      GET_DEVICE_CORE_FUNC(BindImageMemory2);
      GET_DEVICE_CORE_FUNC(GetBufferMemoryRequirements2);
      GET_DEVICE_CORE_FUNC(GetImageMemoryRequirements2);
@@ -675,7 +727,7 @@ index 0376042a..b0093cac 100644
  
      // v1.2
      GET_DEVICE_CORE_FUNC(CreateRenderPass2);
-@@ -4091,6 +4125,52 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
+@@ -4091,6 +4134,52 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
      if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
          supportBits |= FormatSupportBits::MULTISAMPLE_8X;
  
@@ -811,32 +863,18 @@ index 4a5aeba8..335f822d 100644
  
  } // namespace nri
 diff --git a/Source/VK/QueueVK.hpp b/Source/VK/QueueVK.hpp
-index 0c1584af..52d647e5 100644
+index 0c1584af..413fc463 100644
 --- a/Source/VK/QueueVK.hpp
 +++ b/Source/VK/QueueVK.hpp
-@@ -6,6 +6,21 @@ Result QueueVK::Create(QueueType type, uint32_t familyIndex, VkQueue handle, Loc
+@@ -5,6 +5,7 @@ Result QueueVK::Create(QueueType type, uint32_t familyIndex, VkQueue handle, Loc
+     m_FamilyIndex = familyIndex;
      m_Handle = handle;
      m_Lock = sharedLock ? sharedLock : &m_OwnLock;
++    m_IsSparseBindingSupported = m_Device.IsSparseBindingFamily(familyIndex); // "QueueBindTiles"
  
-+    // "QueueBindTiles" requires sparse binding support
-+    const auto& vk = m_Device.GetDispatchTable();
-+
-+    uint32_t familyNum = 0;
-+    vk.GetPhysicalDeviceQueueFamilyProperties2(m_Device, &familyNum, nullptr);
-+
-+    Scratch<VkQueueFamilyProperties2> familyProps = NRI_ALLOCATE_SCRATCH(m_Device, VkQueueFamilyProperties2, familyNum);
-+    for (uint32_t i = 0; i < familyNum; i++)
-+        familyProps[i] = {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2};
-+
-+    vk.GetPhysicalDeviceQueueFamilyProperties2(m_Device, &familyNum, familyProps);
-+
-+    if (familyIndex < familyNum)
-+        m_IsSparseBindingSupported = (familyProps[familyIndex].queueFamilyProperties.queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) != 0;
-+
      return Result::SUCCESS;
  }
- 
-@@ -175,6 +190,113 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+@@ -175,6 +176,113 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
      return Result::SUCCESS;
  }
  
@@ -1251,17 +1289,20 @@ index cd96920d..39eee128 100644
  
  private:
 diff --git a/Source/Validation/QueueVal.hpp b/Source/Validation/QueueVal.hpp
-index dd2983b8..97e887f8 100644
+index dd2983b8..dbfbc849 100644
 --- a/Source/Validation/QueueVal.hpp
 +++ b/Source/Validation/QueueVal.hpp
-@@ -48,6 +48,101 @@ NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+@@ -48,6 +48,104 @@ NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
      return GetCoreInterfaceImpl().QueueSubmit(*GetImpl(), queueSubmitDescImpl);
  }
  
 +NRI_INLINE Result QueueVal::BindTiles(const BindTilesDesc& bindTilesDesc) {
-+    NRI_RETURN_ON_FAILURE(&m_Device, m_QueueType == QueueType::GRAPHICS || m_QueueType == QueueType::COMPUTE || m_QueueType == QueueType::COPY, Result::INVALID_ARGUMENT, "'QueueBindTiles' is not allowed on video queues");
-+
 +    const DeviceDesc& deviceDesc = m_Device.GetDesc();
++    const bool isQueueSupported = m_QueueType == QueueType::GRAPHICS
++        || (m_QueueType == QueueType::COMPUTE && deviceDesc.features.bindTilesOnCompute)
++        || (m_QueueType == QueueType::COPY && deviceDesc.features.bindTilesOnCopy);
++    NRI_RETURN_ON_FAILURE(&m_Device, isQueueSupported, Result::UNSUPPORTED, "'QueueBindTiles' is not supported on this queue (see 'features.bindTilesOnCompute' and 'features.bindTilesOnCopy')");
++
 +    auto bindTilesDescImpl = bindTilesDesc;
 +
 +    Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindTilesDesc.waitFenceNum);
