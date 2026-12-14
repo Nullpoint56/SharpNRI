@@ -17,7 +17,7 @@ public unsafe partial struct TextureTileBindingDesc
     [NativeTypeName("uint64_t")]
     public ulong memoryOffset;
 
-    /// <summary>all tiles take the one tile of memory at "memoryOffset"</summary>
+    /// <summary>all tiles take the one tile of memory at "memoryOffset" (not for packed mips in more than 1 tile)</summary>
     [NativeTypeName("bool")]
     public byte singleMemoryTile;
 }

@@ -493,7 +493,7 @@ public sealed class TilingTests
     }
 
     /// <summary>
-    /// A buffer of one and a half tiles bound whole: the last, partial tile is bound too (Vulkan:
+    /// A buffer of one and a half tiles bound whole (WHOLE_SIZE): the last, partial tile is bound too (Vulkan:
     /// up to the sparse block size), and bytes copied into it read back.
     /// </summary>
     [Theory]
@@ -515,7 +515,7 @@ public sealed class TilingTests
         upload.Unmap();
 
         using var fence = device.CreateFence();
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [new NriBufferTileBinding(buffer, 0, size, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [new NriBufferTileBinding(buffer, 0, NriApi.WHOLE_SIZE, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd =>
         {
             cmd.CopyBuffer(buffer, Tile, upload, 0, Tile / 2);

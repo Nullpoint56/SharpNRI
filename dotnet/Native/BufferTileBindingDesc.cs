@@ -9,7 +9,7 @@ public unsafe partial struct BufferTileBindingDesc
     [NativeTypeName("uint64_t")]
     public ulong offset;
 
-    /// <summary>a multiple of "TILE_SIZE", or up to the end of the buffer (the last tile is bound whole)</summary>
+    /// <summary>a multiple of "TILE_SIZE", or up to the end of the buffer (the last tile is bound whole), can be "WHOLE_SIZE"</summary>
     [NativeTypeName("uint64_t")]
     public ulong size;
 
@@ -21,7 +21,7 @@ public unsafe partial struct BufferTileBindingDesc
     [NativeTypeName("uint64_t")]
     public ulong memoryOffset;
 
-    /// <summary>all tiles take the one tile of memory at "memoryOffset"</summary>
+    /// <summary>all tiles take the one tile of memory at "memoryOffset" (not for packed mips in more than 1 tile)</summary>
     [NativeTypeName("bool")]
     public byte singleMemoryTile;
 }
