@@ -333,7 +333,7 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   closed unmerged by its author in 2026-02. 0059 follows that review; scope set by the owner
   (2026-12-14): texture arrays, one memory tile repeated, wrapped reserved resources and a 3D format
   bit in, wrapped Vulkan devices with unknown features at tier 0. D3D12: `CreateReservedResource2`
-  (`CreateReservedResource1` without enhanced barriers), 64 KB undefined-swizzle textures,
+  (`CreateReservedResource` without enhanced barriers), 64 KB undefined-swizzle textures,
   one `UpdateTileMappings` per run of consecutive bindings of one resource to one memory
   (`REUSE_SINGLE_TILE` per range; each call has a fixed cost: 256 scattered single-tile bindings of
   one texture, bind plus fence wait, 20.0 ms as one call each, 1.95 ms merged, median of 20, RTX 4070

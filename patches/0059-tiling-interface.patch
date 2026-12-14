@@ -17,7 +17,7 @@ bindings of many resources are grouped into one queue call. A new extension inte
 - wrappers: a D3D12 reserved resource ("reserved = true") or a VK sparse buffer or image
   ("vkBufferCreateFlags" / "vkImageCreateFlags" with sparse residency) is wrapped as "TILED".
 Backends:
-- D3D12: "CreateReservedResource2" ("CreateReservedResource1" without enhanced barriers), textures in
+- D3D12: "CreateReservedResource2" ("CreateReservedResource" without enhanced barriers), textures in
   "D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE", one "UpdateTileMappings" per run of consecutive bindings of
   the same resource to the same memory (each call is costly; layer in the subresource, "D3D12_TILE_RANGE_FLAG_REUSE_SINGLE_TILE" for one memory tile), "GetResourceTiling".
 - VK: sparse binding, residency and aliased create flags (no "2D_ARRAY_COMPATIBLE" for tiled 3D textures),
@@ -271,7 +271,7 @@ index 3611d738..7b1abbdb 100644
          realInterfaceSize = sizeof(VideoInterface);
          if (realInterfaceSize == interfaceSize)
 diff --git a/Source/D3D12/BufferD3D12.hpp b/Source/D3D12/BufferD3D12.hpp
-index 602a32c6..eb39369b 100644
+index 602a32c6..e655d9ee 100644
 --- a/Source/D3D12/BufferD3D12.hpp
 +++ b/Source/D3D12/BufferD3D12.hpp
 @@ -3,6 +3,23 @@
@@ -291,8 +291,8 @@ index 602a32c6..eb39369b 100644
 +        }
 +#endif
 +
-+        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, nullptr, IID_PPV_ARGS(&m_Buffer));
-+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
++        HRESULT hr = m_Device->CreateReservedResource((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_Buffer));
++        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateReservedResource");
 +    }
 +
      return Result::SUCCESS;
@@ -594,7 +594,7 @@ index b7de818a..c401e22d 100644
  
  } // namespace nri
 diff --git a/Source/D3D12/TextureD3D12.hpp b/Source/D3D12/TextureD3D12.hpp
-index a8dc62a3..bf4a13e1 100644
+index a8dc62a3..b0c5d276 100644
 --- a/Source/D3D12/TextureD3D12.hpp
 +++ b/Source/D3D12/TextureD3D12.hpp
 @@ -3,6 +3,35 @@
@@ -624,8 +624,8 @@ index a8dc62a3..bf4a13e1 100644
 +    } else
 +#endif
 +    {
-+        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, isRenderableSurface ? &clearValue : nullptr, nullptr, IID_PPV_ARGS(&m_Texture));
-+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
++        HRESULT hr = m_Device->CreateReservedResource((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, isRenderableSurface ? &clearValue : nullptr, IID_PPV_ARGS(&m_Texture));
++        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateReservedResource");
 +    }
 +
 +    InitializeTiling();
