@@ -595,6 +595,73 @@ public sealed class TilingTests
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
+    /// <summary>
+    /// Bindings of one texture's tiles to scattered memory tiles, one binding per tile and the run
+    /// broken by another texture, land where each says (D3D12 merges a run of consecutive bindings of
+    /// one resource to one memory into one native call): texture C, bound to the memory in x, y order,
+    /// shows A's tiles in the memory order the bindings chose (separate submissions).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Scattered_single_tile_bindings_each_land_on_their_memory_tile(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        using var a = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var b = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var c = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        var type = a.GetMemoryDesc(MemoryLocation.DEVICE).type;
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
+        using var other = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
+        using var fence = device.CreateFence();
+        static TextureRegionDesc TileAt(ushort x, ushort y) => new() { x = (ushort)(x * 128), y = (ushort)(y * 128), width = 128, height = 128, depth = 1 };
+        var whole = new TextureRegionDesc { width = 256, height = 256, depth = 1 };
+
+        // A's tile (x, y) -> memory tile: (0, 0) -> 3, (1, 0) -> 0, then B, then (0, 1) -> 2, (1, 1) -> 1
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [],
+            [
+                new NriTextureTileBinding(a, TileAt(0, 0), memory, 3 * Tile),
+                new NriTextureTileBinding(a, TileAt(1, 0), memory, 0),
+                new NriTextureTileBinding(b, whole, other),
+                new NriTextureTileBinding(a, TileAt(0, 1), memory, 2 * Tile),
+                new NriTextureTileBinding(a, TileAt(1, 1), memory, Tile),
+            ],
+            signals: [new NriFenceSubmit(fence, 1)]);
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(c, whole, memory)], waits: [new NriFenceSubmit(fence, 1)], signals: [new NriFenceSubmit(fence, 2)]);
+
+        var layout = new TextureDataLayoutDesc { rowPitch = 128 * 4, slicePitch = (uint)Tile };
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = 4 * Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = 4 * Tile });
+        var mapped = upload.Map();
+        for (var t = 0; t < 4; t++)
+            Pattern(50 + t, (int)Tile).CopyTo(mapped[(int)((ulong)t * Tile)..]);
+        upload.Unmap();
+
+        // Pattern 50 + t goes to A's tile t in x, y order
+        SubmitAfter(device, fence, 2, cmd =>
+        {
+            cmd.Barrier([], [], [new NriTextureBarrier(a, Undefined, TextureCopyDestination), new NriTextureBarrier(c, Undefined, TextureCopySource)]);
+            for (ushort t = 0; t < 4; t++)
+                cmd.UploadBufferToTexture(a, TileAt((ushort)(t % 2), (ushort)(t / 2)), upload, layout with { offset = t * Tile });
+        });
+        SubmitAfter(device, fence, 3, cmd =>
+        {
+            for (ushort t = 0; t < 4; t++)
+                cmd.ReadbackTextureToBuffer(readback, layout with { offset = t * Tile }, c, TileAt((ushort)(t % 2), (ushort)(t / 2)));
+        });
+
+        // C's tile k sits on memory tile k: A's (1, 0), (1, 1), (0, 1), (0, 0)
+        int[] expected = [1, 3, 2, 0];
+        var read = readback.Map();
+        for (var k = 0; k < 4; k++)
+            Assert.True(read.Slice((int)((ulong)k * Tile), (int)Tile).SequenceEqual(Pattern(50 + expected[k], (int)Tile)), $"{backend}: memory tile {k} does not hold A's tile {expected[k]}");
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
     private static TextureDesc Tiled2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
     {
         type = TextureType.TEXTURE_2D,

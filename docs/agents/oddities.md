@@ -334,7 +334,11 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   (2026-12-14): texture arrays, one memory tile repeated, wrapped reserved resources and a 3D format
   bit in, wrapped Vulkan devices with unknown features at tier 0. D3D12: `CreateReservedResource2`
   (`CreateReservedResource1` without enhanced barriers), 64 KB undefined-swizzle textures,
-  `UpdateTileMappings` per binding (`REUSE_SINGLE_TILE`), `GetResourceTiling`, D3D12's tier. A wrapped
+  one `UpdateTileMappings` per run of consecutive bindings of one resource to one memory
+  (`REUSE_SINGLE_TILE` per range; each call has a fixed cost: 256 scattered single-tile bindings of
+  one texture, bind plus fence wait, 20.0 ms as one call each, 1.95 ms merged, median of 20, RTX 4070
+  SUPER, 2026-12-14; a downstream measurement of raw D3D12 calls found 12-15 times),
+  `GetResourceTiling`, D3D12's tier. A wrapped
   reserved resource is named by the caller (`reserved`): `GetHeapProperties` on one, the obvious test,
   is debug-layer error [901]. Vulkan: sparse binding, residency and aliased flags, each tiled image
   checked against the image and sparse format queries before creation, `vkQueueBindSparse` with

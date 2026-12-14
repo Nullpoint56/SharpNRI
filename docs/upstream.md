@@ -1227,7 +1227,8 @@ here), named in the PR. Measurements: `docs/agents/oddities.md` (Draws, render s
 ## 0059 — `TilingInterface` (tiled resources)
 
 Drafted 2026-12-13 against main 9880826b; filed 2026-12-14 as PR #343 against main b42df217 (its text is shorter than
-the patch header; the optimized clear value uses main's plain floats, as #342 is not merged). The maintainer's own request: #26 ("Sparse
+the patch header; the optimized clear value uses main's plain floats, as #342 is not merged); Codex: no findings. Second commit (2026-12-14), from a downstream measurement: D3D12 merges a run of consecutive bindings of one resource to one memory into one
+`UpdateTileMappings` (256 scattered single tiles: 20.0 ms one call each, 1.95 ms merged). The maintainer's own request: #26 ("Sparse
 resources", opened 2024-01-23 by another contributor) is open, and his review of the draft interface
 there (2024-01-30) set the shape 0059 follows: tiles bound from `Memory` (no pool object), sparse
 usage bits on `TextureUsageBits` / `BufferUsageBits`, the subresource made explicit, tile bindings of

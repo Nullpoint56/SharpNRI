@@ -979,6 +979,10 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   work still using the old ones (Vulkan does not order sparse binding with submissions on the same
   queue). A tile at most once per call. `GRAPHICS` queues; `COMPUTE` / `COPY` where
   `features.bindTilesOnCompute` / `bindTilesOnCopy`. No heap allocation.
+- Cost on D3D12: each native `UpdateTileMappings` call has a fixed cost (about 78 µs per call on an
+  RTX 4070 SUPER), and consecutive bindings of the same resource to the same memory go into one call.
+  Keep a resource's bindings next to each other and its tiles in few, large memories: 256 scattered
+  single-tile bindings took 20.0 ms one call each and 1.95 ms merged.
 - Textures: `TEXTURE_2D` with `FormatSupportBits.TILED` (arrays too; arrays with packed mips at
   `tiers.tiledResources >= 4`) or `TEXTURE_3D` with `FormatSupportBits.TILED_3D` (no attachment
   usage); one sample, a color format. `GetTextureTiling(texture)` gives the tile shape in texels (may
