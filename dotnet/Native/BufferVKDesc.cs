@@ -23,4 +23,8 @@ public unsafe partial struct BufferVKDesc
     /// <summary>must be provided for ray tracing</summary>
     [NativeTypeName("uint64_t")]
     public ulong deviceAddress;
+
+    /// <summary>"VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" makes it "TILED" (requires sparse binding and aliasing too)</summary>
+    [NativeTypeName("VKFlags")]
+    public uint vkBufferCreateFlags;
 }

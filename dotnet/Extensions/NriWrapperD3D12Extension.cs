@@ -79,9 +79,10 @@ public sealed unsafe class NriWrapperD3D12Extension
     /// <summary>
     /// Wraps an <c>ID3D12Resource*</c> buffer. <paramref name="desc"/> is optional, but not all of
     /// it can be read back from the resource; <paramref name="structureStride"/> must be given if
-    /// it is used as a structured or raw buffer.
+    /// it is used as a structured or raw buffer; <paramref name="reserved"/> for a resource made by
+    /// <c>CreateReservedResource*</c>, which makes it tiled.
     /// </summary>
-    public NriBuffer CreateBufferD3D12(nint d3d12Resource, BufferDesc? desc = null, uint structureStride = 0)
+    public NriBuffer CreateBufferD3D12(nint d3d12Resource, BufferDesc? desc = null, uint structureStride = 0, bool reserved = false)
     {
         var bufferDesc = desc ?? default;
         var native = new BufferD3D12Desc
@@ -89,6 +90,7 @@ public sealed unsafe class NriWrapperD3D12Extension
             d3d12Resource = (ID3D12Resource*)d3d12Resource,
             desc = desc is null ? null : &bufferDesc,
             structureStride = structureStride,
+            reserved = reserved ? (byte)1 : (byte)0,
         };
         Buffer* handle = null;
         NriException.Check(_table.CreateBufferD3D12(Device.Raw, &native, &handle), "CreateBufferD3D12");
@@ -97,11 +99,12 @@ public sealed unsafe class NriWrapperD3D12Extension
 
     /// <summary>
     /// Wraps an <c>ID3D12Resource*</c> texture. <paramref name="format"/> (a <c>DXGI_FORMAT</c>)
-    /// must be given, as a compatible typed format, if the resource is typeless.
+    /// must be given, as a compatible typed format, if the resource is typeless; <paramref name="reserved"/>
+    /// for a resource made by <c>CreateReservedResource*</c>, which makes it tiled.
     /// </summary>
-    public NriTexture CreateTextureD3D12(nint d3d12Resource, int format = 0)
+    public NriTexture CreateTextureD3D12(nint d3d12Resource, int format = 0, bool reserved = false)
     {
-        var desc = new TextureD3D12Desc { d3d12Resource = (ID3D12Resource*)d3d12Resource, format = format };
+        var desc = new TextureD3D12Desc { d3d12Resource = (ID3D12Resource*)d3d12Resource, format = format, reserved = reserved ? (byte)1 : (byte)0 };
         Texture* handle = null;
         NriException.Check(_table.CreateTextureD3D12(Device.Raw, &desc, &handle), "CreateTextureD3D12");
         return new NriTexture(Device, handle);

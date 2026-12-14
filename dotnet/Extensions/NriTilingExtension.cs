@@ -91,7 +91,7 @@ public sealed unsafe class NriTilingExtension
 /// <paramref name="Memory"/> from <paramref name="MemoryOffset"/> (a multiple of the tile size), or
 /// unbound when <paramref name="Memory"/> is <c>default</c>.
 /// </summary>
-public readonly unsafe record struct NriBufferTileBinding(NriBuffer Buffer, ulong Offset, ulong Size, NriMemory Memory = default, ulong MemoryOffset = 0)
+public readonly unsafe record struct NriBufferTileBinding(NriBuffer Buffer, ulong Offset, ulong Size, NriMemory Memory = default, ulong MemoryOffset = 0, bool SingleMemoryTile = false)
 {
     internal BufferTileBindingDesc ToNative() => new()
     {
@@ -100,6 +100,7 @@ public readonly unsafe record struct NriBufferTileBinding(NriBuffer Buffer, ulon
         size = Size,
         memory = Memory.IsValid ? Memory.Live : null,
         memoryOffset = MemoryOffset,
+        singleMemoryTile = SingleMemoryTile ? (byte)1 : (byte)0,
     };
 }
 
@@ -109,7 +110,7 @@ public readonly unsafe record struct NriBufferTileBinding(NriBuffer Buffer, ulon
 /// <paramref name="Memory"/> from <paramref name="MemoryOffset"/>, or unbound when
 /// <paramref name="Memory"/> is <c>default</c>.
 /// </summary>
-public readonly unsafe record struct NriTextureTileBinding(NriTexture Texture, TextureRegionDesc Region, NriMemory Memory = default, ulong MemoryOffset = 0)
+public readonly unsafe record struct NriTextureTileBinding(NriTexture Texture, TextureRegionDesc Region, NriMemory Memory = default, ulong MemoryOffset = 0, bool SingleMemoryTile = false)
 {
     internal TextureTileBindingDesc ToNative() => new()
     {
@@ -117,6 +118,7 @@ public readonly unsafe record struct NriTextureTileBinding(NriTexture Texture, T
         region = Region,
         memory = Memory.IsValid ? Memory.Live : null,
         memoryOffset = MemoryOffset,
+        singleMemoryTile = SingleMemoryTile ? (byte)1 : (byte)0,
     };
 }
 

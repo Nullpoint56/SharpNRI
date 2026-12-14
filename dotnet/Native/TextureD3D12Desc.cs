@@ -7,4 +7,8 @@ public unsafe partial struct TextureD3D12Desc
     /// <summary>must be provided "as a compatible typed format" if the resource is typeless</summary>
     [NativeTypeName("DXGIFormat")]
     public int format;
+
+    /// <summary>created by "CreateReservedResource*", makes it "TILED"</summary>
+    [NativeTypeName("bool")]
+    public byte reserved;
 }

@@ -43,4 +43,6 @@ public enum FormatSupportBits : uint
     HOST_COPY = (1U << (16)),
     /// <summary>Tiled resources tiled 2D texture ("TextureUsageBits::TILED", see "NRITiling.h")</summary>
     TILED = (1U << (17)),
+    /// <summary>tiled 3D texture (requires "tiers.tiledResources &gt;= 3")</summary>
+    TILED_3D = (1U << (18)),
 }

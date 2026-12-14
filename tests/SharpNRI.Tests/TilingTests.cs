@@ -270,6 +270,345 @@ public sealed class TilingTests
         messages.Clear();
     }
 
+    /// <summary>
+    /// A 2D array with two layers and three mips, all standard (128 x 128 tiles, no packed mips):
+    /// a tile of layer 1 bound to memory holds what is uploaded to layer 1 there.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_tiled_array_layer_holds_data_in_its_own_tiles(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        using var texture = device.CreateTexture(Tiled2D(512, 512, 3, 2));
+        var desc = tiling.GetTextureTiling(texture);
+        Record($"{backend}: 512 x 512 x 3 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum}");
+        Assert.Equal(3, (int)desc.standardMipNum);
+
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        var region = new TextureRegionDesc { x = 128, y = 256, width = 128, height = 128, depth = 1, layerOffset = 1 };
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var block = Pattern(19, (int)Tile);
+        ulong value = 1;
+        Assert.True(UploadThenRead(device, fence, ref value, texture, region, region, block, 128, 128, 1).SequenceEqual(block), $"{backend}: layer 1's tile does not hold the block");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// Tier 4: a 2D array whose small mips are packed binds the packed mips of each layer on their
+    /// own: layer 1's packed mips bound to memory hold the 1 x 1 mip 9 uploaded to layer 1.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Packed_mips_of_an_array_layer_are_bound_per_layer(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 4);
+
+        using var texture = device.CreateTexture(Tiled2D(512, 512, 10, 2));
+        var desc = tiling.GetTextureTiling(texture);
+        Record($"{backend}: 512 x 512 x 10 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s) per layer");
+        Assert.SkipWhen(desc.packedMipNum == 0, $"{backend}: no packed mips for this texture");
+
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum, layerOffset = 1 }, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var last = new TextureRegionDesc { width = 1, height = 1, depth = 1, mipOffset = 9, layerOffset = 1 };
+        byte[] texel = [0x9A, 0xBC, 0xDE, 0xF0];
+        ulong value = 1;
+        Assert.True(UploadThenRead(device, fence, ref value, texture, last, last, texel, 1, 1, 1).SequenceEqual(texel), $"{backend}: layer 1's packed mip 9 does not hold the texel");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// <c>singleMemoryTile</c>: the 2 x 2 tiles of a 256 x 256 region all take one memory tile, so a
+    /// block uploaded to the first tile reads back from the last; three buffer tiles likewise. The
+    /// write and the read are in separate submissions (NVIDIA Vulkan: oddities, Memory and resources).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Tiles_bound_to_a_single_memory_tile_all_show_it(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+        var queue = device.GetQueue(QueueType.GRAPHICS);
+
+        using var texture = device.CreateTexture(Tiled2D(512, 512, 1, 1));
+        using var textureMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = 3 * Tile, usage = BufferUsageBits.TILED });
+        using var bufferMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        tiling.BindTiles(queue,
+            [new NriBufferTileBinding(buffer, 0, 3 * Tile, bufferMemory, 0, SingleMemoryTile: true)],
+            [new NriTextureTileBinding(texture, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, textureMemory, 0, SingleMemoryTile: true)],
+            signals: [new NriFenceSubmit(fence, 1)]);
+
+        var block = Pattern(23, (int)Tile);
+        ulong value = 1;
+        var first = new TextureRegionDesc { width = 128, height = 128, depth = 1 };
+        var lastTile = new TextureRegionDesc { x = 128, y = 128, width = 128, height = 128, depth = 1 };
+        Assert.True(UploadThenRead(device, fence, ref value, texture, first, lastTile, block, 128, 128, 1).SequenceEqual(block), $"{backend}: the last tile of the region does not show the first");
+
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
+        block.CopyTo(upload.Map());
+        upload.Unmap();
+        SubmitAfter(device, fence, value++, cmd => cmd.CopyBuffer(buffer, 0, upload, 0, Tile));
+        SubmitAfter(device, fence, value++, cmd => cmd.CopyBuffer(readback, 0, buffer, 2 * Tile, Tile));
+        Assert.True(readback.Map().SequenceEqual(block), $"{backend}: buffer tile 2 does not show tile 0");
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// A reserved resource created outside the wrapper is tiled when wrapped as one: D3D12 by
+    /// ("reserved"), Vulkan by its create flags. The wrapped texture reports the same tiling, and a tile
+    /// bound through it holds what is uploaded through it; the wrapped buffer is tiled too.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_wrapped_reserved_resource_is_tiled_and_binds_through_the_wrapper(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        using var original = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var originalBuffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.TILED });
+        const uint sparseFlags = 0x1 | 0x2 | 0x4; // SPARSE_BINDING | SPARSE_RESIDENCY | SPARSE_ALIASED (images and buffers alike)
+        NriTexture wrapped;
+        NriBuffer wrappedBuffer;
+        if (backend.Api == GraphicsAPI.VK)
+        {
+            wrapped = device.WrapperVK.CreateTextureVK(new TextureVKDesc
+            {
+                vkImage = original.GetNativeObject(),
+                vkFormat = 37, // VK_FORMAT_R8G8B8A8_UNORM
+                vkImageType = 1, // VK_IMAGE_TYPE_2D
+                vkImageUsageFlags = 0x1 | 0x2 | 0x4, // TRANSFER_SRC | TRANSFER_DST | SAMPLED
+                width = 256, height = 256, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1,
+                vkImageCreateFlags = sparseFlags,
+            });
+            wrappedBuffer = device.WrapperVK.CreateBufferVK(originalBuffer.GetNativeObject(), 2 * Tile, vkBufferCreateFlags: sparseFlags);
+        }
+        else
+        {
+            wrapped = device.WrapperD3D12.CreateTextureD3D12((nint)original.GetNativeObject(), reserved: true);
+            wrappedBuffer = device.WrapperD3D12.CreateBufferD3D12((nint)originalBuffer.GetNativeObject(), reserved: true);
+        }
+
+        try
+        {
+            Assert.True((wrapped.Desc.usage & TextureUsageBits.TILED) != 0, $"{backend}: the wrapped texture is not TILED ({wrapped.Desc.usage})");
+            Assert.True((wrappedBuffer.Desc.usage & BufferUsageBits.TILED) != 0, $"{backend}: the wrapped buffer is not TILED ({wrappedBuffer.Desc.usage})");
+            Assert.Equal(tiling.GetTextureTiling(original), tiling.GetTextureTiling(wrapped));
+
+            using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = original.GetMemoryDesc(MemoryLocation.DEVICE).type });
+            using var fence = device.CreateFence();
+            var region = new TextureRegionDesc { x = 128, width = 128, height = 128, depth = 1 };
+            tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(wrapped, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+            var block = Pattern(29, (int)Tile);
+            ulong value = 1;
+            Assert.True(UploadThenRead(device, fence, ref value, wrapped, region, region, block, 128, 128, 1).SequenceEqual(block), $"{backend}: the tile bound through the wrapper does not hold the block");
+        }
+        finally
+        {
+            wrappedBuffer.Dispose();
+            wrapped.Dispose();
+        }
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// Tier 3 with <c>FormatSupportBits.TILED_3D</c>: a 64 x 64 x 64 RGBA8 3D texture has 32 x 32 x 16
+    /// tiles (64 KiB); one tile bound to memory holds the 32 x 32 x 16 block uploaded there.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_tiled_3D_texture_holds_data_in_a_bound_tile(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 3);
+        var support = device.GetFormatSupport(Format.RGBA8_UNORM);
+        Assert.True((support & FormatSupportBits.TILED_3D) != 0, $"{backend}: tier 3 without FormatSupportBits.TILED_3D for RGBA8_UNORM ({support})");
+
+        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_3D, usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64, depth = 64, mipNum = 1, layerNum = 1, sampleNum = 1 });
+        var desc = tiling.GetTextureTiling(texture);
+        Record($"{backend}: 64 x 64 x 64 RGBA8 3D: tile {desc.tileWidth} x {desc.tileHeight} x {desc.tileDepth}");
+        Assert.Equal((32, 32, 16), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.tileDepth));
+
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        var region = new TextureRegionDesc { x = 32, y = 0, z = 16, width = 32, height = 32, depth = 16 };
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var block = Pattern(31, (int)Tile);
+        ulong value = 1;
+        Assert.True(UploadThenRead(device, fence, ref value, texture, region, region, block, 32, 32, 16).SequenceEqual(block), $"{backend}: the 3D tile does not hold the block");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// A 64 x 64 RGBA8 texture is smaller than a tile, so every mip is packed: no standard mips, a
+    /// tile shape that may be 0 (D3D12 documents 0, reports 128 x 128 on NVIDIA), and the packed
+    /// mips bound by naming mip 0 hold mip 0's upload.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_texture_with_every_mip_packed_binds_them_together(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        using var texture = device.CreateTexture(Tiled2D(64, 64, 7, 1));
+        var desc = tiling.GetTextureTiling(texture);
+        Record($"{backend}: 64 x 64 x 7 mips: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s), tile {desc.tileWidth} x {desc.tileHeight}");
+        Assert.SkipWhen(desc.standardMipNum != 0, $"{backend}: {desc.standardMipNum} standard mip(s) for a texture smaller than a tile");
+
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, new TextureRegionDesc(), memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var mip0 = new TextureRegionDesc { width = 64, height = 64, depth = 1 };
+        var block = Pattern(37, 64 * 64 * 4);
+        ulong value = 1;
+        Assert.True(UploadThenRead(device, fence, ref value, texture, mip0, mip0, block, 64, 64, 1).SequenceEqual(block), $"{backend}: packed mip 0 does not hold the upload");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// A buffer of one and a half tiles bound whole: the last, partial tile is bound too (Vulkan:
+    /// up to the sparse block size), and bytes copied into it read back.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_buffer_with_a_partial_last_tile_binds_it(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        const ulong size = Tile + Tile / 2;
+        using var buffer = device.CreateBuffer(new BufferDesc { size = size, usage = BufferUsageBits.TILED });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile / 2 });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile / 2 });
+        var bytes = Pattern(41, (int)(Tile / 2));
+        bytes.CopyTo(upload.Map());
+        upload.Unmap();
+
+        using var fence = device.CreateFence();
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [new NriBufferTileBinding(buffer, 0, size, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        SubmitAfter(device, fence, 1, cmd =>
+        {
+            cmd.CopyBuffer(buffer, Tile, upload, 0, Tile / 2);
+            cmd.Barrier(new NriBufferBarrier(buffer, CopyDestination, CopySource));
+            cmd.CopyBuffer(readback, 0, buffer, Tile, Tile / 2);
+        });
+
+        Assert.True(readback.Map().SequenceEqual(bytes), $"{backend}: the partial last tile does not hold the bytes");
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>NRI validation: a tile bound twice in one call, and memory outside DEVICE, are refused.</summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Validation_refuses_a_tile_bound_twice_in_one_call_and_host_memory(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+        var queue = device.GetQueue(QueueType.GRAPHICS);
+
+        using var buffer = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.TILED });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+
+        var twice = Assert.Throws<NriException>(() => tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, 2 * Tile, memory), new NriBufferTileBinding(buffer, Tile, Tile)], []));
+        Assert.Equal(Result.INVALID_ARGUMENT, twice.Result);
+        Assert.Contains("overlaps", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
+        messages.Clear();
+
+        using var host = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.HOST_UPLOAD).type });
+        var hostMemory = Assert.Throws<NriException>(() => tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, Tile, host)], []));
+        Assert.Equal(Result.INVALID_ARGUMENT, hostMemory.Result);
+        Assert.Contains("'DEVICE' memory", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
+        messages.Clear();
+    }
+
+    private static TextureDesc Tiled2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
+    {
+        type = TextureType.TEXTURE_2D,
+        usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE,
+        format = Format.RGBA8_UNORM,
+        width = width,
+        height = height,
+        depth = 1,
+        mipNum = mipNum,
+        layerNum = layerNum,
+        sampleNum = 1,
+    };
+
+    /// <summary>
+    /// Uploads a tightly packed RGBA8 block of <paramref name="width"/> x <paramref name="height"/> x
+    /// <paramref name="depth"/> texels into <paramref name="write"/> in one submission and reads the
+    /// same-sized <paramref name="read"/> back in the next (after <paramref name="fence"/> reaches
+    /// <paramref name="value"/>, which advances by two). Returns the bytes read, tightly packed.
+    /// </summary>
+    private static byte[] UploadThenRead(NriDevice device, NriFence fence, ref ulong value, NriTexture texture, TextureRegionDesc write, TextureRegionDesc read, byte[] block, int width, int height, int depth)
+    {
+        var alignment = device.Desc.memoryAlignment;
+        var rowBytes = width * 4;
+        var layout = new TextureDataLayoutDesc { rowPitch = (uint)Align((ulong)rowBytes, alignment.uploadBufferTextureRow) };
+        layout.slicePitch = (uint)Align((ulong)layout.rowPitch * (uint)height, alignment.uploadBufferTextureSlice);
+        var size = (ulong)layout.slicePitch * (uint)depth;
+
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = size });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = size });
+        var mapped = upload.Map();
+        for (var z = 0; z < depth; z++)
+            for (var y = 0; y < height; y++)
+                block.AsSpan((z * height + y) * rowBytes, rowBytes).CopyTo(mapped[(int)(z * layout.slicePitch + y * layout.rowPitch)..]);
+        upload.Unmap();
+
+        SubmitAfter(device, fence, value++, cmd =>
+        {
+            cmd.Barrier(new NriTextureBarrier(texture, Undefined, TextureCopyDestination));
+            cmd.UploadBufferToTexture(texture, write, upload, layout);
+        });
+        SubmitAfter(device, fence, value++, cmd =>
+        {
+            cmd.Barrier(new NriTextureBarrier(texture, TextureCopyDestination, TextureCopySource));
+            cmd.ReadbackTextureToBuffer(readback, layout, texture, read);
+        });
+
+        var result = new byte[block.Length];
+        var readBytes = readback.Map();
+        for (var z = 0; z < depth; z++)
+            for (var y = 0; y < height; y++)
+                readBytes.Slice((int)(z * layout.slicePitch + y * layout.rowPitch), rowBytes).CopyTo(result.AsSpan((z * height + y) * rowBytes));
+        readback.Unmap();
+        return result;
+    }
+
     private static NriTilingExtension RequireTiling(NriDevice device, int tier)
     {
         var reported = device.Desc.tiers.tiledResources;

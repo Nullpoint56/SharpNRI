@@ -6,7 +6,7 @@ public unsafe partial struct TilingInterface
     [NativeTypeName("void (*)(const Texture &, TextureTilingDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Texture*, TextureTilingDesc*, void> GetTextureTiling;
 
-    /// <summary>Ordered with other work on the queue, as "QueueSubmit": "GRAPHICS" queues, "COMPUTE" and "COPY" queues if "features.bindTilesOnCompute" / "features.bindTilesOnCopy"</summary>
+    /// <summary>Binds tiles on a "GRAPHICS" queue ("COMPUTE" / "COPY": see "features.bindTilesOnCompute" / "features.bindTilesOnCopy"): - ordered with other work only by "waitFences" and "signalFences" (VK: not ordered with "QueueSubmit" on the same queue), i.e. work using the new tiles must wait for a signal fence, and the binding must wait for work still using the old ones - a tile must not be bound more than once in one call</summary>
     [NativeTypeName("Result (*)(Queue &, const BindTilesDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Queue*, BindTilesDesc*, Result> QueueBindTiles;
 }

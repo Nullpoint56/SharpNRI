@@ -80,11 +80,12 @@ public sealed unsafe class NriWrapperVKExtension
     /// Wraps a <c>VkBuffer</c>. <paramref name="structureStride"/> must be given if it is used as a
     /// structured or raw buffer; <paramref name="mappedMemory"/> if its memory is mapped;
     /// <paramref name="vkDeviceMemory"/> only if that mapped memory is not HOST_COHERENT;
-    /// <paramref name="deviceAddress"/> for ray tracing. NRI records no usage for it
+    /// <paramref name="deviceAddress"/> for ray tracing; <paramref name="vkBufferCreateFlags"/> with
+    /// <c>VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT</c> makes it tiled. NRI records no other usage for it
     /// (<c>Desc.usage</c> is <c>NONE</c>), so its validation refuses buffer barriers on it that name
     /// shader access; use a global barrier.
     /// </summary>
-    public NriBuffer CreateBufferVK(ulong vkBuffer, ulong size, uint structureStride = 0, nint mappedMemory = 0, ulong vkDeviceMemory = 0, ulong deviceAddress = 0)
+    public NriBuffer CreateBufferVK(ulong vkBuffer, ulong size, uint structureStride = 0, nint mappedMemory = 0, ulong vkDeviceMemory = 0, ulong deviceAddress = 0, uint vkBufferCreateFlags = 0)
     {
         var desc = new BufferVKDesc
         {
@@ -94,6 +95,7 @@ public sealed unsafe class NriWrapperVKExtension
             mappedMemory = (byte*)mappedMemory,
             vkDeviceMemory = vkDeviceMemory,
             deviceAddress = deviceAddress,
+            vkBufferCreateFlags = vkBufferCreateFlags,
         };
         Buffer* handle = null;
         NriException.Check(_table.CreateBufferVK(Device.Raw, &desc, &handle), "CreateBufferVK");

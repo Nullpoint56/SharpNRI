@@ -1233,8 +1233,11 @@ usage bits on `TextureUsageBits` / `BufferUsageBits`, the subresource made expli
 many resources grouped into one queue call; he wanted it as an extension first, expecting it to move
 into core, and later called binding one resource's tiles from several memories "very useful". The
 draft PR #28 (D3D12 only, no Vulkan) was closed unmerged by its author on 2026-02-19. Owner's call
-(2026-12-13): no comment on #26 first, deliver it in his shape. Left out, for a follow-up: texture
-arrays (D3D12 tier 4), multisampled and depth-stencil tiled textures, sampler feedback, D3D11 (its tile
-pools), Metal and WGPU. Points he may reshape: core versus extension, the names (`TILED`, `Tiling`),
-regions in texels (his draft) against tiles, `TILE_SIZE` as a constant, the Vulkan tier mapping.
+(2026-12-13): no comment on #26 first, deliver it in his shape. Scope set by the owner (2026-12-14): texture
+arrays, a repeated memory tile, wrapped reserved resources and a 3D format bit in; left out, for a
+follow-up: multisampled and depth-stencil tiled textures, copying tile mappings, residency and sampler
+feedback, D3D11 (its tile pools), Metal and WGPU. Points he may reshape: core versus extension, the names (`TILED`, `Tiling`),
+regions in texels (his draft) against tiles, `TILE_SIZE` as a constant, the Vulkan tier mapping, the
+D3D12 wrapper's `reserved` field (`GetHeapProperties` would tell, but is debug-layer error [901] on a
+reserved resource), the queue features.
 Measurements: `docs/agents/oddities.md` (Memory and resources).

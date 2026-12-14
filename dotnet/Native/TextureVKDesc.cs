@@ -31,4 +31,8 @@ public partial struct TextureVKDesc
 
     [NativeTypeName("nri::Sample_t")]
     public byte sampleNum;
+
+    /// <summary>"VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" makes it "TILED" (requires sparse binding and aliasing too)</summary>
+    [NativeTypeName("VKFlags")]
+    public uint vkImageCreateFlags;
 }

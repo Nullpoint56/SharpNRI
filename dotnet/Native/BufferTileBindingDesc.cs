@@ -9,7 +9,7 @@ public unsafe partial struct BufferTileBindingDesc
     [NativeTypeName("uint64_t")]
     public ulong offset;
 
-    /// <summary>a multiple of "TILE_SIZE", or up to the end of the buffer</summary>
+    /// <summary>a multiple of "TILE_SIZE", or up to the end of the buffer (the last tile is bound whole)</summary>
     [NativeTypeName("uint64_t")]
     public ulong size;
 
@@ -17,7 +17,11 @@ public unsafe partial struct BufferTileBindingDesc
     [NativeTypeName("nri::Memory *")]
     public Memory* memory;
 
-    /// <summary>a multiple of "TILE_SIZE"</summary>
+    /// <summary>a multiple of "TILE_SIZE"; the tiles take consecutive tiles of memory</summary>
     [NativeTypeName("uint64_t")]
     public ulong memoryOffset;
+
+    /// <summary>all tiles take the one tile of memory at "memoryOffset"</summary>
+    [NativeTypeName("bool")]
+    public byte singleMemoryTile;
 }

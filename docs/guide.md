@@ -971,28 +971,35 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
 ### Tiling
 
 - Tiled resources (D3D12 reserved, Vulkan sparse): `device.CreateBuffer` / `CreateTexture` with
-  `BufferUsageBits.TILED` / `TextureUsageBits.TILED`, never bound to memory as a whole.
+  `BufferUsageBits.TILED` / `TextureUsageBits.TILED`, never bound to memory as a whole; or wrapped
+  (`WrapperD3D12.CreateTextureD3D12(..., reserved: true)`, Vulkan with the sparse create flags).
   `device.Tiling.BindTiles(queue, buffers, textures, waits, signals)` binds tiles of
-  `NriApi.TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory, on a queue,
-  after the waits and before the signals; work that uses the tiles waits on a signalled fence
-  (Vulkan does not order sparse binding with later submissions by itself). No heap allocation.
-- Textures: `TEXTURE_2D` (`TEXTURE_3D` at `tiers.tiledResources >= 3`, no attachment usage), one
-  layer, one sample, a format with `FormatSupportBits.TILED`. Tiled buffers have a device address
-  but are no acceleration-structure or micromap storage. `GetTextureTiling(texture)` gives the tile shape in texels and the mips: below
-  `standardMipNum` a mip binds by tile-aligned regions (a region may end at the mip's edge), the
-  rest are packed into `packedTileNum` tiles bound together by naming any packed mip.
+  `NriApi.TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory. It is ordered
+  only by its fences: work that uses the new tiles waits on a signal fence, and the binding waits for
+  work still using the old ones (Vulkan does not order sparse binding with submissions on the same
+  queue). A tile at most once per call. `GRAPHICS` queues; `COMPUTE` / `COPY` where
+  `features.bindTilesOnCompute` / `bindTilesOnCopy`. No heap allocation.
+- Textures: `TEXTURE_2D` with `FormatSupportBits.TILED` (arrays too; arrays with packed mips at
+  `tiers.tiledResources >= 4`) or `TEXTURE_3D` with `FormatSupportBits.TILED_3D` (no attachment
+  usage); one sample, a color format. `GetTextureTiling(texture)` gives the tile shape in texels (may
+  be 0 when every mip is packed) and the mips: below `standardMipNum` a mip binds by tile-aligned
+  regions of one layer (`region.layerOffset`; a region may end at the mip's edge), the rest are packed
+  per layer into `packedTileNum` tiles bound together by naming any packed mip. Tiled buffers have a
+  device address but are no acceleration-structure or micromap storage; a partial last tile is bound
+  whole.
 - Memory for tiles: `AllocateMemory` with the `type` of the tiled resource's `GetMemoryDesc(DEVICE)`
-  (its `size` is the whole resource's). One `NriMemory` holds tiles of many resources;
-  `tiers.memory` 0 keeps buffers, attachments and other textures apart. Freeing memory that tiles
-  are bound to is undefined (not tracked).
-- Unbound tiles: undefined reads at tier 1; reads return 0 at tier 2. RTX 4070 SUPER: tier 3 on both
-  APIs, 128 x 128 tiles for RGBA8.
+  (its `size` is the whole resource's; a `vma` sub-allocation needs an alignment that is a multiple
+  of `TILE_SIZE`). One `NriMemory` holds tiles of many resources; `tiers.memory` 0 keeps buffers,
+  attachments and other textures apart. `SingleMemoryTile: true` maps every tile of a binding to the
+  one memory tile at `MemoryOffset` (a fallback tile). Memory must outlive the GPU use of its tiles
+  (not tracked); a newly bound tile holds undefined data, as a placed resource.
+- Unbound tiles: undefined reads at tier 1; reads return 0 at tier 2. RTX 4070 SUPER: tier 4 on both
+  APIs, 128 x 128 tiles for RGBA8 (3D: 32 x 32 x 16); lavapipe: tier 1, no packed mips.
 - Aliasing: tiles of several resources (or several tiles of one) may be bound to the same memory.
   NVIDIA's Vulkan driver (621.14) returns stale data through one alias after a write through another
   in the same command buffer, barriers notwithstanding, against the spec; across submissions it is
   correct, as is D3D12. On Vulkan, write through one alias and read through another in different
-  submissions. `BindTiles` itself is fine on `COMPUTE` / `COPY` queues where
-  `features.bindTilesOnCompute` / `bindTilesOnCopy` (both on the RTX 4070 SUPER, both APIs).
+  submissions.
 
 ### MeshShader, DescriptorHeap, Imgui
 
