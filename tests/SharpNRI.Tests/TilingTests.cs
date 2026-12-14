@@ -554,6 +554,47 @@ public sealed class TilingTests
         messages.Clear();
     }
 
+    /// <summary>
+    /// The tiles of a region take consecutive memory tiles in x, then y order: texture A's 2 x 2 tile
+    /// region bound to memory tiles 0-3, texture B's tile (0, 0) to memory tile 1, so a block uploaded
+    /// to A's tile (1, 0) reads back from B (same format and size; separate submissions).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_region_takes_consecutive_memory_tiles_in_x_then_y_order(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var tiling = RequireTiling(device, 1);
+
+        using var a = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var b = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = a.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var fence = device.CreateFence();
+        var tileOfB = new TextureRegionDesc { width = 128, height = 128, depth = 1 };
+        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [],
+            [new NriTextureTileBinding(a, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, memory), new NriTextureTileBinding(b, tileOfB, memory, Tile)],
+            signals: [new NriFenceSubmit(fence, 1)]);
+
+        var block = Pattern(43, (int)Tile);
+        var layout = new TextureDataLayoutDesc { rowPitch = 128 * 4, slicePitch = (uint)Tile };
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
+        block.CopyTo(upload.Map());
+        upload.Unmap();
+        SubmitAfter(device, fence, 1, cmd =>
+        {
+            cmd.Barrier([], [], [new NriTextureBarrier(a, Undefined, TextureCopyDestination), new NriTextureBarrier(b, Undefined, TextureCopySource)]);
+            cmd.UploadBufferToTexture(a, new TextureRegionDesc { x = 128, width = 128, height = 128, depth = 1 }, upload, layout);
+        });
+        SubmitAfter(device, fence, 2, cmd => cmd.ReadbackTextureToBuffer(readback, layout, b, tileOfB));
+
+        Assert.True(readback.Map().SequenceEqual(block), $"{backend}: texture B's tile on memory tile 1 does not show texture A's tile (1, 0)");
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
     private static TextureDesc Tiled2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
     {
         type = TextureType.TEXTURE_2D,

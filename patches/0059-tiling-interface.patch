@@ -1073,10 +1073,10 @@ index 4a5aeba8..13289c67 100644
  
  private:
 diff --git a/Source/VK/QueueVK.hpp b/Source/VK/QueueVK.hpp
-index 0c1584af..dedd054d 100644
+index 0c1584af..943d658d 100644
 --- a/Source/VK/QueueVK.hpp
 +++ b/Source/VK/QueueVK.hpp
-@@ -175,6 +175,177 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+@@ -175,6 +175,175 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
      return Result::SUCCESS;
  }
  
@@ -1112,15 +1112,14 @@ index 0c1584af..dedd054d 100644
 +
 +        if (region.mipOffset >= sparseMemoryRequirements.imageMipTailFirstLod)
 +            opaqueBindNum += textureTileBindingDesc.singleMemoryTile ? (uint32_t)(sparseMemoryRequirements.imageMipTailSize / TILE_SIZE) : 1;
-+        else if (textureTileBindingDesc.singleMemoryTile) {
++        else {
 +            const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
 +            const Dim_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) - region.x : region.width;
 +            const Dim_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) - region.y : region.height;
 +            const Dim_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) - region.z : region.depth;
 +
 +            imageBindNum += ((width + granularity.width - 1) / granularity.width) * ((height + granularity.height - 1) / granularity.height) * ((depth + granularity.depth - 1) / granularity.depth);
-+        } else
-+            imageBindNum++;
++        }
 +    }
 +
 +    Scratch<VkSparseMemoryBind> bufferBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, bufferBindNum);
@@ -1193,22 +1192,21 @@ index 0c1584af..dedd054d 100644
 +            const Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
 +            const Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
 +
-+            // One bind for the region, or one per tile of it
-+            const uint32_t stepX = textureTileBindingDesc.singleMemoryTile ? granularity.width : width;
-+            const uint32_t stepY = textureTileBindingDesc.singleMemoryTile ? granularity.height : height;
-+            const uint32_t stepZ = textureTileBindingDesc.singleMemoryTile ? granularity.depth : depth;
++            // One bind per tile: the memory order of the blocks of a larger bind is not defined, D3D12 walks tiles in "x", "y", "z" order
++            const VkDeviceSize memoryStep = textureTileBindingDesc.singleMemoryTile ? 0 : TILE_SIZE;
 +            const uint32_t firstBind = imageBindIndex;
++            uint32_t tileIndex = 0;
 +
-+            for (uint32_t z = 0; z < depth; z += stepZ) {
-+                for (uint32_t y = 0; y < height; y += stepY) {
-+                    for (uint32_t x = 0; x < width; x += stepX) {
++            for (uint32_t z = 0; z < depth; z += granularity.depth) {
++                for (uint32_t y = 0; y < height; y += granularity.height) {
++                    for (uint32_t x = 0; x < width; x += granularity.width) {
 +                        VkSparseImageMemoryBind& bind = imageBinds[imageBindIndex++];
 +                        bind = {};
 +                        bind.subresource = {VK_IMAGE_ASPECT_COLOR_BIT, region.mipOffset, region.layerOffset};
 +                        bind.offset = {(int32_t)(region.x + x), (int32_t)(region.y + y), (int32_t)(region.z + z)};
-+                        bind.extent = {std::min(stepX, width - x), std::min(stepY, height - y), std::min(stepZ, depth - z)};
++                        bind.extent = {std::min(granularity.width, width - x), std::min(granularity.height, height - y), std::min(granularity.depth, depth - z)};
 +                        bind.memory = memoryHandle;
-+                        bind.memoryOffset = memoryOffset;
++                        bind.memoryOffset = memory ? memoryOffset + memoryStep * tileIndex++ : 0;
 +                    }
 +                }
 +            }
