@@ -92,9 +92,9 @@ public sealed class AdapterEnumerationTests(ITestOutputHelper output)
 
     /// <summary>
     /// A process that uses the Agility SDK loads one D3D12 runtime, the SDK's D3D12Core.dll, whether
-    /// NRI enumerates the adapters itself (a D3D12 device created with no adapter, patch 0055) or the
+    /// NRI enumerates the adapters itself (a D3D12 device created with no adapter, NRI #338) or the
     /// application enumerates first (NriAdapter.Enumerate selects the SDK through
-    /// nriSetD3D12AgilitySdkPath, patch 0056). Before, the enumeration's D3D12 probes loaded the
+    /// nriSetD3D12AgilitySdkPath, NRI #341). Before, the enumeration's D3D12 probes loaded the
     /// system's D3D12Core.dll first and the device then loaded the SDK's beside it: overlays and
     /// capture tools that hook the first runtime miss the one the device runs on.
     /// </summary>

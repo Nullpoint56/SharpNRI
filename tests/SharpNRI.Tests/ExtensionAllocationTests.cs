@@ -1,7 +1,7 @@
 // The extensions' per-frame paths allocate nothing on the managed heap, measured the way
 // AllocationTests measures the core recording path: on NONE (which does nothing per call, so any
 // managed allocation in the loop is the binding's), after a warm-up, over many iterations.
-// Covered: MeshShader draws, SplitBarrier halves (every overload), Tiling binds and queries, DescriptorHeap writes and binding, Streamer uploads (single and
+// Covered: MeshShader draws, SplitBarrier halves (every overload), Sparse binds and queries, DescriptorHeap writes and binding, Streamer uploads (single and
 // multi-chunk), Upscaler dispatch, Imgui copy and draw, Video decode with a neutral H.264 picture
 // desc (marshalled through the per-thread scratch arena), and a low-latency submit.
 
@@ -36,9 +36,9 @@ public sealed class ExtensionAllocationTests
         using var picture = device.Video.CreateVideoPicture(new NriVideoPictureDesc { Texture = texture, Usage = VideoPictureUsage.DECODE_OUTPUT });
         using var swapChain = device.SwapChain.CreateSwapChain(new NriSwapChainDesc { Window = new NriWindow { Windows = new NriWindowsWindow(0x1234) }, Queue = queue, Width = 8, Height = 8, TextureNum = 2 });
         using var splitBarrier = device.SplitBarrier.Create();
-        using var tiledBuffer = device.CreateBuffer(new BufferDesc { size = 2 * NriApi.TILE_SIZE, usage = BufferUsageBits.TILED });
-        using var tiledTexture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
-        using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.TILE_SIZE, type = tiledBuffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var sparseBuffer = device.CreateBuffer(new BufferDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, usage = BufferUsageBits.SPARSE });
+        using var sparseTexture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
+        using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, type = sparseBuffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var tileFence = device.CreateFence();
 
         // Everything passed by span or memory is built once, here.
@@ -63,8 +63,8 @@ public sealed class ExtensionAllocationTests
         NriBufferBarrier[] bufferBarriers = [new(buffer, indirect, indirect)];
         NriTextureBarrier[] textureBarriers = [new(texture, sampled, sampled)];
         NriCommandBuffer[] commandBuffers = [];
-        NriBufferTileBinding[] tileBuffers = [new(tiledBuffer, 0, NriApi.TILE_SIZE, tileMemory)];
-        NriTextureTileBinding[] tileTextures = [new(tiledTexture, new TextureRegionDesc(), tileMemory, NriApi.TILE_SIZE)];
+        NriSparseBufferMemoryBinding[] tileBuffers = [new(sparseBuffer, 0, NriApi.SPARSE_TILE_SIZE, tileMemory)];
+        NriSparseTextureMemoryBinding[] tileTextures = [new(sparseTexture, new TextureRegionDesc(), tileMemory, NriApi.SPARSE_TILE_SIZE)];
         NriFenceSubmit[] tileFences = [new(tileFence, 1)];
 
         void Frame()
@@ -96,8 +96,8 @@ public sealed class ExtensionAllocationTests
             device.Streamer.EndStreamerFrame(streamer);
             queue.Submit(commandBuffers, default, default, swapChain, 1);
             device.LowLatency.SetLatencyMarker(swapChain, 1, LatencyMarker.SIMULATION_START);
-            device.Tiling.BindTiles(queue, tileBuffers, tileTextures, tileFences, tileFences);
-            _ = device.Tiling.GetTextureTiling(tiledTexture);
+            device.Sparse.BindSparseMemory(queue, tileBuffers, tileTextures, tileFences, tileFences);
+            _ = device.Sparse.GetTextureSparseDesc(sparseTexture);
         }
 
         Frame(); // warm-up: JIT, static constructors, the scratch arena's first chunk, the ArrayPool bucket

@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>A convenient way to fit pipeline layout settings into the device limits, respecting various restrictions</summary>
+/// <summary>Fit a pipeline layout to the device limits</summary>
 public partial struct PipelineLayoutSettingsDesc
 {
     [NativeTypeName("uint32_t")]
@@ -25,7 +25,7 @@ public partial struct PipelineLayoutSettingsDesc
     [NativeTypeName("bool")]
     public byte useDescriptorHeap;
 
-    /// <summary>D3D12 only (see "NRI.hlsl" for more details)</summary>
+    /// <summary>D3D12: see "NRI.hlsl"</summary>
     [NativeTypeName("bool")]
     public byte enableD3D12DrawParametersEmulation;
 

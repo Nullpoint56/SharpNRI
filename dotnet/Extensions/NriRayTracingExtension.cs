@@ -435,11 +435,11 @@ public sealed unsafe class NriRayTracingExtension
     }
 
     /// <summary>Binds each structure into its memory; each memory refuses disposal until its structures are disposed.</summary>
-    public void BindAccelerationStructureMemory(ReadOnlySpan<(NriAccelerationStructure Structure, NriMemory Memory, ulong Offset)> bindings)
+    public void BindAccelerationStructureMemory(ReadOnlySpan<(NriAccelerationStructure Structure, NriMemory Memory, ulong MemoryOffset)> bindings)
     {
         var native = stackalloc BindAccelerationStructureMemoryDesc[bindings.Length];
         for (var i = 0; i < bindings.Length; i++)
-            native[i] = new BindAccelerationStructureMemoryDesc { accelerationStructure = bindings[i].Structure.Live, memory = bindings[i].Memory.Live, offset = bindings[i].Offset };
+            native[i] = new BindAccelerationStructureMemoryDesc { accelerationStructure = bindings[i].Structure.Live, memory = bindings[i].Memory.Live, memoryOffset = bindings[i].MemoryOffset };
         NriException.Check(Table.BindAccelerationStructureMemory(native, (uint)bindings.Length), "BindAccelerationStructureMemory");
         foreach (var (structure, memory, _) in bindings) structure.BoundTo(memory);
     }
@@ -497,11 +497,11 @@ public sealed unsafe class NriRayTracingExtension
     }
 
     /// <summary>Binds each micromap into its memory; each memory refuses disposal until its micromaps are disposed.</summary>
-    public void BindMicromapMemory(ReadOnlySpan<(NriMicromap Micromap, NriMemory Memory, ulong Offset)> bindings)
+    public void BindMicromapMemory(ReadOnlySpan<(NriMicromap Micromap, NriMemory Memory, ulong MemoryOffset)> bindings)
     {
         var native = stackalloc BindMicromapMemoryDesc[bindings.Length];
         for (var i = 0; i < bindings.Length; i++)
-            native[i] = new BindMicromapMemoryDesc { micromap = bindings[i].Micromap.Live, memory = bindings[i].Memory.Live, offset = bindings[i].Offset };
+            native[i] = new BindMicromapMemoryDesc { micromap = bindings[i].Micromap.Live, memory = bindings[i].Memory.Live, memoryOffset = bindings[i].MemoryOffset };
         NriException.Check(Table.BindMicromapMemory(native, (uint)bindings.Length), "BindMicromapMemory");
         foreach (var (micromap, memory, _) in bindings) micromap.BoundTo(memory);
     }

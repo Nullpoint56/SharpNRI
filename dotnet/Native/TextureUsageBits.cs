@@ -28,6 +28,6 @@ public enum TextureUsageBits : ushort
     VIDEO_REFERENCE_ONLY = (1 << 9),
     /// <summary>VIDEO_* Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)</summary>
     VIDEO_OUTPUT_ONLY = (1 << 10),
-    /// <summary>- Tiled texture, created without memory (see "NRITiling.h", requires "tiers.tiledResources != 0")</summary>
-    TILED = (1 << 11),
+    /// <summary>- Sparse texture, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")</summary>
+    SPARSE = (1 << 11),
 }

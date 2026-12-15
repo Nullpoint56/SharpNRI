@@ -31,7 +31,7 @@ public unsafe partial struct SwapChainDesc
     [NativeTypeName("uint8_t")]
     public byte queuedFrameNum;
 
-    /// <summary>Present scaling and positioning, silently ignored if "features.resizableSwapChain" is not supported or not supported by the implicitly choosen present mode VK: if scaling is not supported, "OUT_OF_DATE" error is triggered on resizing</summary>
+    /// <summary>Present scaling and positioning take effect only if "features.resizableSwapChain" and the selected present mode support them VK: if scaling is not supported, "OUT_OF_DATE" error is triggered on resizing</summary>
     [NativeTypeName("nri::Scaling")]
     public Scaling scaling;
 
@@ -41,7 +41,7 @@ public unsafe partial struct SwapChainDesc
     [NativeTypeName("nri::Gravity")]
     public Gravity gravityY;
 
-    /// <summary>VK only: requires "VK_EXT_hdr_metadata"; ignored on Windows and by other backends</summary>
+    /// <summary>VK: requires "VK_EXT_hdr_metadata" and is ignored on Windows; other backends ignore this field</summary>
     [NativeTypeName("const HdrMetadata *")]
     public HdrMetadata* hdrMetadata;
 }

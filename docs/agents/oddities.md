@@ -327,7 +327,7 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   before NRI reads past it; subresources layer-major; exact on VK, D3D12, WARP. **NV12 refused**: VK
   VUID-VkCopyBufferToImageInfo2-dstImage-07981 (both planes in one region), D3D12 error 1417 (the
   second plane's barrier).
-- **Tiled resources (patch 0059 on `next`, `TilingInterface`).** NRI main has none; the maintainer asked
+- **Sparse resources (`SparseInterface`; NRI main since #343, 2026-12-15).** Filed as tiled resources (0059 on `next`); the maintainer renamed them to sparse after merging (e48a3bdd). Before, NRI main had none; the maintainer asked
   for them in #26 (open since 2024-01) and reviewed a draft interface there (2024-01-30: tiles from
   `Memory`, no pool object; usage bits; one batched queue call); the draft PR #28 (D3D12 only) was
   closed unmerged by its author in 2026-02. 0059 follows that review; scope set by the owner
@@ -358,10 +358,10 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   both, tile binding on all three queue types; RGBA8: 128 x 128 tiles (3D 32 x 32 x 16), 512 x 512 x
   10 mips has 3 standard mips and 7 packed into one tile per layer, on both; buffer, 2D, array and 3D
   tiles, packed mips per layer, a repeated memory tile, wrapped resources and a partial last buffer
-  tile hold uploads, an unbound tile reads 0 and its memory again once bound (`TilingTests`); NRI
+  tile hold uploads, an unbound tile reads 0 and its memory again once bound (`SparseTests`); NRI
   validation, the D3D12 debug layer and the Khronos layer silent. Lavapipe (WSL): tier 1 (no
   `residencyNonResidentStrict`) and no packed mips at all, which Vulkan allows: code must not assume a
-  mip tail. `BindTiles` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan: aliased
+  mip tail. `BindSparseMemory` allocates nothing (`ExtensionAllocationTests`). **NVIDIA Vulkan: aliased
   sparse memory reads stale within a command buffer (driver defect, not patched).** The spec ("Sparse
   Memory Aliasing"): with `sparseResidencyAliased` and every resource created `SPARSE_ALIASED`, buffers
   only, "reading physical memory from multiple aliased locations will return the same value", given
@@ -406,8 +406,8 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   `D3D12DebugLayerTests.A_texture_barrier_whose_side_has_no_access_records_on_both_backends`: six
   shapes clean on both backends, not even a warning for `COMMON` as a before-access. NRI validation
   does not check the rule; buffer and global barriers have no layout. A texture side whose stages
-  include `CLEAR_STORAGE` was refused even so (patch 0053, below).
-- **Global and buffer barrier sides with stages and access `NONE` (D3D12; patch 0053 on `next`).** Vulkan's
+  include `CLEAR_STORAGE` was refused even so (fixed upstream by #339, below).
+- **Global and buffer barrier sides with stages and access `NONE` (D3D12; NRI main since #339, 2026-12-07, in the maintainer's shape).** Vulkan's
   execution dependency, all a write after a read needs. NRI main 9880826b records it as
   `D3D12_BARRIER_ACCESS_NO_ACCESS` with the stages' sync, and `NO_ACCESS` means "not accessed in this
   `ExecuteCommandLists` scope" (enhanced barriers specification). Measured 2026-12-07 (RTX 4070 SUPER,
@@ -425,12 +425,12 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   bits D3D12_BARRIER_ACCESS_COMMON", though the specification lists `COMMON` with any sync);
   `UNORDERED_ACCESS` is refused with `SYNC_COPY` and with the `COMMON` texture layout (`GENERAL`); a
   global barrier with `COMMON` before must have `COMMON` after ("Global barriers must set AccessAfter
-  to D3D12_BARRIER_ACCESS_COMMON when AccessBefore is D3D12_BARRIER_ACCESS_COMMON"). Hence 0053:
+  to D3D12_BARRIER_ACCESS_COMMON when AccessBefore is D3D12_BARRIER_ACCESS_COMMON"). Hence #339 (0053 on `next` until 2026-12-15):
   `COMMON` for such a side, `SYNC_ALL` when its stages include `CLEAR_STORAGE` (also on texture
   sides), and `COMMON` after `COMMON` on global barriers. `COMMON` on a buffer holding acceleration
   structures, which the specification refuses as an after-access, recorded clean; a micromap buffer is
   not measured. Caller's rule
-  without 0053: name the real access on the side before a write.
+  on an NRI older than #339 (v192 included): name the real access on the side before a write.
 - **Split barriers (patch 0057 on `next`, `SplitBarrierInterface`).** NRI main has none (no issue, PR or
   commit mentions them, 2026-12-07). The patch: D3D12 records the barrier groups twice with
   `D3D12_BARRIER_SYNC_SPLIT` on the inner sides (legacy barriers and video buffers: whole at the end);
@@ -560,12 +560,12 @@ pixels of a 64x64 target exactly).
   `stencil-only-clear` so a crash fails the test, not the run). D3D12 did not clear the stencil of a
   depth-stencil view passed as `depth` only, which "may be treated as depth-stencil" (N4, #298,
   c8fe3b2; `A_depth_stencil_view_passed_as_depth_alone_clears_its_stencil_too`).
-- **Integer colour attachments cleared with the value's bits as floats (D3D12, D3D11; patch 0058 on `next`).**
+- **Integer colour attachments cleared with the value's bits as floats (D3D12, D3D11; NRI main since #342, 2026-12-15; the maintainer simplified the conversion, a070d81d).**
   `CmdBeginRendering` with `LoadOp::CLEAR` and `CmdClearAttachments` passed `&color.f.x` to
   `ClearRenderTargetView` (D3D11 also `ClearView`) whatever the format, and D3D converts floats to an
   integer target's values: `R32_UINT` cleared to 0x00ABCDEF (a denormal as float) and `R32_SINT` to
   -0x00ABCDEF (a NaN) read back 0 on D3D12, exact on Vulkan (NRI main 9880826b, 2026-12-12, reported
-  downstream). `CmdClearStorage` already chose by `isInteger`. 0058 converts `ui` / `i` to floats,
+  downstream). `CmdClearStorage` already chose by `isInteger`. #342 (0058 on `next` until 2026-12-15) converts `ui` / `i` to floats,
   in the clears and in D3D12's optimized clear value at creation, which must equal the clear's
   (`TextureCopyTests.An_integer_colour_attachment_takes_the_integer_clear_value`; the debug layer's
   mismatch warning does not reach NRI's callback, so the creation side is not measured). A float holds an
@@ -687,21 +687,21 @@ Measured by `DebugAidTests`.
 - `ApplyToGlobalState`, not device-from-factory, so the debug layer, DRED and AGS's
   `agsDriverExtensionsDX12_CreateDevice` see the same SDK. **Process-wide**: once applied, the
   inbox runtime is unreachable (`AgilityTests`). The adapter probe in `nriEnumerateAdapters` stays
-  on the inbox runtime on purpose upstream, and a process then holds two D3D12 runtimes (patches
-  0055 and 0056 on `next`, below).
-- **Two D3D12 runtimes in one process (patches 0055 and 0056 on `next`).** On NRI main 9880826b a
+  on the inbox runtime on purpose upstream, and a process then held two D3D12 runtimes (NRI #338
+  and #341, below).
+- **Two D3D12 runtimes in one process (NRI main since #338 and #341, 2026-12-07, polished by the maintainer: 934b2d61, 5f2d813c falls back when the Agility selection fails).** On NRI main 9880826b a
   D3D12 device created with a path and no adapter loads `C:\WINDOWS\SYSTEM32\D3D12Core.dll` (the
   enumeration's probes) and then the SDK's (`AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime`,
   measured 2026-12-07); so does an application that enumerates first. Tools that hook the first
   runtime miss the device's: a downstream renderer saw RivaTuner hook the system one (2026-12-02).
-  0055 applies the path in `nriCreateDevice` before its enumeration; 0056 adds
+  #338 (0055) applies the path in `nriCreateDevice` before its enumeration; #341 (0056) adds
   `nriSetD3D12AgilitySdkPath` for an application that enumerates first, and `NriAdapter.Enumerate`
   calls it with the path `NriDevice.Create` would use (`""`: none). In a process where nothing D3D12
   has run, `CreateDeviceFactory` and `ApplyToGlobalState` succeed but `InitializeFromGlobalState`
   fails with `D3D12_ERROR_INVALID_REDIST` (0x887E0003); after any D3D12 use, even
   `D3D12GetDebugInterface`, it succeeds (measured 2026-12-07, Agility 1.621). Upstream's apply works only
   because the probes ran first: with a path and an adapter that did not come from a D3D12
-  enumeration, device creation fails with `INVALID_SDK`. 0055 reads that error from that call as
+  enumeration, device creation fails with `INVALID_SDK`. #338 reads that error from that call as
   "nothing to preserve" only when no `D3D12Core.dll` was loaded before it. `d3d12.dll` may not be loaded yet either (the build delay-loads it), so
   the helper loads it for `D3D12GetInterface`. Caller's rule: a device on the inbox runtime after an
   enumeration needs `""` for the enumeration too (`NriTestDevice.AdapterFor(api, "")`).

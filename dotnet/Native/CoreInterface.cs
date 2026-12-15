@@ -16,11 +16,11 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("FormatSupportBits (*)(const Device &, Format) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, Format, FormatSupportBits> GetFormatSupport;
 
-    /// <summary>Returns a pre-created queue (see "DeviceCreationDesc" or wrapper extensions). "UNSUPPORTED" if no queues of "queueType"; "INVALID_ARGUMENT" if "queueIndex" is out of range. VK: with only one queue type obtained (e.g. "GRAPHICS"), NRI can use "EXCLUSIVE" sharing internally: no local ownership transfers are needed. Additional queues (e.g. "COMPUTE" or "COPY") enable "CONCURRENT" sharing for new resources where needed. Get all participating queues before resource creation; explicit "SharingMode::EXCLUSIVE" textures are exempt. Buffers follow D3D12: ownership transfers are only needed to or from an external user</summary>
+    /// <summary>Returns "UNSUPPORTED" if no queues of this type were created, or "INVALID_ARGUMENT" if "queueIndex" is out of range. VK: get all participating queues before creating resources. One queue type allows "EXCLUSIVE" sharing. Additional types enable "CONCURRENT" sharing where needed. Textures explicitly created with "SharingMode::EXCLUSIVE" are exempt. Buffers need ownership transfers only to or from an external user</summary>
     [NativeTypeName("Result (*)(Device &, QueueType, uint32_t, Queue *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, QueueType, uint, Queue**, Result> GetQueue;
 
-    /// <summary>Create (doesn't assume allocation of big chunks of memory on the device, but it happens for some entities implicitly)</summary>
+    /// <summary>Create objects (some allocate device memory internally)</summary>
     [NativeTypeName("Result (*)(Queue &, CommandAllocator *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Queue*, CommandAllocator**, Result> CreateCommandAllocator;
 
@@ -118,7 +118,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("Result (*)(const BindTextureMemoryDesc *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<BindTextureMemoryDesc*, uint, Result> BindTextureMemory;
 
-    /// <summary>Resources and memory (D3D12 style) - "Get[Resource]MemoryDesc2" requires "maintenance4" support on Vulkan - "memory, offset" pair can be replaced with a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro to create a placed resource in the corresponding memory using VMA (AMD Virtual Memory Allocator) implicitly requires "features.getMemoryDesc2"</summary>
+    /// <summary>Resources and memory (D3D12 style) - VK: "Get[Resource]MemoryDesc2" requires "maintenance4" - Pass a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro in place of "memory, offset" to select a heap and let NRI allocate the backing memory requires "features.getMemoryDesc2"</summary>
     [NativeTypeName("void (*)(const Device &, const BufferDesc &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, BufferDesc*, MemoryLocation, MemoryDesc*, void> GetBufferMemoryDesc2;
 
@@ -138,7 +138,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("Result (*)(Device &, Memory *, uint64_t, const TextureDesc &, Texture *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, Memory*, ulong, TextureDesc*, Texture**, Result> CreatePlacedTexture;
 
-    /// <summary>Descriptor set management (entities don't require destroying) - if "ALLOW_UPDATE_AFTER_SET" not used, descriptor sets (and data pointed to by descriptors) must be updated before "CmdSetDescriptorSet" - "ResetDescriptorPool" resets the entire pool and wipes out all allocated descriptor sets. "DescriptorSet" is a tiny struct (&lt;= 48 bytes), so lots of descriptor sets can be created in advance and reused without calling "ResetDescriptorPool" - when directly indexed, a descriptor pool backs the directly indexed arrays: - D3D12: "GetDescriptorSetOffsets" returns offsets in resource and sampler descriptor heaps - these offsets are needed in shaders, if the corresponding descriptor set is not the first allocated from the descriptor pool - VK: "GetDescriptorSetOffsets" returns "0" - use "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" DXC options to define bindings mimicking corresponding heaps</summary>
+    /// <summary>Descriptor sets - Update descriptors and the data they reference before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET" - Sets have no individual destroy call. "ResetDescriptorPool" invalidates every set from the pool - D3D12: for directly indexed arrays, use the offsets from "GetDescriptorSetOffsets" in shaders for sets allocated after the first - VK: "GetDescriptorSetOffsets" returns zero. Use DXC's "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" to select the matching bindings</summary>
     [NativeTypeName("Result (*)(DescriptorPool &, const PipelineLayout &, uint32_t, DescriptorSet **, uint32_t, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<DescriptorPool*, PipelineLayout*, uint, DescriptorSet**, uint, uint, Result> AllocateDescriptorSets;
 
@@ -224,7 +224,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandBuffer &, const RenderingDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, RenderingDesc*, void> CmdBeginRendering;
 
-    /// <summary>{ { Clear ("rects" require the corresponding "features.rectColorClears" or "features.rectDepthStencilClears")</summary>
+    /// <summary>{ { Clear ("rects" require the corresponding "features.rectColorClears" or "features.rectDepthStencilClears") METAL: clears during an active occlusion query are unsupported with memoryless attachments</summary>
     [NativeTypeName("void (*)(CommandBuffer &, const ClearAttachmentDesc *, uint32_t, const Rect *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, ClearAttachmentDesc*, uint, Rect*, uint, void> CmdClearAttachments;
 
@@ -255,11 +255,11 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandBuffer &, const Buffer &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Buffer*, ulong, void> CmdDispatchIndirect;
 
-    /// <summary>Copy (outside of rendering)</summary>
+    /// <summary>Copy (outside of rendering) WGPU: offsets and size must be 4-byte aligned</summary>
     [NativeTypeName("void (*)(CommandBuffer &, Buffer &, uint64_t, const Buffer &, uint64_t, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Buffer*, ulong, Buffer*, ulong, ulong, void> CmdCopyBuffer;
 
-    /// <summary>METAL: a single-plane depth-stencil copy requires identical non-multisampled formats</summary>
+    /// <summary>METAL: single-plane depth-stencil copies require matching formats and single-sample textures</summary>
     [NativeTypeName("void (*)(CommandBuffer &, Texture &, const TextureRegionDesc *, const Texture &, const TextureRegionDesc *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Texture*, TextureRegionDesc*, Texture*, TextureRegionDesc*, void> CmdCopyTexture;
 
@@ -269,7 +269,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandBuffer &, Buffer &, const TextureDataLayoutDesc &, const Texture &, const TextureRegionDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Buffer*, TextureDataLayoutDesc*, Texture*, TextureRegionDesc*, void> CmdReadbackTextureToBuffer;
 
-    /// <summary>offset and size must be multiples of 4</summary>
+    /// <summary>offset and size must be 4-byte aligned</summary>
     [NativeTypeName("void (*)(CommandBuffer &, Buffer &, uint64_t, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Buffer*, ulong, ulong, void> CmdZeroBuffer;
 
@@ -292,6 +292,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandBuffer &, QueryPool &, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, QueryPool*, uint, void> CmdEndQuery;
 
+    /// <summary>WGPU: "dstOffset" must be 4-byte aligned</summary>
     [NativeTypeName("void (*)(CommandBuffer &, const QueryPool &, uint32_t, uint32_t, Buffer &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, QueryPool*, uint, uint, Buffer*, ulong, void> CmdCopyQueries;
 
@@ -305,11 +306,11 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandBuffer &, const char *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, sbyte*, uint, void> CmdAnnotation;
 
-    /// <summary>} } D3D11 performs state tracking and resets it there</summary>
+    /// <summary>} } D3D11: resets tracked state</summary>
     [NativeTypeName("Result (*)(CommandBuffer &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Result> EndCommandBuffer;
 
-    /// <summary>Annotations for profiling tools: command queue - D3D11: NOP</summary>
+    /// <summary>Queue profiling annotations D3D11: no effect</summary>
     [NativeTypeName("void (*)(Queue &, const char *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Queue*, sbyte*, uint, void> QueueBeginAnnotation;
 
@@ -350,7 +351,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(CommandAllocator &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandAllocator*, void> ResetCommandAllocator;
 
-    /// <summary>Host address D3D11: no persistent mapping D3D12: persistent mapping, "Map/Unmap" do nothing VK: persistent mapping, but "Unmap" can do a flush if underlying memory is not "HOST_COHERENT" (unlikely)</summary>
+    /// <summary>Host address D3D12/VK: map persistently, D3D11: maps on demand VK: "Unmap" may flush non-coherent memory. WGPU: an unaligned upload may wait for GPU readback to preserve adjacent bytes "WHOLE_SIZE" maps from "offset" to the end of the buffer</summary>
     [NativeTypeName("void *(*)(Buffer &, uint64_t, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Buffer*, ulong, ulong, void*> MapBuffer;
 
@@ -368,11 +369,11 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("uint64_t (*)(const Buffer &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Buffer*, ulong> GetBufferDeviceAddress;
 
-    /// <summary>Pipeline cache (PSO blob storage, persisted across runs) - Threadsafe: no, external synchronization required, call after all pipeline creations using this cache have completed - 2-call pattern: pass "dst = NULL" to query required "size", then call again with allocated "dst"</summary>
+    /// <summary>Pipeline cache (PSO blob storage, persisted across runs) - Synchronize access externally and wait for all pipeline creation using this cache to finish - 2-call pattern: pass "dst = NULL" to query required "size", then call again with allocated "dst"</summary>
     [NativeTypeName("Result (*)(PipelineCache &, void *, uint64_t &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<PipelineCache*, void*, ulong*, Result> GetPipelineCacheData;
 
-    /// <summary>Debug name for any object declared as "NriForwardStruct" (skipped for buffers &amp; textures in D3D if they are not bound to a memory)</summary>
+    /// <summary>Debug names apply to any object declared with "NriForwardStruct". D3D12/D3D11: skips buffers and textures that have no bound memory</summary>
     [NativeTypeName("void (*)(Object *, const char *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<void*, sbyte*, void> SetDebugName;
 

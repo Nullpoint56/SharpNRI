@@ -20,7 +20,7 @@ public unsafe partial struct AttachmentDesc
     [NativeTypeName("nri::ResolveOp")]
     public ResolveOp resolveOp;
 
-    /// <summary>Prepare with "RESOLVE_ATTACHMENT_DESTINATION" access and "RESOLVE_ATTACHMENT" stage before "CmdBeginRendering". Both "descriptor" and "resolveDst" (if specified) must remain valid through "CmdEndRendering". Resolve views cannot use "GENERAL" or "INPUT_ATTACHMENT" layouts. "SharingMode::SIMULTANEOUS" textures are not supported. single-sample attachment view receiving resolved values from "descriptor"</summary>
+    /// <summary>Prepare with "RESOLVE_ATTACHMENT_DESTINATION" access and "RESOLVE_ATTACHMENT" stage before "CmdBeginRendering". Both "descriptor" and "resolveDst" (if specified) must remain valid through "CmdEndRendering". Resolve views cannot use "GENERAL" or "INPUT_ATTACHMENT" layouts. "SharingMode::SIMULTANEOUS" textures are not supported single-sample attachment view receiving resolved values from "descriptor"</summary>
     [NativeTypeName("nri::Descriptor *")]
     public Descriptor* resolveDst;
 }

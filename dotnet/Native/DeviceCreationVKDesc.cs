@@ -42,7 +42,7 @@ public unsafe partial struct DeviceCreationVKDesc
     [NativeTypeName("bool")]
     public byte enableNRIValidation;
 
-    /// <summary>page-clears are fast, but memory is not cleared by default in VK</summary>
+    /// <summary>VK: memory is not cleared by default; page clears are fast</summary>
     [NativeTypeName("bool")]
     public byte enableMemoryZeroInitialization;
 

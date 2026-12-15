@@ -9,7 +9,7 @@ public enum Topology : byte
     LINE_STRIP,
     TRIANGLE_LIST,
     TRIANGLE_STRIP,
-    /// <summary>WGPU: unsupported METAL: adjacency requires a geometry shader, "TRIANGLE_STRIP_WITH_ADJACENCY" is unsupported</summary>
+    /// <summary>METAL: adjacency requires a geometry shader, "TRIANGLE_STRIP_WITH_ADJACENCY" is unsupported. WGPU: unsupported</summary>
     LINE_LIST_WITH_ADJACENCY,
     LINE_STRIP_WITH_ADJACENCY,
     TRIANGLE_LIST_WITH_ADJACENCY,

@@ -363,8 +363,8 @@ public sealed class TextureCopyTests
     /// An integer colour attachment takes the integer clear value, through both clears of a render
     /// pass: CmdBeginRendering with LoadOp CLEAR, and CmdClearAttachments with no rects. R32_UINT
     /// takes 0x00ABCDEF and R32_SINT -0x00ABCDEF, both below 2^24, so exact as floats too (D3D12's
-    /// ClearRenderTargetView takes floats and converts them to the target's format). Before patch
-    /// 0058 NRI's D3D12 backend passed the value's bits as floats: 0x00ABCDEF is a denormal there and
+    /// ClearRenderTargetView takes floats and converts them to the target's format). Before NRI #342
+    /// NRI's D3D12 backend passed the value's bits as floats: 0x00ABCDEF is a denormal there and
     /// -0x00ABCDEF a NaN, and both targets came out 0.
     /// </summary>
     [Theory]

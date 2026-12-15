@@ -621,7 +621,7 @@ Acquired once per device on first use. `device.TryX` is null when the backend la
 |---|---|---|---|
 | `RayTracing`, `MeshShader`, `DescriptorHeap`, `Streamer`, `SwapChain`, `LowLatency`, `Upscaler`, `Imgui`, `Video` | yes | per device | per device |
 | `SplitBarrier` | yes | `synchronization2` (and `events` on portability devices) | yes |
-| `Tiling` | yes | `tiers.tiledResources != 0` | `tiers.tiledResources != 0` |
+| `Sparse` | yes | `tiers.sparseResources != 0` | `tiers.sparseResources != 0` |
 | `WrapperVK` | no | yes | no |
 | `WrapperD3D12` | no | no | yes |
 
@@ -968,36 +968,36 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   A hint: on an RTX 4070 SUPER (NRI main 9880826b + 0057) no placement was faster than a whole barrier
   before the consumer (`SplitBarrierTests`); measure your own frame.
 
-### Tiling
+### Sparse
 
-- Tiled resources (D3D12 reserved, Vulkan sparse): `device.CreateBuffer` / `CreateTexture` with
-  `BufferUsageBits.TILED` / `TextureUsageBits.TILED`, never bound to memory as a whole; or wrapped
+- Sparse resources (D3D12 reserved, Vulkan sparse): `device.CreateBuffer` / `CreateTexture` with
+  `BufferUsageBits.SPARSE` / `TextureUsageBits.SPARSE`, never bound to memory as a whole; or wrapped
   (`WrapperD3D12.CreateTextureD3D12(..., reserved: true)`, Vulkan with the sparse create flags).
-  `device.Tiling.BindTiles(queue, buffers, textures, waits, signals)` binds tiles of
-  `NriApi.TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory. It is ordered
+  `device.Sparse.BindSparseMemory(queue, buffers, textures, waits, signals)` binds tiles of
+  `NriApi.SPARSE_TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory. It is ordered
   only by its fences: work that uses the new tiles waits on a signal fence, and the binding waits for
   work still using the old ones (Vulkan does not order sparse binding with submissions on the same
   queue). A tile at most once per call. `GRAPHICS` queues; `COMPUTE` / `COPY` where
-  `features.bindTilesOnCompute` / `bindTilesOnCopy`. No heap allocation.
+  `features.sparseBindingOnCompute` / `sparseBindingOnCopy`. No heap allocation.
 - Cost on D3D12: each native `UpdateTileMappings` call has a fixed cost (about 78 µs per call on an
   RTX 4070 SUPER), and consecutive bindings of the same resource to the same memory go into one call.
   Keep a resource's bindings next to each other and its tiles in few, large memories: 256 scattered
   single-tile bindings took 20.0 ms one call each and 1.95 ms merged.
-- Textures: `TEXTURE_2D` with `FormatSupportBits.TILED` (arrays too; arrays with packed mips at
-  `tiers.tiledResources >= 4`) or `TEXTURE_3D` with `FormatSupportBits.TILED_3D` (no attachment
-  usage); one sample, a color format. `GetTextureTiling(texture)` gives the tile shape in texels (may
+- Textures: `TEXTURE_2D` with `FormatSupportBits.SPARSE` (arrays too; arrays with packed mips at
+  `tiers.sparseResources >= 4`) or `TEXTURE_3D` with `FormatSupportBits.SPARSE_3D` (no attachment
+  usage); one sample, a color format. `GetTextureSparseDesc(texture)` gives the tile shape in texels (may
   be 0 when every mip is packed) and the mips: below `standardMipNum` a mip binds by tile-aligned
   regions of one layer (`region.layerOffset`; a region may end at the mip's edge), the rest are packed
-  per layer into `packedTileNum` tiles bound together by naming any packed mip. Tiled buffers have a
+  per layer into `packedTileNum` tiles bound together by naming any packed mip. Sparse buffers have a
   device address but are no acceleration-structure or micromap storage; a partial last tile is bound
   whole.
-- Memory for tiles: `AllocateMemory` with the `type` of the tiled resource's `GetMemoryDesc(DEVICE)`
+- Memory for tiles: `AllocateMemory` with the `type` of the sparse resource's `GetMemoryDesc(DEVICE)`
   (its `size` is the whole resource's; a `vma` sub-allocation needs an alignment that is a multiple
-  of `TILE_SIZE`). One `NriMemory` holds tiles of many resources; `tiers.memory` 0 keeps buffers,
+  of `SPARSE_TILE_SIZE`). One `NriMemory` holds tiles of many resources; `tiers.memory` 0 keeps buffers,
   attachments and other textures apart. `SingleMemoryTile: true` maps every tile of a binding to the
   one memory tile at `MemoryOffset` (a fallback tile). Memory must outlive the GPU use of its tiles
   (not tracked); a newly bound tile holds undefined data, as a placed resource.
-- Unbound tiles: undefined reads at tier 1; reads return 0 at tier 2. RTX 4070 SUPER: tier 4 on both
+- Unbound tiles: reads and writes undefined at tier 1; from tier 2 reads return 0 and writes are discarded. RTX 4070 SUPER: tier 4 on both
   APIs, 128 x 128 tiles for RGBA8 (3D: 32 x 32 x 16); lavapipe: tier 1, no packed mips.
 - Aliasing: tiles of several resources (or several tiles of one) may be bound to the same memory.
   NVIDIA's Vulkan driver (621.14) returns stale data through one alias after a write through another

@@ -9,5 +9,5 @@ public unsafe partial struct BindAccelerationStructureMemoryDesc
     public Memory* memory;
 
     [NativeTypeName("uint64_t")]
-    public ulong offset;
+    public ulong memoryOffset;
 }

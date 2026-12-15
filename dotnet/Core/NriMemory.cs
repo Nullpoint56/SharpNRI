@@ -99,13 +99,13 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
 }
 
 /// <summary>One buffer to bind into one memory at an offset. Bindings may overlap (aliasing).</summary>
-public readonly unsafe record struct NriBufferMemoryBinding(NriBuffer Buffer, NriMemory Memory, ulong Offset = 0)
+public readonly unsafe record struct NriBufferMemoryBinding(NriBuffer Buffer, NriMemory Memory, ulong MemoryOffset = 0)
 {
-    internal BindBufferMemoryDesc ToNative() => new() { buffer = Buffer.Live, memory = Memory.Live, offset = Offset };
+    internal BindBufferMemoryDesc ToNative() => new() { buffer = Buffer.Live, memory = Memory.Live, memoryOffset = MemoryOffset };
 }
 
 /// <summary>One texture to bind into one memory at an offset. Bindings may overlap (aliasing).</summary>
-public readonly unsafe record struct NriTextureMemoryBinding(NriTexture Texture, NriMemory Memory, ulong Offset = 0)
+public readonly unsafe record struct NriTextureMemoryBinding(NriTexture Texture, NriMemory Memory, ulong MemoryOffset = 0)
 {
-    internal BindTextureMemoryDesc ToNative() => new() { texture = Texture.Live, memory = Memory.Live, offset = Offset };
+    internal BindTextureMemoryDesc ToNative() => new() { texture = Texture.Live, memory = Memory.Live, memoryOffset = MemoryOffset };
 }

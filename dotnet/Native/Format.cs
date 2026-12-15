@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>https://docs.vulkan.org/refpages/latest/refpages/source/VkFormat.html https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format left -&gt; right : low -&gt; high bits Expected (but not guaranteed) "FormatSupportBits" are provided, but "GetFormatSupport" should be used for querying real HW support To demote sRGB use the previous format, i.e. "format - 1"</summary>
+/// <summary>https://docs.vulkan.org/refpages/latest/refpages/source/VkFormat.html https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format left -&gt; right : low -&gt; high bits Format support here is a guide. Use "GetFormatSupport" to query the selected device To demote sRGB use the previous format, i.e. "format - 1"</summary>
 [NativeTypeName("uint8_t")]
 public enum Format : byte
 {

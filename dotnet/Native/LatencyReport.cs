@@ -52,4 +52,8 @@ public partial struct LatencyReport
     /// <summary>when the final submission finishes on the GPU</summary>
     [NativeTypeName("uint64_t")]
     public ulong gpuRenderEndTimeUs;
+
+    /// <summary>frame identifier, 0 - no report</summary>
+    [NativeTypeName("uint64_t")]
+    public ulong presentId;
 }

@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Using "CmdBarrier" inside a rendering pass is allowed, but only for "Layout::INPUT_ATTACHMENT" access transitions D3D12 filters out "transitioning to the same state" barriers if "features.enhancedBarriers" is not supported</summary>
+/// <summary>Using "CmdBarrier" inside a rendering pass is allowed, but only for "Layout::INPUT_ATTACHMENT" access transitions D3D12: without "features.enhancedBarriers", skips barriers that leave the state unchanged</summary>
 public unsafe partial struct BarrierDesc
 {
     [NativeTypeName("const GlobalBarrierDesc *")]

@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>When discarding recorded video commands, reset affected command buffers and call "ResetVideoSession" before recording further commands for the session Threadsafe: no</summary>
+/// <summary>To discard recorded video commands, reset their command buffers and call "ResetVideoSession" before recording more commands for that session Threadsafe: no</summary>
 public unsafe partial struct VideoInterface
 {
     /// <summary>Session {</summary>
@@ -47,7 +47,7 @@ public unsafe partial struct VideoInterface
     [NativeTypeName("Result (*)(VideoAV1ObuHeadersDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<VideoAV1ObuHeadersDesc*, Result> WriteVideoAV1ObuHeaders;
 
-    /// <summary>Command buffer { Video decode/encode command buffers must be created from "QueueType::VIDEO_DECODE" or "QueueType::VIDEO_ENCODE" queues. Commands for the same video session must be recorded in submission order</summary>
+    /// <summary>Command buffer { Use a "VIDEO_DECODE" queue for decode and a "VIDEO_ENCODE" queue for encode. Record commands for each session in submission order</summary>
     [NativeTypeName("void (*)(CommandBuffer &, const VideoDecodeDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, VideoDecodeDesc*, void> CmdDecodeVideo;
 

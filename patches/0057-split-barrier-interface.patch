@@ -27,10 +27,10 @@ independent compute, the texture copied; median of 15) shows no difference on th
 barrier after the producer, a whole barrier before the consumer and a split barrier, on either API.
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 985df361..b568824c 100644
+index ad2d72d8..c8eff17d 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -698,6 +698,7 @@ if(NRI_ENABLE_D3D12_SUPPORT)
+@@ -713,6 +713,7 @@ if(NRI_ENABLE_D3D12_SUPPORT)
          "Source/D3D12/QueueD3D12.hpp"
          "Source/D3D12/SharedD3D12.h"
          "Source/D3D12/SharedD3D12.hpp"
@@ -38,7 +38,7 @@ index 985df361..b568824c 100644
          "Source/D3D12/SwapChainD3D12.h"
          "Source/D3D12/SwapChainD3D12.hpp"
          "Source/D3D12/TextureD3D12.h"
-@@ -831,6 +832,8 @@ if(NRI_ENABLE_VK_SUPPORT)
+@@ -846,6 +847,8 @@ if(NRI_ENABLE_VK_SUPPORT)
          "Source/VK/QueueVK.h"
          "Source/VK/QueueVK.hpp"
          "Source/VK/SharedVK.h"
@@ -47,7 +47,7 @@ index 985df361..b568824c 100644
          "Source/VK/SwapChainVK.h"
          "Source/VK/SwapChainVK.hpp"
          "Source/VK/TextureVK.h"
-@@ -1170,6 +1173,7 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
+@@ -1185,6 +1188,7 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
          "Source/Validation/QueueVal.h"
          "Source/Validation/QueueVal.hpp"
          "Source/Validation/SharedVal.h"
@@ -55,10 +55,10 @@ index 985df361..b568824c 100644
          "Source/Validation/SwapChainVal.h"
          "Source/Validation/SwapChainVal.hpp"
          "Source/Validation/TextureVal.h"
-@@ -1227,6 +1231,7 @@ set(NRI_EXTENSIONS
-     "Include/Extensions/NRILowLatency.h"
+@@ -1243,6 +1247,7 @@ set(NRI_EXTENSIONS
      "Include/Extensions/NRIMeshShader.h"
      "Include/Extensions/NRIRayTracing.h"
+     "Include/Extensions/NRISparse.h"
 +    "Include/Extensions/NRISplitBarrier.h"
      "Include/Extensions/NRIStreamer.h"
      "Include/Extensions/NRISwapChain.h"
@@ -107,25 +107,25 @@ index 00000000..c8e3e015
 +
 +NriNamespaceEnd
 diff --git a/README.md b/README.md
-index 40ec3864..e6dd2e40 100644
+index 87f669bd..7482006a 100644
 --- a/README.md
 +++ b/README.md
-@@ -56,6 +56,7 @@ Available interfaces:
- - `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
+@@ -57,6 +57,7 @@ Available interfaces:
  - `NRIMeshShader.h` - mesh shaders
  - `NRIRayTracing.h` - ray tracing
+ - `NRISparse.h` - sparse resources
 +- `NRISplitBarrier.h` - split barriers
  - `NRIStreamer.h` - a convenient way to stream data into resources
  - `NRISwapChain.h` - swap chain and related functionality
  - `NRIUpscaler.h` - a configurable collection of common upscalers (*NIS*, *FSR*, *XeSS*, *DLSS-SR*, *DLSS-RR*, *MetalFX*)
 diff --git a/Source/Creation/Creation.cpp b/Source/Creation/Creation.cpp
-index 7d3eb484..3611d738 100644
+index 5b213b5d..c24136c2 100644
 --- a/Source/Creation/Creation.cpp
 +++ b/Source/Creation/Creation.cpp
-@@ -777,6 +777,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
-         realInterfaceSize = sizeof(RayTracingInterface);
+@@ -781,6 +781,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
+         realInterfaceSize = sizeof(SparseInterface);
          if (realInterfaceSize == interfaceSize)
-             result = deviceBase.FillFunctionTable(*(RayTracingInterface*)interfacePtr);
+             result = deviceBase.FillFunctionTable(*(SparseInterface*)interfacePtr);
 +    } else if (hash == Hash(NRI_STRINGIFY(SplitBarrierInterface))) {
 +        realInterfaceSize = sizeof(SplitBarrierInterface);
 +        if (realInterfaceSize == interfaceSize)
@@ -147,11 +147,11 @@ index 414bf9d5..1e831573 100644
      void BeginQuery(QueryPool& queryPool, uint32_t offset);
      void EndQuery(QueryPool& queryPool, uint32_t offset);
 diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
-index 00499f72..fb46132f 100644
+index 8a73fac9..a9f98865 100644
 --- a/Source/D3D12/CommandBufferD3D12.hpp
 +++ b/Source/D3D12/CommandBufferD3D12.hpp
-@@ -291,6 +291,15 @@ static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& stat
-     return GetBarrierAccessFlags(state.access);
+@@ -345,6 +345,15 @@ static inline BufferBarrierScope GetBufferBarrierScope(D3D12_RESOURCE_FLAGS reso
+     return {FixClearBarrierSync(sync, access), access};
  }
  
 +template <typename T>
@@ -166,7 +166,7 @@ index 00499f72..fb46132f 100644
  constexpr std::array<D3D12_BARRIER_LAYOUT, (size_t)Layout::MAX_NUM> g_BarrierLayouts = {
      D3D12_BARRIER_LAYOUT_UNDEFINED,           // UNDEFINED
      D3D12_BARRIER_LAYOUT_COMMON,              // GENERAL
-@@ -2662,7 +2671,7 @@ NRI_INLINE void CommandBufferD3D12::DispatchIndirect(const Buffer& buffer, uint6
+@@ -2718,7 +2727,7 @@ NRI_INLINE void CommandBufferD3D12::DispatchIndirect(const Buffer& buffer, uint6
      GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
  }
  
@@ -175,39 +175,43 @@ index 00499f72..fb46132f 100644
  #if NRI_ENABLE_AGILITY_SDK_SUPPORT
      if (m_Device.GetDesc().features.enhancedBarriers) {
          // Count
-@@ -2679,7 +2688,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+@@ -2735,8 +2744,11 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
          // Global
          Scratch<D3D12_GLOBAL_BARRIER> globalBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GLOBAL_BARRIER, barrierDesc.globalNum);
  
--        if (barrierDesc.globalNum) {
 +        // Global barriers can not be split: they happen whole in the end half
-+        if (barrierDesc.globalNum && split != BarrierSplit::BEGIN) {
-             D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
-             barrierGroup->Type = D3D12_BARRIER_TYPE_GLOBAL;
-             barrierGroup->NumBarriers = barrierDesc.globalNum;
-@@ -2743,16 +2753,18 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
-                 out.pResource = buffer;
-                 out.Offset = 0;
-                 out.Size = UINT64_MAX;
++        const uint32_t globalNum = split == BarrierSplit::BEGIN ? 0 : barrierDesc.globalNum;
+         uint32_t globalBarrierNum = 0;
+-        for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
 +
-+                SetBarrierSplit(out, split);
-             }
-         }
++        for (uint32_t i = 0; i < globalNum; i++) {
+             const GlobalBarrierDesc& in = barrierDesc.globals[i];
  
-         // D3D12 validation rejects VIDEO_* access flags in D3D12_BUFFER_BARRIER.
--        // Video buffers are created on the legacy state path, so route their barriers through ResourceBarrier as well.
-+        // Video buffers are created on the legacy state path, so route their barriers through ResourceBarrier as well. A split barrier transitions them whole in its end half.
-         for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
+             // An execution-only global barrier without a destination scope has no work to block
+@@ -2769,8 +2781,11 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
              const BufferBarrierDesc& in = barrierDesc.buffers[i];
              const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
  
--            if (!HasVideoBufferUsage(buffer.GetDesc().usage))
-+            if (!HasVideoBufferUsage(buffer.GetDesc().usage) || split == BarrierSplit::BEGIN)
-                 continue;
+-            // D3D12 validation rejects VIDEO_* access flags in enhanced buffer barriers
++            // D3D12 validation rejects VIDEO_* access flags in enhanced buffer barriers (a split barrier transitions them whole in its end half)
+             if (HasVideoBufferUsage(buffer.GetDesc().usage)) {
++                if (split == BarrierSplit::BEGIN)
++                    continue;
++
+                 videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
+                 videoBufferResourceBarrierNum += AddVideoBufferResourceBarriers(
+                     m_CommandListType,
+@@ -2796,6 +2811,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+             out.pResource = buffer;
+             out.Offset = 0;
+             out.Size = UINT64_MAX;
++
++            SetBarrierSplit(out, split);
+         }
  
-             videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
-@@ -2836,6 +2848,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
-                     dst.AccessAfter = GetTextureBarrierAccessFlags(after);
+         if (bufferBarrierNum) {
+@@ -2878,6 +2895,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+                     dst.AccessAfter = accessAfter;
                      dst.LayoutBefore = GetBarrierLayout(before.layout, before.access, isCopyList || IsCopyQueue(in.srcQueue));
                      dst.LayoutAfter = GetBarrierLayout(after.layout, after.access, isCopyList || IsCopyQueue(in.dstQueue));
 +
@@ -215,7 +219,7 @@ index 00499f72..fb46132f 100644
                  }
              }
          }
-@@ -2863,6 +2877,10 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+@@ -2904,6 +2923,10 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
      } else
  #endif
      { // Legacy barriers
@@ -227,19 +231,19 @@ index 00499f72..fb46132f 100644
          uint32_t barrierNum = barrierDesc.bufferNum;
  
 diff --git a/Source/D3D12/DeviceD3D12.h b/Source/D3D12/DeviceD3D12.h
-index d109d098..5ee6117e 100644
+index a64dec1d..1cd25820 100644
 --- a/Source/D3D12/DeviceD3D12.h
 +++ b/Source/D3D12/DeviceD3D12.h
-@@ -125,6 +125,7 @@ struct DeviceD3D12 final : public DeviceBase {
-     Result FillFunctionTable(HelperInterface& table) const override;
+@@ -132,6 +132,7 @@ struct DeviceD3D12 final : public DeviceBase {
      Result FillFunctionTable(LowLatencyInterface& table) const override;
      Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SparseInterface& table) const override;
 +    Result FillFunctionTable(SplitBarrierInterface& table) const override;
      Result FillFunctionTable(RayTracingInterface& table) const override;
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
 diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
-index da7b6668..07124ef7 100644
+index a4f75410..8e1474fb 100644
 --- a/Source/D3D12/ImplD3D12.cpp
 +++ b/Source/D3D12/ImplD3D12.cpp
 @@ -20,6 +20,7 @@
@@ -250,7 +254,7 @@ index da7b6668..07124ef7 100644
  #include "SwapChainD3D12.h"
  #include "TextureD3D12.h"
  #include "VideoPictureD3D12.h"
-@@ -916,6 +917,36 @@ Result DeviceD3D12::FillFunctionTable(MeshShaderInterface& table) const {
+@@ -949,6 +950,36 @@ Result DeviceD3D12::FillFunctionTable(SparseInterface& table) const {
  
  #pragma endregion
  
@@ -319,18 +323,18 @@ index 00000000..57c66c35
 +
 +} // namespace nri
 diff --git a/Source/NONE/ImplNONE.cpp b/Source/NONE/ImplNONE.cpp
-index 1966e7a2..f3049b5c 100644
+index 4bab1703..6fc3817e 100644
 --- a/Source/NONE/ImplNONE.cpp
 +++ b/Source/NONE/ImplNONE.cpp
-@@ -214,6 +214,7 @@ struct DeviceNONE final : public DeviceBase {
-     Result FillFunctionTable(HelperInterface& table) const override;
+@@ -215,6 +215,7 @@ struct DeviceNONE final : public DeviceBase {
      Result FillFunctionTable(LowLatencyInterface& table) const override;
      Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SparseInterface& table) const override;
 +    Result FillFunctionTable(SplitBarrierInterface& table) const override;
      Result FillFunctionTable(RayTracingInterface& table) const override;
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
-@@ -975,6 +976,35 @@ Result DeviceNONE::FillFunctionTable(MeshShaderInterface& table) const {
+@@ -1000,6 +1001,35 @@ Result DeviceNONE::FillFunctionTable(SparseInterface& table) const {
  
  #pragma endregion
  
@@ -367,10 +371,10 @@ index 1966e7a2..f3049b5c 100644
  #pragma region[  RayTracing  ]
  
 diff --git a/Source/Shared/DeviceBase.h b/Source/Shared/DeviceBase.h
-index e73a9ee0..e4f8d398 100644
+index e0be32ab..8c2e25a9 100644
 --- a/Source/Shared/DeviceBase.h
 +++ b/Source/Shared/DeviceBase.h
-@@ -103,6 +103,10 @@ struct DeviceBase : public DebugNameBaseVal {
+@@ -107,6 +107,10 @@ struct DeviceBase : public DebugNameBaseVal {
          return Result::UNSUPPORTED;
      }
  
@@ -382,18 +386,18 @@ index e73a9ee0..e4f8d398 100644
          return Result::UNSUPPORTED;
      }
 diff --git a/Source/Shared/SharedExternal.h b/Source/Shared/SharedExternal.h
-index 9485875c..a6aa9ef9 100644
+index 60fd2de6..53507118 100644
 --- a/Source/Shared/SharedExternal.h
 +++ b/Source/Shared/SharedExternal.h
-@@ -42,6 +42,7 @@ typedef uint32_t DXGI_FORMAT;
- #include "Extensions/NRILowLatency.h"
+@@ -43,6 +43,7 @@ typedef uint32_t DXGI_FORMAT;
  #include "Extensions/NRIMeshShader.h"
  #include "Extensions/NRIRayTracing.h"
+ #include "Extensions/NRISparse.h"
 +#include "Extensions/NRISplitBarrier.h"
  #include "Extensions/NRIStreamer.h"
  #include "Extensions/NRISwapChain.h"
  #include "Extensions/NRIUpscaler.h"
-@@ -364,6 +365,13 @@ constexpr uint32_t NODE_MASK = 0x1;               // mGPU is not planned
+@@ -366,6 +367,13 @@ constexpr uint32_t NODE_MASK = 0x1;               // mGPU is not planned
  constexpr uint32_t ROOT_SIGNATURE_DWORD_NUM = 64; // https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits
  constexpr uint64_t MAX_CACHED_HOST_COPY_RESOURCE_SIZE = 64 * 1024 * 1024;
  
@@ -421,7 +425,7 @@ index bd92cd67..93426faf 100644
      void EndRendering();
      void SetViewports(const Viewport* viewports, uint32_t viewportNum);
 diff --git a/Source/VK/CommandBufferVK.hpp b/Source/VK/CommandBufferVK.hpp
-index 83ca6f78..886e0d3c 100644
+index 4f860e29..3f6c4335 100644
 --- a/Source/VK/CommandBufferVK.hpp
 +++ b/Source/VK/CommandBufferVK.hpp
 @@ -2637,7 +2637,15 @@ NRI_INLINE void CommandBufferVK::DispatchIndirect(const Buffer& buffer, uint64_t
@@ -481,18 +485,18 @@ index 83ca6f78..886e0d3c 100644
  
  NRI_INLINE void CommandBufferVK::BeginQuery(QueryPool& queryPool, uint32_t offset) {
 diff --git a/Source/VK/DeviceVK.h b/Source/VK/DeviceVK.h
-index b6966b37..7dd224ce 100644
+index a2c44a33..5b29c3f9 100644
 --- a/Source/VK/DeviceVK.h
 +++ b/Source/VK/DeviceVK.h
-@@ -259,6 +259,7 @@ struct DeviceVK final : public DeviceBase {
-     Result FillFunctionTable(HelperInterface& table) const override;
+@@ -264,6 +264,7 @@ struct DeviceVK final : public DeviceBase {
      Result FillFunctionTable(LowLatencyInterface& table) const override;
      Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SparseInterface& table) const override;
 +    Result FillFunctionTable(SplitBarrierInterface& table) const override;
      Result FillFunctionTable(RayTracingInterface& table) const override;
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
-@@ -348,6 +349,7 @@ private:
+@@ -355,6 +356,7 @@ private:
      bool m_OwnsNativeObjects = true;
      bool m_IsMemoryZeroInitializationEnabled = false;
      bool m_IsDeviceLostInfoReported = false;
@@ -501,10 +505,10 @@ index b6966b37..7dd224ce 100644
      Lock m_Lock;
      Lock m_TransferContextLock;
 diff --git a/Source/VK/DeviceVK.hpp b/Source/VK/DeviceVK.hpp
-index fb11ead5..0376042a 100644
+index 281b423a..fa555bf3 100644
 --- a/Source/VK/DeviceVK.hpp
 +++ b/Source/VK/DeviceVK.hpp
-@@ -1087,6 +1087,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
+@@ -1121,6 +1121,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
      m_IsSupported.descriptorHeap = DescriptorHeapFeatures.descriptorHeap && ShaderUntypedPointersFeatures.shaderUntypedPointers && features12.bufferDeviceAddress;
  #ifdef __APPLE__
      m_IsSupported.imageView2DOn3D = !IsExtensionSupported(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME, desiredDeviceExts) || PortabilitySubsetFeatures.imageView2DOn3DImage;
@@ -512,7 +516,7 @@ index fb11ead5..0376042a 100644
  #else
      m_IsSupported.imageView2DOn3D = true;
  #endif
-@@ -2391,6 +2392,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2497,6 +2498,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
      GET_DEVICE_CORE_FUNC(CreateQueryPool);
      GET_DEVICE_CORE_FUNC(CreateCommandPool);
      GET_DEVICE_CORE_FUNC(CreateSemaphore);
@@ -520,7 +524,7 @@ index fb11ead5..0376042a 100644
      GET_DEVICE_CORE_FUNC(CreateDescriptorPool);
      GET_DEVICE_CORE_FUNC(CreatePipelineLayout);
      GET_DEVICE_CORE_FUNC(CreateDescriptorSetLayout);
-@@ -2411,6 +2413,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2517,6 +2519,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
      GET_DEVICE_CORE_FUNC(DestroyQueryPool);
      GET_DEVICE_CORE_FUNC(DestroyCommandPool);
      GET_DEVICE_CORE_FUNC(DestroySemaphore);
@@ -528,7 +532,7 @@ index fb11ead5..0376042a 100644
      GET_DEVICE_CORE_FUNC(DestroyDescriptorPool);
      GET_DEVICE_CORE_FUNC(DestroyPipelineLayout);
      GET_DEVICE_CORE_FUNC(DestroyDescriptorSetLayout);
-@@ -2484,6 +2487,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
+@@ -2592,6 +2595,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
      // v1.3 or VK_KHR_synchronization2
      GET_DEVICE_OPTIONAL_CORE_FUNC(QueueSubmit2);
      GET_DEVICE_OPTIONAL_CORE_FUNC(CmdPipelineBarrier2);
@@ -539,10 +543,10 @@ index fb11ead5..0376042a 100644
  
      // v1.3 or VK_KHR_copy_commands2
 diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
-index ec8106ae..e653b99c 100644
+index 9ede2058..89c0099d 100644
 --- a/Source/VK/DispatchTable.h
 +++ b/Source/VK/DispatchTable.h
-@@ -75,6 +75,7 @@ struct DispatchTable {
+@@ -76,6 +76,7 @@ struct DispatchTable {
      VK_FUNC(CreateQueryPool);                             // + | +
      VK_FUNC(CreateCommandPool);                           // + | +
      VK_FUNC(CreateSemaphore);                             // + | +
@@ -550,7 +554,7 @@ index ec8106ae..e653b99c 100644
      VK_FUNC(CreateDescriptorPool);                        // + | +
      VK_FUNC(CreatePipelineLayout);                        // + | +
      VK_FUNC(CreateDescriptorSetLayout);                   // + | +
-@@ -95,6 +96,7 @@ struct DispatchTable {
+@@ -96,6 +97,7 @@ struct DispatchTable {
      VK_FUNC(DestroyQueryPool);                            // - | +
      VK_FUNC(DestroyCommandPool);                          // - | +
      VK_FUNC(DestroySemaphore);                            // - | +
@@ -558,7 +562,7 @@ index ec8106ae..e653b99c 100644
      VK_FUNC(DestroyDescriptorPool);                       // - | +
      VK_FUNC(DestroyPipelineLayout);                       // - | +
      VK_FUNC(DestroyDescriptorSetLayout);                  // - | +
-@@ -165,6 +167,9 @@ struct DispatchTable {
+@@ -168,6 +170,9 @@ struct DispatchTable {
                                                            // v1.3 or VK_KHR_synchronization2
      VK_FUNC(QueueSubmit2);                                // - | + may return "VK_ERROR_DEVICE_LOST"
      VK_FUNC(CmdPipelineBarrier2);                         // - | +
@@ -569,7 +573,7 @@ index ec8106ae..e653b99c 100644
                                                            // v1.3 or VK_KHR_copy_commands2
      VK_FUNC(CmdCopyBuffer2);                              // - | +
 diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
-index 52e7568f..d6a0e125 100644
+index 333b13b2..7c2e721f 100644
 --- a/Source/VK/ImplVK.cpp
 +++ b/Source/VK/ImplVK.cpp
 @@ -21,6 +21,7 @@
@@ -588,7 +592,7 @@ index 52e7568f..d6a0e125 100644
  #include "SwapChainVK.hpp"
  #include "TextureVK.hpp"
  #include "TransferContextVK.hpp"
-@@ -924,6 +926,39 @@ Result DeviceVK::FillFunctionTable(MeshShaderInterface& table) const {
+@@ -947,6 +949,39 @@ Result DeviceVK::FillFunctionTable(SparseInterface& table) const {
  
  #pragma endregion
  
@@ -733,10 +737,10 @@ index 89fa6bbe..f330be5d 100644
      bool m_IsWrapped = false;
      bool m_IsRenderPass = false;
 diff --git a/Source/Validation/CommandBufferVal.hpp b/Source/Validation/CommandBufferVal.hpp
-index 515b07a7..d03a8ad0 100644
+index 29d0fd63..fa876173 100644
 --- a/Source/Validation/CommandBufferVal.hpp
 +++ b/Source/Validation/CommandBufferVal.hpp
-@@ -586,8 +586,10 @@ NRI_INLINE Result CommandBufferVal::Begin(const DescriptorPool* descriptorPool)
+@@ -587,8 +587,10 @@ NRI_INLINE Result CommandBufferVal::Begin(const DescriptorPool* descriptorPool)
      DescriptorPool* descriptorPoolImpl = NRI_GET_IMPL(DescriptorPool, descriptorPool);
  
      Result result = GetCoreInterfaceImpl().BeginCommandBuffer(*GetImpl(), descriptorPoolImpl);
@@ -748,7 +752,7 @@ index 515b07a7..d03a8ad0 100644
  
      m_PipelineLayout = nullptr;
  
-@@ -605,6 +607,9 @@ NRI_INLINE Result CommandBufferVal::End() {
+@@ -606,6 +608,9 @@ NRI_INLINE Result CommandBufferVal::End() {
      else if (m_AnnotationStack < 0)
          NRI_REPORT_ERROR(&m_Device, "'CmdEndAnnotation' is called more times than 'CmdBeginAnnotation'");
  
@@ -756,9 +760,9 @@ index 515b07a7..d03a8ad0 100644
 +        NRI_REPORT_ERROR(&m_Device, "%u 'CmdBeginSplitBarrier' call(s) without 'CmdEndSplitBarrier'", m_OpenSplitBarrierNum);
 +
      Result result = GetCoreInterfaceImpl().EndCommandBuffer(*GetImpl());
-     if (result == Result::SUCCESS)
-         m_IsRecordingStarted = m_IsWrapped;
-@@ -1211,9 +1216,46 @@ NRI_INLINE void CommandBufferVal::DispatchIndirect(const Buffer& buffer, uint64_
+     m_IsRecordingStarted = m_IsWrapped;
+ 
+@@ -1212,9 +1217,46 @@ NRI_INLINE void CommandBufferVal::DispatchIndirect(const Buffer& buffer, uint64_
      GetCoreInterfaceImpl().CmdDispatchIndirect(*GetImpl(), *bufferImpl, offset);
  }
  
@@ -806,7 +810,7 @@ index 515b07a7..d03a8ad0 100644
      // Inside rendering only "Layout::INPUT_ATTACHMENT" access transitions are allowed
      if (m_IsRenderPass) {
          NRI_RETURN_ON_FAILURE(&m_Device, barrierDesc.globalNum == 0 && barrierDesc.bufferNum == 0, ReturnVoid(), "only texture barriers are allowed inside 'CmdBeginRendering/CmdEndRendering'");
-@@ -1259,7 +1301,16 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
+@@ -1260,7 +1302,16 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
      barrierGroupDescImpl.buffers = buffers;
      barrierGroupDescImpl.textures = textures;
  
@@ -825,19 +829,19 @@ index 515b07a7..d03a8ad0 100644
  
  NRI_INLINE void CommandBufferVal::BeginQuery(QueryPool& queryPool, uint32_t offset) {
 diff --git a/Source/Validation/DeviceVal.h b/Source/Validation/DeviceVal.h
-index 334b5bbf..f6302785 100644
+index f089463a..f2f5ec43 100644
 --- a/Source/Validation/DeviceVal.h
 +++ b/Source/Validation/DeviceVal.h
-@@ -7,6 +7,7 @@ namespace nri {
- struct IsExtSupported {
+@@ -8,6 +8,7 @@ struct IsExtSupported {
      uint32_t lowLatency     : 1;
      uint32_t meshShader     : 1;
+     uint32_t sparse         : 1;
 +    uint32_t splitBarrier   : 1;
      uint32_t rayTracing     : 1;
      uint32_t video          : 1;
      uint32_t swapChain      : 1;
-@@ -49,6 +50,10 @@ struct DeviceVal final : public DeviceBase {
-         return m_iMeshShaderImpl;
+@@ -54,6 +55,10 @@ struct DeviceVal final : public DeviceBase {
+         return m_iSparseImpl;
      }
  
 +    inline const SplitBarrierInterface& GetSplitBarrierInterfaceImpl() const {
@@ -847,15 +851,15 @@ index 334b5bbf..f6302785 100644
      inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
          return m_iRayTracingImpl;
      }
-@@ -116,6 +121,7 @@ struct DeviceVal final : public DeviceBase {
-     Result FillFunctionTable(HelperInterface& table) const override;
+@@ -122,6 +127,7 @@ struct DeviceVal final : public DeviceBase {
      Result FillFunctionTable(LowLatencyInterface& table) const override;
      Result FillFunctionTable(MeshShaderInterface& table) const override;
+     Result FillFunctionTable(SparseInterface& table) const override;
 +    Result FillFunctionTable(SplitBarrierInterface& table) const override;
      Result FillFunctionTable(RayTracingInterface& table) const override;
      Result FillFunctionTable(VideoInterface& table) const override;
      Result FillFunctionTable(StreamerInterface& table) const override;
-@@ -158,6 +164,7 @@ struct DeviceVal final : public DeviceBase {
+@@ -164,6 +170,7 @@ struct DeviceVal final : public DeviceBase {
      Result CreatePipelineCache(const PipelineCacheDesc& pipelineCacheDesc, PipelineCache*& pipelineCache);
      Result CreateMicromap(const MicromapDesc& micromapDesc, Micromap*& micromap);
      Result CreateQueryPool(const QueryPoolDesc& queryPoolDesc, QueryPool*& queryPool);
@@ -863,7 +867,7 @@ index 334b5bbf..f6302785 100644
      Result CreateQueryPool(const QueryPoolVKDesc& queryPoolVKDesc, QueryPool*& queryPool);
      Result CreateSwapChain(const SwapChainDesc& swapChainDesc, SwapChain*& swapChain);
      Result CreateSwapChain(const SwapChainD3D11Desc& swapChainD3D11Desc, SwapChain*& swapChain);
-@@ -202,6 +209,7 @@ struct DeviceVal final : public DeviceBase {
+@@ -208,6 +215,7 @@ struct DeviceVal final : public DeviceBase {
      void DestroyPipelineCache(PipelineCache* pipelineCache);
      void DestroyMicromap(Micromap* micromap);
      void DestroyQueryPool(QueryPool* queryPool);
@@ -871,27 +875,27 @@ index 334b5bbf..f6302785 100644
      void DestroySwapChain(SwapChain* swapChain);
      void DestroyDescriptor(Descriptor* descriptor);
      void DestroyDescriptorPool(DescriptorPool* descriptorPool);
-@@ -230,6 +238,7 @@ private:
-     HelperInterface m_iHelperImpl = {};
+@@ -237,6 +245,7 @@ private:
      LowLatencyInterface m_iLowLatencyImpl = {};
      MeshShaderInterface m_iMeshShaderImpl = {};
+     SparseInterface m_iSparseImpl = {};
 +    SplitBarrierInterface m_iSplitBarrierImpl = {};
      RayTracingInterface m_iRayTracingImpl = {};
      VideoInterface m_iVideoImpl = {};
      SwapChainInterface m_iSwapChainImpl = {};
 diff --git a/Source/Validation/DeviceVal.hpp b/Source/Validation/DeviceVal.hpp
-index 7e7da0d6..0050e9aa 100644
+index 3e99adfe..d24f6c08 100644
 --- a/Source/Validation/DeviceVal.hpp
 +++ b/Source/Validation/DeviceVal.hpp
-@@ -252,6 +252,7 @@ Result DeviceVal::Create() {
-     m_IsExtSupported.descriptorHeap = deviceBaseImpl.FillFunctionTable(m_iDescriptorHeapImpl) == Result::SUCCESS;
+@@ -253,6 +253,7 @@ Result DeviceVal::Create() {
      m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
      m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
+     m_IsExtSupported.sparse = deviceBaseImpl.FillFunctionTable(m_iSparseImpl) == Result::SUCCESS;
 +    m_IsExtSupported.splitBarrier = deviceBaseImpl.FillFunctionTable(m_iSplitBarrierImpl) == Result::SUCCESS;
      m_IsExtSupported.rayTracing = deviceBaseImpl.FillFunctionTable(m_iRayTracingImpl) == Result::SUCCESS;
      m_IsExtSupported.video = deviceBaseImpl.FillFunctionTable(m_iVideoImpl) == Result::SUCCESS;
      m_IsExtSupported.swapChain = deviceBaseImpl.FillFunctionTable(m_iSwapChainImpl) == Result::SUCCESS;
-@@ -981,6 +982,17 @@ NRI_INLINE Result DeviceVal::CreateQueryPool(const QueryPoolDesc& queryPoolDesc,
+@@ -1021,6 +1022,17 @@ NRI_INLINE Result DeviceVal::CreateQueryPool(const QueryPoolDesc& queryPoolDesc,
      return result;
  }
  
@@ -909,7 +913,7 @@ index 7e7da0d6..0050e9aa 100644
  NRI_INLINE Result DeviceVal::CreateFence(const FenceDesc& fenceDesc, Fence*& fence) {
      NRI_RETURN_ON_FAILURE(this, !fenceDesc.shared || GetDesc().features.sharedFences, Result::UNSUPPORTED, "'shared' fences are not supported by the device");
  
-@@ -1040,6 +1052,14 @@ NRI_INLINE void DeviceVal::DestroyQueryPool(QueryPool* queryPool) {
+@@ -1080,6 +1092,14 @@ NRI_INLINE void DeviceVal::DestroyQueryPool(QueryPool* queryPool) {
      Destroy((QueryPoolVal*)queryPool);
  }
  
@@ -925,7 +929,7 @@ index 7e7da0d6..0050e9aa 100644
      m_iCoreImpl.DestroyFence(NRI_GET_IMPL(Fence, fence));
      Destroy((FenceVal*)fence);
 diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
-index 323c65a5..6ded75fb 100644
+index 93c640a2..f80ea794 100644
 --- a/Source/Validation/ImplVal.cpp
 +++ b/Source/Validation/ImplVal.cpp
 @@ -26,6 +26,7 @@
@@ -936,7 +940,7 @@ index 323c65a5..6ded75fb 100644
  #include "SwapChainVal.h"
  #include "TextureVal.h"
  #include "VideoPictureVal.h"
-@@ -1543,6 +1544,40 @@ Result DeviceVal::FillFunctionTable(MeshShaderInterface& table) const {
+@@ -1575,6 +1576,40 @@ Result DeviceVal::FillFunctionTable(SparseInterface& table) const {
  
  #pragma endregion
  
@@ -978,11 +982,11 @@ index 323c65a5..6ded75fb 100644
  #pragma region[  RayTracing  ]
  
 diff --git a/Source/Validation/SharedVal.h b/Source/Validation/SharedVal.h
-index d7a6f043..2fcb8791 100644
+index 5d608dd1..71f186d7 100644
 --- a/Source/Validation/SharedVal.h
 +++ b/Source/Validation/SharedVal.h
-@@ -95,6 +95,10 @@ struct ObjectVal : public DebugNameBaseVal {
-         return m_Device.GetMeshShaderInterfaceImpl();
+@@ -99,6 +99,10 @@ struct ObjectVal : public DebugNameBaseVal {
+         return m_Device.GetSparseInterfaceImpl();
      }
  
 +    inline const SplitBarrierInterface& GetSplitBarrierInterfaceImpl() const {

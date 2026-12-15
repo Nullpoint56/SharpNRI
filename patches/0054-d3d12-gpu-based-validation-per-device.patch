@@ -12,7 +12,7 @@ written PARTIALLY_BOUND descriptor: "[938] GPU-BASED VALIDATION: Dispatch, Unini
 accessed" without the fix, nothing with it.
 
 diff --git a/Include/Extensions/NRIDeviceCreation.h b/Include/Extensions/NRIDeviceCreation.h
-index 28ae7eac..13306fd0 100644
+index 30ae8156..7b48f764 100644
 --- a/Include/Extensions/NRIDeviceCreation.h
 +++ b/Include/Extensions/NRIDeviceCreation.h
 @@ -96,7 +96,7 @@ NriStruct(DeviceCreationDesc) {
@@ -21,14 +21,14 @@ index 28ae7eac..13306fd0 100644
      bool enableD3D12RayTracingValidation;       // slow but useful, can only be enabled if envvar "NV_ALLOW_RAYTRACING_VALIDATION" is set to "1"
 -    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, requires "enableGraphicsAPIValidation")
 +    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global: set on or off by every device created with "enableGraphicsAPIValidation", which it requires; don't create such devices concurrently with different values)
-     bool enableMemoryZeroInitialization;        // page-clears are fast, but memory is not cleared by default in VK
+     bool enableMemoryZeroInitialization;        // VK: memory is not cleared by default; page clears are fast
  
      // Switches (enabled by default)
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index 632acd2c..2dc19a05 100644
+index e5865572..38139867 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
-@@ -521,12 +521,11 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
+@@ -493,12 +493,11 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
          if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
              debugController->EnableDebugLayer();
  

@@ -34,6 +34,6 @@ public enum BufferUsageBits : ushort
     VIDEO_DECODE = (1 << 12),
     /// <summary>VIDEO_ENCODE Video encode bitstream output</summary>
     VIDEO_ENCODE = (1 << 13),
-    /// <summary>- Tiled buffer, created without memory (see "NRITiling.h", requires "tiers.tiledResources != 0")</summary>
-    TILED = (1 << 14),
+    /// <summary>- Sparse buffer, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")</summary>
+    SPARSE = (1 << 14),
 }

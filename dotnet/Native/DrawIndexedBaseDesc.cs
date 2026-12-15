@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>see NRI_FILL_DRAW_INDEXED_DESC</summary>
+/// <summary>see "NRI_FILL_DRAW_INDEXED_DESC"</summary>
 public partial struct DrawIndexedBaseDesc
 {
     /// <summary>root constant</summary>

@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Threadsafe: yes by default (see NRI_STREAMER_THREAD_SAFE CMake option) Different batches can be populated concurrently; using the same batch concurrently requires external synchronization</summary>
+/// <summary>Threadsafe: yes by default (see "NRI_STREAMER_THREAD_SAFE" CMake option) Different batches can be populated concurrently; using the same batch concurrently requires external synchronization</summary>
 public unsafe partial struct StreamerInterface
 {
     [NativeTypeName("Result (*)(Device &, const StreamerDesc &, Streamer *&) __attribute__((stdcall))")]
@@ -17,7 +17,7 @@ public unsafe partial struct StreamerInterface
     [NativeTypeName("uint32_t (*)(Streamer &, const void *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, void*, uint, uint> StreamConstantData;
 
-    /// <summary>(HOST) Streams generic CPU data. Returns a read/write pointer that remains valid until the ring buffer wraps. "placementAlignment" must be a power of 2 (0 is treated as 1)</summary>
+    /// <summary>(HOST) The returned pointer stays valid until the ring wraps. "placementAlignment" must be a power of two, with 0 treated as 1</summary>
     [NativeTypeName("void *(*)(Streamer &, const void *, uint64_t, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, void*, ulong, uint, void*> StreamHostData;
 
@@ -32,11 +32,11 @@ public unsafe partial struct StreamerInterface
     [NativeTypeName("BufferOffset (*)(Streamer &, const StreamTextureDataDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, StreamTextureDataDesc*, BufferOffset> StreamTextureData;
 
-    /// <summary>Command buffer { (DEVICE) Copies batched data to destinations, which must be in "COPY_DESTINATION" state. Consumes "copyBatch", making it invalid</summary>
+    /// <summary>Command buffer { (DEVICE) Destinations must be in "COPY_DESTINATION" state. The call consumes "copyBatch"</summary>
     [NativeTypeName("void (*)(CommandBuffer &, Streamer &, StreamerCopyBatch) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<CommandBuffer*, Streamer*, ulong, void> CmdCopyStreamedData;
 
-    /// <summary>(HOST) Must be called once at the very end of the frame (also discards unconsumed copy batches)</summary>
+    /// <summary>(HOST) Call once at the end of the frame. Unconsumed copy batches are discarded</summary>
     [NativeTypeName("void (*)(Streamer &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, void> EndStreamerFrame;
 }

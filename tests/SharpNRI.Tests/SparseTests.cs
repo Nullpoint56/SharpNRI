@@ -1,5 +1,5 @@
-// Tiled resources (NRITiling.h, patch 0059 on next): buffers and textures created without memory,
-// whose 64 KiB tiles are bound to memory on a queue by QueueBindTiles, ordered with fences. Every
+// Sparse resources (NRISparse.h): buffers and textures created without memory, whose 64 KiB tiles
+// are bound to memory on a queue by QueueBindSparseMemory, ordered with fences. Every
 // result is read back byte for byte; the binding's fence is waited on by the work that uses the
 // tiles (Vulkan does not order sparse binding with later submissions by itself).
 
@@ -10,26 +10,26 @@ using static SharpNRI.Tests.GpuWork;
 
 namespace SharpNRI.Tests;
 
-public sealed class TilingTests
+public sealed class SparseTests
 {
-    private const ulong Tile = NriApi.TILE_SIZE;
+    private const ulong Tile = NriApi.SPARSE_TILE_SIZE;
 
-    /// <summary>The interface is there exactly when the device reports a tiled resources tier.</summary>
+    /// <summary>The interface is there exactly when the device reports a sparse resources tier.</summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void The_interface_is_available_exactly_with_a_tiled_resources_tier(Backend backend)
+    public void The_interface_is_available_exactly_with_a_sparse_resources_tier(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
 
-        var tier = device.Desc.tiers.tiledResources;
+        var tier = device.Desc.tiers.sparseResources;
         var rgba8 = device.GetFormatSupport(Format.RGBA8_UNORM);
         var features = device.Desc.features;
-        Record($"{backend}: tiers.tiledResources = {tier}, bindTilesOnCompute {features.bindTilesOnCompute}, bindTilesOnCopy {features.bindTilesOnCopy}, RGBA8_UNORM {rgba8}");
-        Assert.Equal(tier != 0, device.TryTiling is not null);
-        Assert.Equal(tier != 0, (rgba8 & FormatSupportBits.TILED) != 0);
-        Assert.True(tier != 0 || (features.bindTilesOnCompute == 0 && features.bindTilesOnCopy == 0), $"{backend}: queue features without a tier");
+        Record($"{backend}: tiers.sparseResources = {tier}, sparseBindingOnCompute {features.sparseBindingOnCompute}, sparseBindingOnCopy {features.sparseBindingOnCopy}, RGBA8_UNORM {rgba8}");
+        Assert.Equal(tier != 0, device.TrySparse is not null);
+        Assert.Equal(tier != 0, (rgba8 & FormatSupportBits.SPARSE) != 0);
+        Assert.True(tier != 0 || (features.sparseBindingOnCompute == 0 && features.sparseBindingOnCopy == 0), $"{backend}: queue features without a tier");
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -46,8 +46,8 @@ public sealed class TilingTests
     }
 
     /// <summary>
-    /// Tiles bound on a COMPUTE or COPY queue (where <c>features.bindTilesOnCompute</c> /
-    /// <c>bindTilesOnCopy</c> says so) are used on the GRAPHICS queue after its fence: a buffer tile
+    /// Tiles bound on a COMPUTE or COPY queue (where <c>features.sparseBindingOnCompute</c> /
+    /// <c>sparseBindingOnCopy</c> says so) are used on the GRAPHICS queue after its fence: a buffer tile
     /// written and read back there holds the bytes.
     /// </summary>
     [Theory]
@@ -57,12 +57,12 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages, b => b.QueueFamilies = [new NriQueueFamily(QueueType.GRAPHICS), new NriQueueFamily(QueueType.COMPUTE), new NriQueueFamily(QueueType.COPY)]);
-        var tiling = RequireTiling(device, 1);
-        var supported = queueType == QueueType.COMPUTE ? device.Desc.features.bindTilesOnCompute : device.Desc.features.bindTilesOnCopy;
-        Assert.SkipWhen(supported == 0, $"{backend}: features.bindTilesOn{(queueType == QueueType.COMPUTE ? "Compute" : "Copy")} = 0");
+        var sparse = RequireSparse(device, 1);
+        var supported = queueType == QueueType.COMPUTE ? device.Desc.features.sparseBindingOnCompute : device.Desc.features.sparseBindingOnCopy;
+        Assert.SkipWhen(supported == 0, $"{backend}: features.sparseBindingOn{(queueType == QueueType.COMPUTE ? "Compute" : "Copy")} = 0");
         Assert.SkipWhen(device.Desc.adapterDesc.queueNum[(int)queueType] == 0, $"{backend}: adapterDesc.queueNum[{queueType}] = 0");
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = Tile, usage = BufferUsageBits.TILED });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = Tile, usage = BufferUsageBits.SPARSE });
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
@@ -71,7 +71,7 @@ public sealed class TilingTests
         upload.Unmap();
 
         using var fence = device.CreateFence();
-        tiling.BindTiles(device.GetQueue(queueType), [new NriBufferTileBinding(buffer, 0, Tile, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(queueType), [new NriSparseBufferMemoryBinding(buffer, 0, Tile, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd =>
         {
             cmd.CopyBuffer(buffer, 0, upload, 0, Tile);
@@ -95,11 +95,11 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.TILED });
-        using var b = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.TILED });
-        Assert.NotEqual(0UL, a.DeviceAddress); // a tiled buffer has an address without memory bound as a whole
+        using var a = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
+        using var b = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
+        Assert.NotEqual(0UL, a.DeviceAddress); // a sparse buffer has an address without memory bound as a whole
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = a.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
@@ -109,7 +109,7 @@ public sealed class TilingTests
 
         var queue = device.GetQueue(QueueType.GRAPHICS);
         using var fence = device.CreateFence();
-        tiling.BindTiles(queue, [new NriBufferTileBinding(a, Tile, Tile, memory, Tile), new NriBufferTileBinding(b, 3 * Tile, Tile, memory, Tile)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(a, Tile, Tile, memory, Tile), new NriSparseBufferMemoryBinding(b, 3 * Tile, Tile, memory, Tile)], [], signals: [new NriFenceSubmit(fence, 1)]);
         // Two submissions: NVIDIA's Vulkan driver (621.14) returns stale data through one sparse alias after a
         // write through another in the same command buffer, despite the barriers the spec asks for
         // (oddities: Memory and resources); D3D12 and two submissions are correct
@@ -132,9 +132,9 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 2);
+        var sparse = RequireSparse(device, 2);
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.TILED });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.SPARSE });
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = 2 * Tile });
@@ -144,13 +144,13 @@ public sealed class TilingTests
 
         var queue = device.GetQueue(QueueType.GRAPHICS);
         using var fence = device.CreateFence();
-        tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, Tile, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, Tile, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd => cmd.CopyBuffer(buffer, 0, upload, 0, Tile));
 
-        tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, Tile)], [], waits: [new NriFenceSubmit(fence, 2)], signals: [new NriFenceSubmit(fence, 3)]);
+        sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, Tile)], [], waits: [new NriFenceSubmit(fence, 2)], signals: [new NriFenceSubmit(fence, 3)]);
         SubmitAfter(device, fence, 3, cmd => cmd.CopyBuffer(readback, 0, buffer, 0, Tile));
 
-        tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, Tile, memory)], [], waits: [new NriFenceSubmit(fence, 4)], signals: [new NriFenceSubmit(fence, 5)]);
+        sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, Tile, memory)], [], waits: [new NriFenceSubmit(fence, 4)], signals: [new NriFenceSubmit(fence, 5)]);
         SubmitAfter(device, fence, 5, cmd => cmd.CopyBuffer(readback, Tile, buffer, 0, Tile));
 
         var bytes = readback.Map();
@@ -169,18 +169,18 @@ public sealed class TilingTests
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void A_tiled_texture_holds_data_in_bound_tiles_of_its_first_and_last_mip(Backend backend)
+    public void A_sparse_texture_holds_data_in_bound_tiles_of_its_first_and_last_mip(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
         const ushort size = 512, mipNum = 10;
         using var texture = device.CreateTexture(new TextureDesc
         {
             type = TextureType.TEXTURE_2D,
-            usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE,
+            usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE,
             format = Format.RGBA8_UNORM,
             width = size,
             height = size,
@@ -189,7 +189,7 @@ public sealed class TilingTests
             layerNum = 1,
             sampleNum = 1,
         });
-        var desc = tiling.GetTextureTiling(texture);
+        var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: tile {desc.tileWidth} x {desc.tileHeight} x {desc.tileDepth}, standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s)");
         Assert.Equal((128, 128, 1), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.tileDepth));
         Assert.Equal(mipNum, desc.standardMipNum + desc.packedMipNum);
@@ -219,12 +219,12 @@ public sealed class TilingTests
 
         var queue = device.GetQueue(QueueType.GRAPHICS);
         using var fence = device.CreateFence();
-        NriTextureTileBinding[] bindings =
+        NriSparseTextureMemoryBinding[] bindings =
         [
             new(texture, block with { mipOffset = 0 }, memory),
             new(texture, lastIsPacked ? new TextureRegionDesc { mipOffset = desc.standardMipNum } : last, memory, Tile),
         ];
-        tiling.BindTiles(queue, [], bindings, signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(queue, [], bindings, signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd =>
         {
             cmd.Barrier(new NriTextureBarrier(texture, Undefined, TextureCopyDestination));
@@ -243,7 +243,7 @@ public sealed class TilingTests
     }
 
     /// <summary>
-    /// NRI validation: a tiled texture is never bound to memory as a whole, and a region of a
+    /// NRI validation: a sparse texture is never bound to memory as a whole, and a region of a
     /// standard mip starts at a tile.
     /// </summary>
     [Theory]
@@ -253,18 +253,18 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 512, height = 512, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1 });
+        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 512, height = 512, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1 });
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 16 * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
 
         var whole = Assert.Throws<NriException>(() => device.BindTextureMemory(texture, memory));
         Assert.Equal(Result.INVALID_ARGUMENT, whole.Result);
-        Assert.Contains("is tiled", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
+        Assert.Contains("is sparse", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
 
         var queue = device.GetQueue(QueueType.GRAPHICS);
-        var offGrid = Assert.Throws<NriException>(() => tiling.BindTiles(queue, [], [new NriTextureTileBinding(texture, new TextureRegionDesc { x = 64, width = 128, height = 128, depth = 1 }, memory)]));
+        var offGrid = Assert.Throws<NriException>(() => sparse.BindSparseMemory(queue, [], [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { x = 64, width = 128, height = 128, depth = 1 }, memory)]));
         Assert.Equal(Result.INVALID_ARGUMENT, offGrid.Result);
         Assert.Contains("must start at a tile", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
@@ -276,22 +276,22 @@ public sealed class TilingTests
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void A_tiled_array_layer_holds_data_in_its_own_tiles(Backend backend)
+    public void A_sparse_array_layer_holds_data_in_its_own_tiles(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(Tiled2D(512, 512, 3, 2));
-        var desc = tiling.GetTextureTiling(texture);
+        using var texture = device.CreateTexture(Sparse2D(512, 512, 3, 2));
+        var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 512 x 512 x 3 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum}");
         Assert.Equal(3, (int)desc.standardMipNum);
 
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
         var region = new TextureRegionDesc { x = 128, y = 256, width = 128, height = 128, depth = 1, layerOffset = 1 };
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
         var block = Pattern(19, (int)Tile);
         ulong value = 1;
@@ -310,16 +310,16 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 4);
+        var sparse = RequireSparse(device, 4);
 
-        using var texture = device.CreateTexture(Tiled2D(512, 512, 10, 2));
-        var desc = tiling.GetTextureTiling(texture);
+        using var texture = device.CreateTexture(Sparse2D(512, 512, 10, 2));
+        var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 512 x 512 x 10 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s) per layer");
         Assert.SkipWhen(desc.packedMipNum == 0, $"{backend}: no packed mips for this texture");
 
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum, layerOffset = 1 }, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum, layerOffset = 1 }, memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
         var last = new TextureRegionDesc { width = 1, height = 1, depth = 1, mipOffset = 9, layerOffset = 1 };
         byte[] texel = [0x9A, 0xBC, 0xDE, 0xF0];
@@ -340,17 +340,17 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
         var queue = device.GetQueue(QueueType.GRAPHICS);
 
-        using var texture = device.CreateTexture(Tiled2D(512, 512, 1, 1));
+        using var texture = device.CreateTexture(Sparse2D(512, 512, 1, 1));
         using var textureMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 3 * Tile, usage = BufferUsageBits.TILED });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = 3 * Tile, usage = BufferUsageBits.SPARSE });
         using var bufferMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
-        tiling.BindTiles(queue,
-            [new NriBufferTileBinding(buffer, 0, 3 * Tile, bufferMemory, 0, SingleMemoryTile: true)],
-            [new NriTextureTileBinding(texture, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, textureMemory, 0, SingleMemoryTile: true)],
+        sparse.BindSparseMemory(queue,
+            [new NriSparseBufferMemoryBinding(buffer, 0, 3 * Tile, bufferMemory, 0, SingleMemoryTile: true)],
+            [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, textureMemory, 0, SingleMemoryTile: true)],
             signals: [new NriFenceSubmit(fence, 1)]);
 
         var block = Pattern(23, (int)Tile);
@@ -371,21 +371,21 @@ public sealed class TilingTests
     }
 
     /// <summary>
-    /// A reserved resource created outside the wrapper is tiled when wrapped as one: D3D12 by
+    /// A reserved resource created outside the wrapper is sparse when wrapped as one: D3D12 by
     /// ("reserved"), Vulkan by its create flags. The wrapped texture reports the same tiling, and a tile
-    /// bound through it holds what is uploaded through it; the wrapped buffer is tiled too.
+    /// bound through it holds what is uploaded through it; the wrapped buffer is sparse too.
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void A_wrapped_reserved_resource_is_tiled_and_binds_through_the_wrapper(Backend backend)
+    public void A_wrapped_reserved_resource_is_sparse_and_binds_through_the_wrapper(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var original = device.CreateTexture(Tiled2D(256, 256, 1, 1));
-        using var originalBuffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.TILED });
+        using var original = device.CreateTexture(Sparse2D(256, 256, 1, 1));
+        using var originalBuffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.SPARSE });
         const uint sparseFlags = 0x1 | 0x2 | 0x4; // SPARSE_BINDING | SPARSE_RESIDENCY | SPARSE_ALIASED (images and buffers alike)
         NriTexture wrapped;
         NriBuffer wrappedBuffer;
@@ -410,14 +410,14 @@ public sealed class TilingTests
 
         try
         {
-            Assert.True((wrapped.Desc.usage & TextureUsageBits.TILED) != 0, $"{backend}: the wrapped texture is not TILED ({wrapped.Desc.usage})");
-            Assert.True((wrappedBuffer.Desc.usage & BufferUsageBits.TILED) != 0, $"{backend}: the wrapped buffer is not TILED ({wrappedBuffer.Desc.usage})");
-            Assert.Equal(tiling.GetTextureTiling(original), tiling.GetTextureTiling(wrapped));
+            Assert.True((wrapped.Desc.usage & TextureUsageBits.SPARSE) != 0, $"{backend}: the wrapped texture is not SPARSE ({wrapped.Desc.usage})");
+            Assert.True((wrappedBuffer.Desc.usage & BufferUsageBits.SPARSE) != 0, $"{backend}: the wrapped buffer is not SPARSE ({wrappedBuffer.Desc.usage})");
+            Assert.Equal(sparse.GetTextureSparseDesc(original), sparse.GetTextureSparseDesc(wrapped));
 
             using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = original.GetMemoryDesc(MemoryLocation.DEVICE).type });
             using var fence = device.CreateFence();
             var region = new TextureRegionDesc { x = 128, width = 128, height = 128, depth = 1 };
-            tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(wrapped, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+            sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(wrapped, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
             var block = Pattern(29, (int)Tile);
             ulong value = 1;
@@ -432,29 +432,29 @@ public sealed class TilingTests
     }
 
     /// <summary>
-    /// Tier 3 with <c>FormatSupportBits.TILED_3D</c>: a 64 x 64 x 64 RGBA8 3D texture has 32 x 32 x 16
+    /// Tier 3 with <c>FormatSupportBits.SPARSE_3D</c>: a 64 x 64 x 64 RGBA8 3D texture has 32 x 32 x 16
     /// tiles (64 KiB); one tile bound to memory holds the 32 x 32 x 16 block uploaded there.
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void A_tiled_3D_texture_holds_data_in_a_bound_tile(Backend backend)
+    public void A_sparse_3D_texture_holds_data_in_a_bound_tile(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 3);
+        var sparse = RequireSparse(device, 3);
         var support = device.GetFormatSupport(Format.RGBA8_UNORM);
-        Assert.True((support & FormatSupportBits.TILED_3D) != 0, $"{backend}: tier 3 without FormatSupportBits.TILED_3D for RGBA8_UNORM ({support})");
+        Assert.True((support & FormatSupportBits.SPARSE_3D) != 0, $"{backend}: tier 3 without FormatSupportBits.SPARSE_3D for RGBA8_UNORM ({support})");
 
-        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_3D, usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64, depth = 64, mipNum = 1, layerNum = 1, sampleNum = 1 });
-        var desc = tiling.GetTextureTiling(texture);
+        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_3D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64, depth = 64, mipNum = 1, layerNum = 1, sampleNum = 1 });
+        var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 64 x 64 x 64 RGBA8 3D: tile {desc.tileWidth} x {desc.tileHeight} x {desc.tileDepth}");
         Assert.Equal((32, 32, 16), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.tileDepth));
 
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
         var region = new TextureRegionDesc { x = 32, y = 0, z = 16, width = 32, height = 32, depth = 16 };
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
         var block = Pattern(31, (int)Tile);
         ulong value = 1;
@@ -474,16 +474,16 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(Tiled2D(64, 64, 7, 1));
-        var desc = tiling.GetTextureTiling(texture);
+        using var texture = device.CreateTexture(Sparse2D(64, 64, 7, 1));
+        var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 64 x 64 x 7 mips: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s), tile {desc.tileWidth} x {desc.tileHeight}");
         Assert.SkipWhen(desc.standardMipNum != 0, $"{backend}: {desc.standardMipNum} standard mip(s) for a texture smaller than a tile");
 
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(texture, new TextureRegionDesc(), memory)], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc(), memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
         var mip0 = new TextureRegionDesc { width = 64, height = 64, depth = 1 };
         var block = Pattern(37, 64 * 64 * 4);
@@ -503,10 +503,10 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
         const ulong size = Tile + Tile / 2;
-        using var buffer = device.CreateBuffer(new BufferDesc { size = size, usage = BufferUsageBits.TILED });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = size, usage = BufferUsageBits.SPARSE });
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile / 2 });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile / 2 });
@@ -515,7 +515,7 @@ public sealed class TilingTests
         upload.Unmap();
 
         using var fence = device.CreateFence();
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [new NriBufferTileBinding(buffer, 0, NriApi.WHOLE_SIZE, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [new NriSparseBufferMemoryBinding(buffer, 0, NriApi.WHOLE_SIZE, memory)], [], signals: [new NriFenceSubmit(fence, 1)]);
         SubmitAfter(device, fence, 1, cmd =>
         {
             cmd.CopyBuffer(buffer, Tile, upload, 0, Tile / 2);
@@ -536,19 +536,19 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
         var queue = device.GetQueue(QueueType.GRAPHICS);
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.TILED });
+        using var buffer = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
 
-        var twice = Assert.Throws<NriException>(() => tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, 2 * Tile, memory), new NriBufferTileBinding(buffer, Tile, Tile)], []));
+        var twice = Assert.Throws<NriException>(() => sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, 2 * Tile, memory), new NriSparseBufferMemoryBinding(buffer, Tile, Tile)], []));
         Assert.Equal(Result.INVALID_ARGUMENT, twice.Result);
         Assert.Contains("overlaps", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
 
         using var host = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.HOST_UPLOAD).type });
-        var hostMemory = Assert.Throws<NriException>(() => tiling.BindTiles(queue, [new NriBufferTileBinding(buffer, 0, Tile, host)], []));
+        var hostMemory = Assert.Throws<NriException>(() => sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, Tile, host)], []));
         Assert.Equal(Result.INVALID_ARGUMENT, hostMemory.Result);
         Assert.Contains("'DEVICE' memory", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
@@ -566,15 +566,15 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateTexture(Tiled2D(256, 256, 1, 1));
-        using var b = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var a = device.CreateTexture(Sparse2D(256, 256, 1, 1));
+        using var b = device.CreateTexture(Sparse2D(256, 256, 1, 1));
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = a.GetMemoryDesc(MemoryLocation.DEVICE).type });
         using var fence = device.CreateFence();
         var tileOfB = new TextureRegionDesc { width = 128, height = 128, depth = 1 };
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [],
-            [new NriTextureTileBinding(a, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, memory), new NriTextureTileBinding(b, tileOfB, memory, Tile)],
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [],
+            [new NriSparseTextureMemoryBinding(a, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, memory), new NriSparseTextureMemoryBinding(b, tileOfB, memory, Tile)],
             signals: [new NriFenceSubmit(fence, 1)]);
 
         var block = Pattern(43, (int)Tile);
@@ -608,11 +608,11 @@ public sealed class TilingTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        var tiling = RequireTiling(device, 1);
+        var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateTexture(Tiled2D(256, 256, 1, 1));
-        using var b = device.CreateTexture(Tiled2D(256, 256, 1, 1));
-        using var c = device.CreateTexture(Tiled2D(256, 256, 1, 1));
+        using var a = device.CreateTexture(Sparse2D(256, 256, 1, 1));
+        using var b = device.CreateTexture(Sparse2D(256, 256, 1, 1));
+        using var c = device.CreateTexture(Sparse2D(256, 256, 1, 1));
         var type = a.GetMemoryDesc(MemoryLocation.DEVICE).type;
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
         using var other = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
@@ -621,16 +621,16 @@ public sealed class TilingTests
         var whole = new TextureRegionDesc { width = 256, height = 256, depth = 1 };
 
         // A's tile (x, y) -> memory tile: (0, 0) -> 3, (1, 0) -> 0, then B, then (0, 1) -> 2, (1, 1) -> 1
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [],
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [],
             [
-                new NriTextureTileBinding(a, TileAt(0, 0), memory, 3 * Tile),
-                new NriTextureTileBinding(a, TileAt(1, 0), memory, 0),
-                new NriTextureTileBinding(b, whole, other),
-                new NriTextureTileBinding(a, TileAt(0, 1), memory, 2 * Tile),
-                new NriTextureTileBinding(a, TileAt(1, 1), memory, Tile),
+                new NriSparseTextureMemoryBinding(a, TileAt(0, 0), memory, 3 * Tile),
+                new NriSparseTextureMemoryBinding(a, TileAt(1, 0), memory, 0),
+                new NriSparseTextureMemoryBinding(b, whole, other),
+                new NriSparseTextureMemoryBinding(a, TileAt(0, 1), memory, 2 * Tile),
+                new NriSparseTextureMemoryBinding(a, TileAt(1, 1), memory, Tile),
             ],
             signals: [new NriFenceSubmit(fence, 1)]);
-        tiling.BindTiles(device.GetQueue(QueueType.GRAPHICS), [], [new NriTextureTileBinding(c, whole, memory)], waits: [new NriFenceSubmit(fence, 1)], signals: [new NriFenceSubmit(fence, 2)]);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(c, whole, memory)], waits: [new NriFenceSubmit(fence, 1)], signals: [new NriFenceSubmit(fence, 2)]);
 
         var layout = new TextureDataLayoutDesc { rowPitch = 128 * 4, slicePitch = (uint)Tile };
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = 4 * Tile });
@@ -662,10 +662,10 @@ public sealed class TilingTests
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
-    private static TextureDesc Tiled2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
+    private static TextureDesc Sparse2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
     {
         type = TextureType.TEXTURE_2D,
-        usage = TextureUsageBits.TILED | TextureUsageBits.SHADER_RESOURCE,
+        usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE,
         format = Format.RGBA8_UNORM,
         width = width,
         height = height,
@@ -717,11 +717,11 @@ public sealed class TilingTests
         return result;
     }
 
-    private static NriTilingExtension RequireTiling(NriDevice device, int tier)
+    private static NriSparseExtension RequireSparse(NriDevice device, int tier)
     {
-        var reported = device.Desc.tiers.tiledResources;
-        Assert.SkipWhen(reported < tier, $"{device.GraphicsApi}: tiers.tiledResources = {reported}, needs {tier}");
-        return device.Tiling;
+        var reported = device.Desc.tiers.sparseResources;
+        Assert.SkipWhen(reported < tier, $"{device.GraphicsApi}: tiers.sparseResources = {reported}, needs {tier}");
+        return device.Sparse;
     }
 
     /// <summary>Submits one command buffer on the graphics queue after <paramref name="fence"/> reaches <paramref name="wait"/>, signals the next value and waits for it.</summary>

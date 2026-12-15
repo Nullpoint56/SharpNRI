@@ -2,7 +2,7 @@ namespace SharpNRI.Native;
 
 public partial struct VideoPictureState
 {
-    /// <summary>state required while the picture participates in CmdDecodeVideo or CmdEncodeVideo</summary>
+    /// <summary>state required while the picture participates in "CmdDecodeVideo" or "CmdEncodeVideo"</summary>
     [NativeTypeName("nri::AccessLayoutStage")]
     public AccessLayoutStage required;
 

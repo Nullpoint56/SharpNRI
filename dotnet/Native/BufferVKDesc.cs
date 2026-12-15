@@ -24,7 +24,7 @@ public unsafe partial struct BufferVKDesc
     [NativeTypeName("uint64_t")]
     public ulong deviceAddress;
 
-    /// <summary>"VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" makes it "TILED" (requires sparse binding and aliasing too)</summary>
+    /// <summary>"VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" sets "BufferUsageBits::SPARSE"; sparse binding and aliasing are also required</summary>
     [NativeTypeName("VKFlags")]
     public uint vkBufferCreateFlags;
 }

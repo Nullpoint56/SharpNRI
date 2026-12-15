@@ -8,7 +8,7 @@ public unsafe partial struct TextureD3D12Desc
     [NativeTypeName("DXGIFormat")]
     public int format;
 
-    /// <summary>created by "CreateReservedResource*", makes it "TILED"</summary>
+    /// <summary>true if created by "CreateReservedResource*"; sets "TextureUsageBits::SPARSE"</summary>
     [NativeTypeName("bool")]
     public byte reserved;
 }

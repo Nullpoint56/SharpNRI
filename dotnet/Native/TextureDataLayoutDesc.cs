@@ -2,7 +2,7 @@ namespace SharpNRI.Native;
 
 public partial struct TextureDataLayoutDesc
 {
-    /// <summary>a buffer offset must be a multiple of "uploadBufferTextureSliceAlignment" (data placement alignment)</summary>
+    /// <summary>multiple of "memoryAlignment.uploadBufferTextureSlice" (WGPU: also align to the texel block size, or 4 bytes for depth/stencil)</summary>
     [NativeTypeName("uint64_t")]
     public ulong offset;
 

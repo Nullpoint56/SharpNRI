@@ -4,7 +4,7 @@ namespace SharpNRI.Native;
 [NativeTypeName("uint8_t")]
 public enum TextureType : byte
 {
-    /// <summary>WGPU: arrays and mipmaps are unsupported; METAL: a 2D texture with "height = 1" ("texture2d" in native shaders)</summary>
+    /// <summary>METAL: a 2D texture with "height = 1" ("texture2d" in native shaders), WGPU: arrays and mipmaps are unsupported</summary>
     TEXTURE_1D,
     TEXTURE_2D,
     /// <summary>arrays are unsupported</summary>

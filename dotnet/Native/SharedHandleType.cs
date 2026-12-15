@@ -5,13 +5,13 @@ namespace SharpNRI.Native;
 public enum SharedHandleType : byte
 {
     NONE,
-    /// <summary>VK opaque NT handle</summary>
+    /// <summary>VK: opaque NT handle</summary>
     OPAQUE_WIN32,
-    /// <summary>VK opaque file descriptor</summary>
+    /// <summary>VK: opaque file descriptor</summary>
     OPAQUE_FD,
-    /// <summary>D3D12 resource NT handle</summary>
+    /// <summary>D3D12: resource NT handle</summary>
     D3D12_RESOURCE,
-    /// <summary>D3D12 fence NT handle</summary>
+    /// <summary>D3D12: fence NT handle</summary>
     D3D12_FENCE,
     MAX_NUM,
 }

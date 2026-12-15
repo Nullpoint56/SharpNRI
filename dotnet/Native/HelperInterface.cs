@@ -11,7 +11,7 @@ public unsafe partial struct HelperInterface
     [NativeTypeName("Result (*)(Device &, const ResourceGroupDesc &, Memory **) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, ResourceGroupDesc*, Memory**, Result> AllocateAndBindMemory;
 
-    /// <summary>Populate resources with data (not for streaming!)</summary>
+    /// <summary>One-off uploads. Use "NRIStreamer" for streaming</summary>
     [NativeTypeName("Result (*)(Queue &, const TextureUploadDesc *, uint32_t, const BufferUploadDesc *, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Queue*, TextureUploadDesc*, uint, BufferUploadDesc*, uint, Result> UploadData;
 

@@ -4,7 +4,7 @@
 // accessed before (or after) the barrier in the same ExecuteCommandLists scope (the enhanced barriers
 // specification, D3D12_BARRIER_ACCESS_NO_ACCESS), so a driver may skip the wait. NRI records such a
 // texture side as COMMON access with the stages' sync (48a14c3; D3D12DebugLayerTests); global and
-// buffer sides went to NO_ACCESS (patch 0053). AGENTS.md: Barriers.
+// buffer sides went to NO_ACCESS before NRI #339. AGENTS.md: Barriers.
 
 using System.Runtime.InteropServices;
 using SharpNRI.Native;

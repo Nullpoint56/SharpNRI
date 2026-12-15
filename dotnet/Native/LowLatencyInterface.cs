@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Multi-swapchain is supported only by VK "QueueSubmitDesc::swapChain" must be used to associate work submissions with a low latency swap chain "presentId" must be non-zero and match the value passed to "QueueSubmit" and "QueuePresent" for the frame Threadsafe: yes</summary>
+/// <summary>VK: supports multiple low latency swap chains. Set "QueueSubmitDesc::swapChain" to associate submissions with the right swap chain. Use the same nonzero "presentId" for the frame's latency calls, "QueueSubmit" and "QueuePresent". Thread-safe</summary>
 public unsafe partial struct LowLatencyInterface
 {
     [NativeTypeName("Result (*)(SwapChain &, const LatencySleepMode &) __attribute__((stdcall))")]

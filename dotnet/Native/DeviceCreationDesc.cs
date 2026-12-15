@@ -38,7 +38,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("uint32_t")]
     public uint d3dZeroBufferSize;
 
-    /// <summary>Directory holding "D3D12Core.dll" of the Agility SDK NRI was built against: - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins) - process-global: NULL keeps the current SDK selection, including a previously supplied custom path - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive - may be silently ignored if not supported</summary>
+    /// <summary>Directory holding "D3D12Core.dll" of the Agility SDK NRI was built against: - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins) - process-global: NULL keeps the current SDK selection, including a previously supplied custom path - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive - ignored on failure (with a warning) or if Agility support is disabled</summary>
     [NativeTypeName("const char *")]
     public sbyte* d3d12AgilitySdkPath;
 
@@ -74,7 +74,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("bool")]
     public byte enableD3D12GpuBasedValidation;
 
-    /// <summary>page-clears are fast, but memory is not cleared by default in VK</summary>
+    /// <summary>VK: memory is not cleared by default; page clears are fast</summary>
     [NativeTypeName("bool")]
     public byte enableMemoryZeroInitialization;
 

@@ -9,7 +9,7 @@ public enum Result : sbyte
     NOT_READY = -4,
     /// <summary>may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent"</summary>
     DEVICE_LOST = -3,
-    /// <summary>VK/WGPU: swap chain is out of date, can be triggered if "features.resizableSwapChain" is not supported; D3D12: shader cache is stale</summary>
+    /// <summary>D3D12: shader cache is stale, VK/WGPU: swap chain is out of date (can occur without "features.resizableSwapChain")</summary>
     OUT_OF_DATE = -2,
     /// <summary>D3D12: some interfaces are missing (potential reasons: unable to load "D3D12Core.dll", version or SDK mismatch, developer mode is not enabled)</summary>
     INVALID_SDK = -1,

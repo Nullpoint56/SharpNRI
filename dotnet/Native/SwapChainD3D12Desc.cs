@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Retains native objects; release NRI views and wrapper before resizing WAITABLE: do not also wait on handles acquired by the application</summary>
+/// <summary>The wrapper retains native objects. Release NRI views and the wrapper before resizing. WAITABLE: do not also wait on handles acquired by the application</summary>
 public unsafe partial struct SwapChainD3D12Desc
 {
     /// <summary>requires IDXGISwapChain3</summary>

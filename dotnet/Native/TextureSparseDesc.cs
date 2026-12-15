@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-public partial struct TextureTilingDesc
+public partial struct TextureSparseDesc
 {
     /// <summary>in texels (may be 0 if all mips are packed)</summary>
     [NativeTypeName("nri::Dim_t")]
@@ -14,11 +14,11 @@ public partial struct TextureTilingDesc
     [NativeTypeName("nri::Dim_t")]
     public ushort tileDepth;
 
-    /// <summary>mips "[0; standardMipNum)" are bound by regions, tile by tile</summary>
+    /// <summary>mips "[0; standardMipNum)" are bound tile by tile</summary>
     [NativeTypeName("nri::Dim_t")]
     public ushort standardMipNum;
 
-    /// <summary>mips "[standardMipNum; mipNum)" of a layer are packed into "packedTileNum" tiles, bound together</summary>
+    /// <summary>mips "[standardMipNum; mipNum)" of each layer share "packedTileNum" tiles and must be bound together</summary>
     [NativeTypeName("nri::Dim_t")]
     public ushort packedMipNum;
 

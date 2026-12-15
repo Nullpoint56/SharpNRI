@@ -12,7 +12,7 @@ public unsafe partial struct BufferD3D12Desc
     [NativeTypeName("uint32_t")]
     public uint structureStride;
 
-    /// <summary>created by "CreateReservedResource*", makes it "TILED"</summary>
+    /// <summary>true if created by "CreateReservedResource*"; sets "BufferUsageBits::SPARSE"</summary>
     [NativeTypeName("bool")]
     public byte reserved;
 }

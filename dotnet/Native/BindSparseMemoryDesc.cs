@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-public unsafe partial struct BindTilesDesc
+public unsafe partial struct BindSparseMemoryDesc
 {
     /// <summary>"stages" are ignored</summary>
     [NativeTypeName("const FenceSubmitDesc *")]
@@ -9,14 +9,14 @@ public unsafe partial struct BindTilesDesc
     [NativeTypeName("uint32_t")]
     public uint waitFenceNum;
 
-    [NativeTypeName("const BufferTileBindingDesc *")]
-    public BufferTileBindingDesc* buffers;
+    [NativeTypeName("const BindSparseBufferMemoryDesc *")]
+    public BindSparseBufferMemoryDesc* buffers;
 
     [NativeTypeName("uint32_t")]
     public uint bufferNum;
 
-    [NativeTypeName("const TextureTileBindingDesc *")]
-    public TextureTileBindingDesc* textures;
+    [NativeTypeName("const BindSparseTextureMemoryDesc *")]
+    public BindSparseTextureMemoryDesc* textures;
 
     [NativeTypeName("uint32_t")]
     public uint textureNum;

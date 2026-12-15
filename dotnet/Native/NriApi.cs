@@ -124,17 +124,20 @@ public static unsafe partial class NriApi
 
     public static void* _NriCastFloatToVoidPtr(float f)
     {
-        return *(void**)(&f);
+        uint bits;
+
+        NativeMemory.Copy(&f, &bits, (uint)(sizeof(uint)));
+        return (void*)((nuint)(bits));
     }
 
     [NativeTypeName("const Buffer *")]
     public static readonly Buffer* HAS_BUFFER = (Buffer*)(1);
 
+    [NativeTypeName("const uint32_t")]
+    public const uint SPARSE_TILE_SIZE = 65536;
+
     [NativeTypeName("const uint64_t")]
     public const ulong SWAPCHAIN_SEMAPHORE = unchecked((ulong)(-1));
-
-    [NativeTypeName("const uint32_t")]
-    public const uint TILE_SIZE = 65536;
 
     [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
     [return: NativeTypeName("nri::Result")]
