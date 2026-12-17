@@ -19,6 +19,10 @@
 
   <PropertyGroup>
     <NriVersion>193</NriVersion>
+    <!-- next only: the packages' major while NRI main's header is ahead of its last tag. Main set NRI_VERSION 193 on
+         2026-12-17 without tagging v193, so next's packages stay on the 192 line until that tag (owner, 2026-12-18); the
+         headers, the descs and the version the native library reports are 193. Without it the major is 197121NriVersion). -->
+    <SharpNRIPackageMajor>192</SharpNRIPackageMajor>
     <!--
       Package versions (AGENTS.md: Versions). Every package has the NRI version as its major,
       $(NriVersion).<binding>.<patch>[-beta.N] (owner, 2026-11-07, from 191.0.0-beta.4): NRI breaks between
@@ -30,8 +34,8 @@
       its assembly changes: a binding-only release leaves it, and with it everything built on the descs,
       where it was. tools/ci/descs-version.ps1 fails when the descs changed since the published version.
     -->
-    <SharpNRIVersion>193.0.0-next.1</SharpNRIVersion>
-    <SharpNRIDescsVersion>193.0.0-next.1</SharpNRIDescsVersion>
+    <SharpNRIVersion>192.0.0-next.1</SharpNRIVersion>
+    <SharpNRIDescsVersion>192.0.0-next.1</SharpNRIDescsVersion>
     <!-- The Agility SDK NRI's CMake pins (NRI_AGILITY_SDK_VERSION_MAJOR / _MINOR), as its Microsoft.Direct3D.D3D12 version; build-native.ps1 refuses a mismatch.
          next only: AgilitySdkOverridesNri (true) builds a later SDK than NRI pins, through its cache variables; unused since NRI main took 1.621.0 -->
     <AgilitySdkVersion>1.621.0</AgilitySdkVersion>

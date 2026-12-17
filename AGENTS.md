@@ -64,8 +64,8 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17, `NRI_VERSION` 193, untagged; `next` packages are
-  `193.0.0-next.N`) with patches 0054 and 0057 (Patches) and binds main's API since v192: present
+  one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17; its header says `NRI_VERSION` 193, but v193 is not tagged, so
+  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patches 0054 and 0057 (Patches) and binds main's API since v192: present
   timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
   `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
   (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper

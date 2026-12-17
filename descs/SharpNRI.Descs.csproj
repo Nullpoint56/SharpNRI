@@ -61,8 +61,8 @@
   </Target>
 
   <!-- The version's major is the NRI version the descs were generated from (Directory.Build.props: Package versions) -->
-  <Target Name="SharpNRIDescsVersionMajor" BeforeTargets="Build;GenerateNuspec" Condition="!$(SharpNRIDescsVersion.StartsWith('$(NriVersion).'))">
-    <Error Code="SHARPNRI004" Text="SharpNRIDescsVersion $(SharpNRIDescsVersion) does not start with the NRI version $(NriVersion): a new NRI version starts $(NriVersion).0.0 (Directory.Build.props)" />
+  <Target Name="SharpNRIDescsVersionMajor" BeforeTargets="Build;GenerateNuspec" Condition="!$(SharpNRIDescsVersion.StartsWith('$(SharpNRIPackageMajor).'))">
+    <Error Code="SHARPNRI004" Text="SharpNRIDescsVersion $(SharpNRIDescsVersion) does not start with the NRI version $(SharpNRIPackageMajor): a new NRI version starts $(SharpNRIPackageMajor).0.0 (Directory.Build.props)" />
   </Target>
 
   <ItemGroup>

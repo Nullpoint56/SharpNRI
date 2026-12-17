@@ -45,7 +45,9 @@ function Invoke-Step([string]$what, [scriptblock]$step) {
 $dirty = @(git -C $root status --porcelain --ignore-submodules=dirty -- . ':!.idea')
 if ($dirty -and -not $AllowDirty) { throw "uncommitted changes (commit them, or -AllowDirty):`n$($dirty -join "`n")" }
 
-$nri = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).SelectSingleNode('//NriVersion').InnerText
+$propsXml = [xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)
+# The packages' major: SharpNRIPackageMajor while NRI main is ahead of its last tag (next only), else NriVersion
+$nri = (@($propsXml.SelectSingleNode('//SharpNRIPackageMajor'), $propsXml.SelectSingleNode('//NriVersion')) | Where-Object { $_ } | Select-Object -First 1).InnerText
 $prefix = "$nri.0.0-next."
 $cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget/packages' }
 New-Item -ItemType Directory -Force $Feed | Out-Null

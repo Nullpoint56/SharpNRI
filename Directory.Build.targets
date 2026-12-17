@@ -19,10 +19,14 @@
   <!--
     Every package version has the NRI version as its major (Directory.Build.props: Package versions):
     SharpNRIVersion for the release packages here; SharpNRI.Descs checks its own in its project file.
+    SharpNRIPackageMajor (next only) holds the major back while NRI main is ahead of its last tag.
   -->
+  <PropertyGroup>
+    <SharpNRIPackageMajor Condition="'$(SharpNRIPackageMajor)' == ''">$(NriVersion)</SharpNRIPackageMajor>
+  </PropertyGroup>
   <Target Name="SharpNRIVersionMajor" BeforeTargets="Build;GenerateNuspec" Condition="'$(IsPackable)' != 'false'">
-    <Error Code="SHARPNRI004" Condition="!$(SharpNRIVersion.StartsWith('$(NriVersion).'))"
-           Text="SharpNRIVersion $(SharpNRIVersion) does not start with the NRI version $(NriVersion): a new NRI version starts $(NriVersion).0.0 (Directory.Build.props)" />
+    <Error Code="SHARPNRI004" Condition="!$(SharpNRIVersion.StartsWith('$(SharpNRIPackageMajor).'))"
+           Text="SharpNRIVersion $(SharpNRIVersion) does not start with the NRI version $(SharpNRIPackageMajor): a new NRI version starts $(SharpNRIPackageMajor).0.0 (Directory.Build.props)" />
   </Target>
 
   <!--
