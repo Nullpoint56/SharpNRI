@@ -542,4 +542,26 @@ public sealed class DeviceTests
         Assert.Contains(messages, m => m.IsWarning && m.Text.Contains("Interface 'RayTracingInterface' is not supported by the device!", StringComparison.Ordinal));
         Assert.DoesNotContain(messages, m => m.IsError);
     }
+    /// <summary>
+    /// nriGetSupportedDepthFormat answers each request with a depth format the device can attach, at
+    /// least as deep as asked and with stencil when asked (NRI tries D16, D24S8, D32, D32S8 in order).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void The_supported_depth_format_meets_the_request(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+
+        foreach (var (minBits, stencil) in new[] { (16u, false), (16u, true), (24u, false), (32u, false), (32u, true) })
+        {
+            var format = device.GetSupportedDepthFormat(minBits, stencil);
+            var bits = format switch { Format.D16_UNORM => 16u, Format.D24_UNORM_S8_UINT => 24u, Format.D32_SFLOAT => 32u, Format.D32_SFLOAT_S8_UINT => 32u, _ => 0u };
+            Assert.True(bits >= minBits, $"{backend}: {format} for {minBits} bits{(stencil ? " with stencil" : "")}");
+            Assert.True(!stencil || Nri.GetFormatProps(format).isStencil != 0, $"{backend}: {format} has no stencil");
+            Assert.True((device.GetFormatSupport(format) & FormatSupportBits.DEPTH_STENCIL_ATTACHMENT) != 0, $"{backend}: {format} is not attachable");
+        }
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
 }

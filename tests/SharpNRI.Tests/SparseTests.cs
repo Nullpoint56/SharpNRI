@@ -62,8 +62,8 @@ public sealed class SparseTests
         Assert.SkipWhen(supported == 0, $"{backend}: features.sparseBindingOn{(queueType == QueueType.COMPUTE ? "Compute" : "Copy")} = 0");
         Assert.SkipWhen(device.Desc.adapterDesc.queueNum[(int)queueType] == 0, $"{backend}: adapterDesc.queueNum[{queueType}] = 0");
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = Tile, usage = BufferUsageBits.SPARSE });
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var buffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = Tile });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseBufferMemoryDesc(buffer).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
         var pattern = Pattern(17, (int)Tile);
@@ -97,10 +97,10 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
-        using var b = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
+        using var a = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 4 * Tile });
+        using var b = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 4 * Tile });
         Assert.NotEqual(0UL, a.DeviceAddress); // a sparse buffer has an address without memory bound as a whole
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = a.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = device.Sparse.GetSparseBufferMemoryDesc(a).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile });
         var pattern = Pattern(7, (int)Tile);
@@ -134,8 +134,8 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 2);
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.SPARSE });
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var buffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 2 * Tile });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseBufferMemoryDesc(buffer).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = 2 * Tile });
         var pattern = Pattern(11, (int)Tile);
@@ -177,10 +177,10 @@ public sealed class SparseTests
         var sparse = RequireSparse(device, 1);
 
         const ushort size = 512, mipNum = 10;
-        using var texture = device.CreateTexture(new TextureDesc
+        using var texture = device.Sparse.CreateSparseTexture(new TextureDesc
         {
             type = TextureType.TEXTURE_2D,
-            usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE,
+            usage = TextureUsageBits.SHADER_RESOURCE,
             format = Format.RGBA8_UNORM,
             width = size,
             height = size,
@@ -198,7 +198,7 @@ public sealed class SparseTests
         var lastIsPacked = mipNum - 1 >= desc.standardMipNum;
         var lastTiles = lastIsPacked ? desc.packedTileNum : 1u;
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = (1 + lastTiles) * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = (1 + lastTiles) * Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
 
         var alignment = device.Desc.memoryAlignment;
         var block = new TextureRegionDesc { x = 128, y = 0, width = 128, height = 128, depth = 1 };
@@ -255,10 +255,10 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 512, height = 512, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1 });
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 16 * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var texture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 512, height = 512, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1 });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 16 * Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
 
-        var whole = Assert.Throws<NriException>(() => device.BindTextureMemory(texture, memory));
+        var whole = Assert.Throws<NriException>(() => device.Legacy.BindTextureMemory(texture, memory));
         Assert.Equal(Result.INVALID_ARGUMENT, whole.Result);
         Assert.Contains("is sparse", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
@@ -283,12 +283,12 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(Sparse2D(512, 512, 3, 2));
+        using var texture = device.Sparse.CreateSparseTexture(Sparse2D(512, 512, 3, 2));
         var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 512 x 512 x 3 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum}");
         Assert.Equal(3, (int)desc.standardMipNum);
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
         using var fence = device.CreateFence();
         var region = new TextureRegionDesc { x = 128, y = 256, width = 128, height = 128, depth = 1, layerOffset = 1 };
         sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
@@ -312,12 +312,12 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 4);
 
-        using var texture = device.CreateTexture(Sparse2D(512, 512, 10, 2));
+        using var texture = device.Sparse.CreateSparseTexture(Sparse2D(512, 512, 10, 2));
         var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 512 x 512 x 10 mips x 2 layers: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s) per layer");
         Assert.SkipWhen(desc.packedMipNum == 0, $"{backend}: no packed mips for this texture");
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
         using var fence = device.CreateFence();
         sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum, layerOffset = 1 }, memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
@@ -343,10 +343,10 @@ public sealed class SparseTests
         var sparse = RequireSparse(device, 1);
         var queue = device.GetQueue(QueueType.GRAPHICS);
 
-        using var texture = device.CreateTexture(Sparse2D(512, 512, 1, 1));
-        using var textureMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 3 * Tile, usage = BufferUsageBits.SPARSE });
-        using var bufferMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var texture = device.Sparse.CreateSparseTexture(Sparse2D(512, 512, 1, 1));
+        using var textureMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
+        using var buffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 3 * Tile });
+        using var bufferMemory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseBufferMemoryDesc(buffer).type });
         using var fence = device.CreateFence();
         sparse.BindSparseMemory(queue,
             [new NriSparseBufferMemoryBinding(buffer, 0, 3 * Tile, bufferMemory, 0, SingleMemoryTile: true)],
@@ -384,8 +384,8 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var original = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        using var originalBuffer = device.CreateBuffer(new BufferDesc { size = 2 * Tile, usage = BufferUsageBits.SPARSE });
+        using var original = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        using var originalBuffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 2 * Tile });
         const uint sparseFlags = 0x1 | 0x2 | 0x4; // SPARSE_BINDING | SPARSE_RESIDENCY | SPARSE_ALIASED (images and buffers alike)
         NriTexture wrapped;
         NriBuffer wrappedBuffer;
@@ -414,7 +414,7 @@ public sealed class SparseTests
             Assert.True((wrappedBuffer.Desc.usage & BufferUsageBits.SPARSE) != 0, $"{backend}: the wrapped buffer is not SPARSE ({wrappedBuffer.Desc.usage})");
             Assert.Equal(sparse.GetTextureSparseDesc(original), sparse.GetTextureSparseDesc(wrapped));
 
-            using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = original.GetMemoryDesc(MemoryLocation.DEVICE).type });
+            using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseTextureMemoryDesc(original).type });
             using var fence = device.CreateFence();
             var region = new TextureRegionDesc { x = 128, width = 128, height = 128, depth = 1 };
             sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(wrapped, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
@@ -446,12 +446,12 @@ public sealed class SparseTests
         var support = device.GetFormatSupport(Format.RGBA8_UNORM);
         Assert.True((support & FormatSupportBits.SPARSE_3D) != 0, $"{backend}: tier 3 without FormatSupportBits.SPARSE_3D for RGBA8_UNORM ({support})");
 
-        using var texture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_3D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64, depth = 64, mipNum = 1, layerNum = 1, sampleNum = 1 });
+        using var texture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_3D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 64, height = 64, depth = 64, mipNum = 1, layerNum = 1, sampleNum = 1 });
         var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 64 x 64 x 64 RGBA8 3D: tile {desc.tileWidth} x {desc.tileHeight} x {desc.tileDepth}");
         Assert.Equal((32, 32, 16), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.tileDepth));
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
         using var fence = device.CreateFence();
         var region = new TextureRegionDesc { x = 32, y = 0, z = 16, width = 32, height = 32, depth = 16 };
         sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, region, memory)], signals: [new NriFenceSubmit(fence, 1)]);
@@ -476,12 +476,12 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var texture = device.CreateTexture(Sparse2D(64, 64, 7, 1));
+        using var texture = device.Sparse.CreateSparseTexture(Sparse2D(64, 64, 7, 1));
         var desc = sparse.GetTextureSparseDesc(texture);
         Record($"{backend}: 64 x 64 x 7 mips: standard mips {desc.standardMipNum}, packed mips {desc.packedMipNum} in {desc.packedTileNum} tile(s), tile {desc.tileWidth} x {desc.tileHeight}");
         Assert.SkipWhen(desc.standardMipNum != 0, $"{backend}: {desc.standardMipNum} standard mip(s) for a texture smaller than a tile");
 
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = texture.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = desc.packedTileNum * Tile, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
         using var fence = device.CreateFence();
         sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc(), memory)], signals: [new NriFenceSubmit(fence, 1)]);
 
@@ -506,8 +506,8 @@ public sealed class SparseTests
         var sparse = RequireSparse(device, 1);
 
         const ulong size = Tile + Tile / 2;
-        using var buffer = device.CreateBuffer(new BufferDesc { size = size, usage = BufferUsageBits.SPARSE });
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var buffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = size });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = device.Sparse.GetSparseBufferMemoryDesc(buffer).type });
         using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = Tile / 2 });
         using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = Tile / 2 });
         var bytes = Pattern(41, (int)(Tile / 2));
@@ -539,15 +539,15 @@ public sealed class SparseTests
         var sparse = RequireSparse(device, 1);
         var queue = device.GetQueue(QueueType.GRAPHICS);
 
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 4 * Tile, usage = BufferUsageBits.SPARSE });
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = buffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var buffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 4 * Tile });
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * Tile, type = device.Sparse.GetSparseBufferMemoryDesc(buffer).type });
 
         var twice = Assert.Throws<NriException>(() => sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, 2 * Tile, memory), new NriSparseBufferMemoryBinding(buffer, Tile, Tile)], []));
         Assert.Equal(Result.INVALID_ARGUMENT, twice.Result);
         Assert.Contains("overlaps", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
         messages.Clear();
 
-        using var host = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = buffer.GetMemoryDesc(MemoryLocation.HOST_UPLOAD).type });
+        using var host = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = device.GetBufferMemoryDesc(new BufferDesc { size = Tile }, MemoryLocation.HOST_UPLOAD).type });
         var hostMemory = Assert.Throws<NriException>(() => sparse.BindSparseMemory(queue, [new NriSparseBufferMemoryBinding(buffer, 0, Tile, host)], []));
         Assert.Equal(Result.INVALID_ARGUMENT, hostMemory.Result);
         Assert.Contains("'DEVICE' memory", Assert.Single(messages, m => m.IsError).Text, StringComparison.Ordinal);
@@ -568,9 +568,9 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        using var b = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = a.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var a = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        using var b = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = device.Sparse.GetSparseTextureMemoryDesc(a).type });
         using var fence = device.CreateFence();
         var tileOfB = new TextureRegionDesc { width = 128, height = 128, depth = 1 };
         sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [],
@@ -610,10 +610,10 @@ public sealed class SparseTests
         using var device = TestDevice.Create(backend.Api, messages);
         var sparse = RequireSparse(device, 1);
 
-        using var a = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        using var b = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        using var c = device.CreateTexture(Sparse2D(256, 256, 1, 1));
-        var type = a.GetMemoryDesc(MemoryLocation.DEVICE).type;
+        using var a = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        using var b = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        using var c = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        var type = device.Sparse.GetSparseTextureMemoryDesc(a).type;
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
         using var other = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
         using var fence = device.CreateFence();
@@ -665,7 +665,7 @@ public sealed class SparseTests
     private static TextureDesc Sparse2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
     {
         type = TextureType.TEXTURE_2D,
-        usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE,
+        usage = TextureUsageBits.SHADER_RESOURCE,
         format = Format.RGBA8_UNORM,
         width = width,
         height = height,

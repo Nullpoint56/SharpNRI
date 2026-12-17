@@ -1,6 +1,4 @@
 using System.Runtime.InteropServices;
-using static SharpNRI.Native.Format;
-using static SharpNRI.Native.FormatSupportBits;
 
 namespace SharpNRI.Native;
 
@@ -83,40 +81,13 @@ public static unsafe partial class NriApi
     [return: NativeTypeName("const char *")]
     public static extern sbyte* nriGetGraphicsAPIString([NativeTypeName("nri::GraphicsAPI")] GraphicsAPI graphicsAPI);
 
+    [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
     [return: NativeTypeName("nri::Format")]
-    public static Format GetSupportedDepthFormat([NativeTypeName("const CoreInterface &")] CoreInterface* coreInterface, [NativeTypeName("const Device &")] Device* device, [NativeTypeName("uint32_t")] uint minBits, bool stencil)
-    {
-        if (minBits <= 16 && !stencil)
-        {
-            if (((coreInterface)->GetFormatSupport(device, D16_UNORM) & DEPTH_STENCIL_ATTACHMENT) != 0)
-            {
-                return D16_UNORM;
-            }
-        }
+    public static extern Format nriGetSupportedDepthFormat([NativeTypeName("const CoreInterface &")] CoreInterface* coreInterface, [NativeTypeName("const Device &")] Device* device, [NativeTypeName("uint32_t")] uint minBits, [NativeTypeName("bool")] byte stencil);
 
-        if (minBits <= 24)
-        {
-            if (((coreInterface)->GetFormatSupport(device, D24_UNORM_S8_UINT) & DEPTH_STENCIL_ATTACHMENT) != 0)
-            {
-                return D24_UNORM_S8_UINT;
-            }
-        }
-
-        if (minBits <= 32 && !stencil)
-        {
-            if (((coreInterface)->GetFormatSupport(device, D32_SFLOAT) & DEPTH_STENCIL_ATTACHMENT) != 0)
-            {
-                return D32_SFLOAT;
-            }
-        }
-
-        if (((coreInterface)->GetFormatSupport(device, D32_SFLOAT_S8_UINT) & DEPTH_STENCIL_ATTACHMENT) != 0)
-        {
-            return D32_SFLOAT_S8_UINT;
-        }
-
-        return UNKNOWN;
-    }
+    [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
+    [return: NativeTypeName("nri::Result")]
+    public static extern Result nriAccumulateDescriptorPoolDesc([NativeTypeName("nri::DescriptorPoolDesc &")] DescriptorPoolDesc* descriptorPoolDesc, [NativeTypeName("const DescriptorSetDesc &")] DescriptorSetDesc* descriptorSetDesc, [NativeTypeName("uint32_t")] uint instanceNum, [NativeTypeName("uint32_t")] uint variableDescriptorNum);
 
     [DllImport("NRI", CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
     [return: NativeTypeName("nri::PipelineLayoutSettingsDesc")]

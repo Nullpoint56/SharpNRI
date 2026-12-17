@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Threadsafe: yes</summary>
+/// <summary>Requires "tiers.rayTracing != 0" Threadsafe: yes</summary>
 public unsafe partial struct RayTracingInterface
 {
     /// <summary>Create</summary>
@@ -37,26 +37,7 @@ public unsafe partial struct RayTracingInterface
     [NativeTypeName("void (*)(Micromap *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Micromap*, void> DestroyMicromap;
 
-    /// <summary>Resources and memory (VK style)</summary>
-    [NativeTypeName("Result (*)(Device &, const AccelerationStructureDesc &, AccelerationStructure *&) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Device*, AccelerationStructureDesc*, AccelerationStructure**, Result> CreateAccelerationStructure;
-
-    [NativeTypeName("Result (*)(Device &, const MicromapDesc &, Micromap *&) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Device*, MicromapDesc*, Micromap**, Result> CreateMicromap;
-
-    [NativeTypeName("void (*)(const AccelerationStructure &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<AccelerationStructure*, MemoryLocation, MemoryDesc*, void> GetAccelerationStructureMemoryDesc;
-
-    [NativeTypeName("void (*)(const Micromap &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Micromap*, MemoryLocation, MemoryDesc*, void> GetMicromapMemoryDesc;
-
-    [NativeTypeName("Result (*)(const BindAccelerationStructureMemoryDesc *, uint32_t) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<BindAccelerationStructureMemoryDesc*, uint, Result> BindAccelerationStructureMemory;
-
-    [NativeTypeName("Result (*)(const BindMicromapMemoryDesc *, uint32_t) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<BindMicromapMemoryDesc*, uint, Result> BindMicromapMemory;
-
-    /// <summary>Resources and memory (D3D12 style) requires "features.getMemoryDesc2"</summary>
+    /// <summary>Resources and memory (D3D12 style, see "NRILegacy.h" for VK style) requires "features.getMemoryDesc2"</summary>
     [NativeTypeName("void (*)(const Device &, const AccelerationStructureDesc &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, AccelerationStructureDesc*, MemoryLocation, MemoryDesc*, void> GetAccelerationStructureMemoryDesc2;
 

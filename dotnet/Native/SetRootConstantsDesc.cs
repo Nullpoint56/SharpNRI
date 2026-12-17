@@ -14,8 +14,8 @@ public unsafe partial struct SetRootConstantsDesc
     public uint size;
 
     /// <summary>requires "features.rootConstantsOffset"</summary>
-    [NativeTypeName("uint32_t")]
-    public uint offset;
+    [NativeTypeName("uint64_t")]
+    public ulong offset;
 
     [NativeTypeName("nri::BindPoint")]
     public BindPoint bindPoint;

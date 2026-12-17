@@ -127,14 +127,13 @@ public sealed unsafe class NriStreamerExtension
     /// <summary>
     /// A streamer. <c>dynamicBufferDesc.size</c> is the initial per-frame size of the dynamic
     /// buffer, allocated at creation (0: none until a frame streams something): the
-    /// buffer is <c>size</c> rounded up to 64 KiB times <c>queuedFrameNum</c>, and a frame that
+    /// buffer is <c>size</c> rounded up to 64 KiB times <c>queuedFrameNum</c> + 1, and a frame that
     /// streams more than the per-frame size still grows it (a new committed buffer, the old one
-    /// destroyed <c>queuedFrameNum</c> frames later by <see cref="EndStreamerFrame"/>). 0 grows on
+    /// destroyed <c>queuedFrameNum</c> + 2 frames later by <see cref="EndStreamerFrame"/>). 0 grows on
     /// demand from empty, one committed buffer per new per-frame high-water mark.
-    /// <c>queuedFrameNum</c> is the number of per-frame regions in the dynamic buffer, the frame
-    /// being filled included: data streamed in a frame is overwritten <c>queuedFrameNum</c> frames
-    /// later, so the GPU must be done with frame N before frame N + <c>queuedFrameNum</c> streams
-    /// anything. NRI adds nothing (upstream's header says it adds one; the code stopped in 6f80a7c).
+    /// <c>queuedFrameNum</c> counts the frames in flight; NRI adds one per-frame region for the frame
+    /// being filled: data streamed in frame N is overwritten by frame N + <c>queuedFrameNum</c> + 1,
+    /// so the GPU must be done with frame N before that frame streams anything.
     /// The constant ring and the host-data ring are optional (size 0), but NRI validation requires
     /// <c>constantBufferMemoryLocation</c> to be an UPLOAD location even with no constant ring,
     /// although the header marks it optional (measured at v190).
@@ -156,13 +155,13 @@ public sealed unsafe class NriStreamerExtension
     /// (HOST) Streams <paramref name="data"/> into the constant ring. Returns its offset in
     /// <see cref="GetStreamerConstantBuffer"/>, for direct use in the current frame.
     /// </summary>
-    public uint StreamConstantData(NriStreamer streamer, ReadOnlySpan<byte> data)
+    public ulong StreamConstantData(NriStreamer streamer, ReadOnlySpan<byte> data)
     {
         fixed (byte* p = data) return _table.StreamConstantData(streamer.Raw, p, (uint)data.Length);
     }
 
     /// <summary><see cref="StreamConstantData(NriStreamer, ReadOnlySpan{byte})"/> for one value.</summary>
-    public uint StreamConstantData<T>(NriStreamer streamer, in T value) where T : unmanaged
+    public ulong StreamConstantData<T>(NriStreamer streamer, in T value) where T : unmanaged
     {
         fixed (T* p = &value) return _table.StreamConstantData(streamer.Raw, p, (uint)sizeof(T));
     }

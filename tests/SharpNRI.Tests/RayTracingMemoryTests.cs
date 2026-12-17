@@ -119,7 +119,7 @@ public sealed class RayTracingMemoryTests
         using var scene = new RayScene(device, outputNum: 9);
         var set = new MicromapSet(scene, backend, measureSizes: false);
 
-        Assert.Equal(set.Requirement.size, set.Placed.GetMemoryDesc(MemoryLocation.DEVICE).size);
+        Assert.Equal(set.Requirement.size, device.Legacy.GetMicromapMemoryDesc(set.Placed, MemoryLocation.DEVICE).size);
         Assert.All(set.All, m => Assert.NotEqual(0UL, m.Micromap.GetNativeObject()));
         TraceThrough(scene, set, backend);
         Assert.DoesNotContain(messages, m => m.IsError);
@@ -177,16 +177,16 @@ public sealed class RayTracingMemoryTests
         var rt = device.RayTracing;
         var desc = RayScene.BlasDesc();
 
-        var bound = rt.CreateAccelerationStructure(desc);
+        var bound = rt.Device.Legacy.CreateAccelerationStructure(desc);
         NriAccelerationStructure placed = default;
         NriMemory memory = default;
         try
         {
-            var requirement = bound.GetMemoryDesc(MemoryLocation.DEVICE);
+            var requirement = device.Legacy.GetAccelerationStructureMemoryDesc(bound, MemoryLocation.DEVICE);
             Assert.True(requirement.mustBeDedicated == 0, $"{backend}: an acceleration structure needs a dedicated allocation, so two cannot share one");
             var offset = Align(requirement.size, Math.Max(1u, requirement.alignment));
             memory = device.AllocateMemory(new AllocateMemoryDesc { size = offset + requirement.size, type = requirement.type });
-            rt.BindAccelerationStructureMemory(bound, memory);
+            rt.Device.Legacy.BindAccelerationStructureMemory(bound, memory);
             placed = rt.CreatePlacedAccelerationStructure(memory, offset, desc);
             AssertRefusals(device, messages, memory, placed, backend);
             bound.Dispose();
@@ -219,16 +219,16 @@ public sealed class RayTracingMemoryTests
         var rt = device.RayTracing;
         var desc = RayScene.MicromapDesc();
 
-        var bound = rt.CreateMicromap(desc);
+        var bound = rt.Device.Legacy.CreateMicromap(desc);
         NriMicromap placed = default;
         NriMemory memory = default;
         try
         {
-            var requirement = bound.GetMemoryDesc(MemoryLocation.DEVICE);
+            var requirement = device.Legacy.GetMicromapMemoryDesc(bound, MemoryLocation.DEVICE);
             Assert.True(requirement.mustBeDedicated == 0, $"{backend}: a micromap needs a dedicated allocation, so two cannot share one");
             var offset = Align(requirement.size, Math.Max(1u, requirement.alignment));
             memory = device.AllocateMemory(new AllocateMemoryDesc { size = offset + requirement.size, type = requirement.type });
-            rt.BindMicromapMemory([(bound, memory, 0UL)]);
+            rt.Device.Legacy.BindMicromapMemory([(bound, memory, 0UL)]);
             placed = rt.CreatePlacedMicromap(memory, offset, desc);
             AssertRefusals(device, messages, memory, placed, backend);
             bound.Dispose();
@@ -345,8 +345,8 @@ public sealed class RayTracingMemoryTests
             var desc = RayScene.MicromapDesc(MicromapBits.PREFER_FAST_TRACE | MicromapBits.ALLOW_COMPACTION);
             Inputs = scene.MicromapInputs();
 
-            var bound = scene.Own(rt.CreateMicromap(desc));
-            Requirement = bound.GetMemoryDesc(MemoryLocation.DEVICE);
+            var bound = scene.Own(rt.Device.Legacy.CreateMicromap(desc));
+            Requirement = device.Legacy.GetMicromapMemoryDesc(bound, MemoryLocation.DEVICE);
             Record($"{backend}: unbound micromap: {Requirement.size} B, alignment {Requirement.alignment}, type 0x{Requirement.type:X}, dedicated {Requirement.mustBeDedicated != 0}");
             Assert.True(Requirement.size > 0, "the micromap needs no memory");
             if (device.Desc.features.getMemoryDesc2 != 0)
@@ -363,7 +363,7 @@ public sealed class RayTracingMemoryTests
             var placedOffset = dedicated ? 0 : Align(Requirement.size, Math.Max(1u, Requirement.alignment));
             var memory = scene.OwnBeneath(device.AllocateMemory(new AllocateMemoryDesc { size = dedicated ? Requirement.size : placedOffset + Requirement.size, type = Requirement.type }));
             var placedMemory = dedicated ? scene.OwnBeneath(device.AllocateMemory(new AllocateMemoryDesc { size = Requirement.size, type = Requirement.type })) : memory;
-            rt.BindMicromapMemory([(bound, memory, 0UL)]);
+            rt.Device.Legacy.BindMicromapMemory([(bound, memory, 0UL)]);
             Placed = scene.Own(rt.CreatePlacedMicromap(placedMemory, placedOffset, desc));
             Record($"{backend}: placed micromap at offset {placedOffset}");
 

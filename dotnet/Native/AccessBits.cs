@@ -37,7 +37,7 @@ public enum AccessBits : uint
     MICROMAP_READ = (1U << (13)),
     /// <summary>W MICROMAP</summary>
     MICROMAP_WRITE = (1U << (14)),
-    /// <summary>Shader R ALL_SHADERS</summary>
+    /// <summary>Shader R ALL_SHADERS, ACCELERATION_STRUCTURE, MICROMAP</summary>
     SHADER_RESOURCE = (1U << (15)),
     /// <summary>RW ALL_SHADERS, CLEAR_STORAGE</summary>
     SHADER_RESOURCE_STORAGE = (1U << (16)),

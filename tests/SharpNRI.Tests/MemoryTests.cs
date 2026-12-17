@@ -38,11 +38,11 @@ public sealed class MemoryTests
         // The resource exists before its memory but must be destroyed first: NRI validation
         // reports "Buffer ... is still bound to the memory" when the memory goes first. "using var"
         // would dispose in reverse declaration order, i.e. the memory first, so this is explicit.
-        var buffer = device.CreateBuffer(StorageBuffer);
+        var buffer = device.Legacy.CreateBuffer(StorageBuffer);
         NriMemory memory = default;
         try
         {
-            var requirements = buffer.GetMemoryDesc(MemoryLocation.DEVICE);
+            var requirements = device.Legacy.GetBufferMemoryDesc(buffer, MemoryLocation.DEVICE);
             Record($"{backend}: 4096-byte storage buffer needs size={requirements.size} alignment={requirements.alignment} type=0x{requirements.type:X} dedicated={requirements.mustBeDedicated}");
 
             // Measured: VK asks for 4096 bytes aligned to 16, D3D12 for 4096 aligned to 128
@@ -51,7 +51,7 @@ public sealed class MemoryTests
             Assert.NotEqual(0UL, requirements.size);
 
             memory = device.AllocateMemory(AllocationFor(requirements));
-            device.BindBufferMemory(buffer, memory);
+            device.Legacy.BindBufferMemory(buffer, memory);
 
             Assert.Equal(2, device.LiveObjects);
             Assert.NotEqual(0UL, buffer.DeviceAddress);
@@ -72,18 +72,18 @@ public sealed class MemoryTests
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
 
-        var texture = device.CreateTexture(SampledTexture);
+        var texture = device.Legacy.CreateTexture(SampledTexture);
         NriMemory memory = default;
         try
         {
-            var requirements = texture.GetMemoryDesc(MemoryLocation.DEVICE);
+            var requirements = device.Legacy.GetTextureMemoryDesc(texture, MemoryLocation.DEVICE);
             Record($"{backend}: 64x64 RGBA8 texture needs size={requirements.size} alignment={requirements.alignment} type=0x{requirements.type:X} dedicated={requirements.mustBeDedicated}");
 
             Assert.True(requirements.size >= 64 * 64 * 4, $"size {requirements.size}");
             Assert.NotEqual(0UL, requirements.size);
 
             memory = device.AllocateMemory(AllocationFor(requirements));
-            device.BindTextureMemory(texture, memory);
+            device.Legacy.BindTextureMemory(texture, memory);
             using var view = texture.CreateView(TextureView.TEXTURE, Format.RGBA8_UNORM);
 
             Assert.Equal(3, device.LiveObjects);
@@ -152,11 +152,11 @@ public sealed class MemoryTests
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
 
-        using var a = device.CreateBuffer(StorageBuffer);
-        using var b = device.CreateBuffer(new BufferDesc { size = 65536, usage = BufferUsageBits.VERTEX });
-        using var texture = device.CreateTexture(SampledTexture);
+        using var a = device.Legacy.CreateBuffer(StorageBuffer);
+        using var b = device.Legacy.CreateBuffer(new BufferDesc { size = 65536, usage = BufferUsageBits.VERTEX });
+        using var texture = device.Legacy.CreateTexture(SampledTexture);
 
-        var memories = device.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [a, b]);
+        var memories = device.Legacy.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [a, b]);
         try
         {
             Record($"{backend}: AllocateAndBindMemory(2 buffers + 1 texture, DEVICE) returned {memories.Length} allocation(s)");
@@ -205,8 +205,8 @@ public sealed class MemoryTests
         TextureDesc[] textureDescs = [SampledTexture, SampledTexture with { width = 16, height = 16 }, SampledTexture with { usage = TextureUsageBits.COLOR_ATTACHMENT }];
         MemoryDesc[] Measure(bool textures)
         {
-            if (textures) return [.. textureDescs.Select(d => { using var t = device.CreateTexture(d); return t.GetMemoryDesc(MemoryLocation.DEVICE); })];
-            return [.. bufferDescs.Select(d => { using var b = device.CreateBuffer(d); return b.GetMemoryDesc(MemoryLocation.DEVICE); })];
+            if (textures) return [.. textureDescs.Select(d => { using var t = device.Legacy.CreateTexture(d); return device.Legacy.GetTextureMemoryDesc(t, MemoryLocation.DEVICE); })];
+            return [.. bufferDescs.Select(d => { using var b = device.Legacy.CreateBuffer(d); return device.Legacy.GetBufferMemoryDesc(b, MemoryLocation.DEVICE); })];
         }
         bool Usable(MemoryDesc[] m) => m.All(d => d.type == m[0].type && d.mustBeDedicated == 0) && m.Select(d => d.alignment).Distinct().Count() > 1;
         var useTextures = !Usable(Measure(textures: false));
@@ -222,9 +222,9 @@ public sealed class MemoryTests
         var counts = new List<string>();
         foreach (var order in orders)
         {
-            var textures = useTextures ? order.Select(i => device.CreateTexture(textureDescs[i])).ToArray() : [];
-            var buffers = useTextures ? [] : order.Select(i => device.CreateBuffer(bufferDescs[i])).ToArray();
-            var allocations = device.AllocateAndBindMemory(MemoryLocation.DEVICE, textures, buffers, preferredMemorySize: packed);
+            var textures = useTextures ? order.Select(i => device.Legacy.CreateTexture(textureDescs[i])).ToArray() : [];
+            var buffers = useTextures ? [] : order.Select(i => device.Legacy.CreateBuffer(bufferDescs[i])).ToArray();
+            var allocations = device.Legacy.AllocateAndBindMemory(MemoryLocation.DEVICE, textures, buffers, preferredMemorySize: packed);
             counts.Add($"[{string.Join(", ", order)}]: {allocations.Length}");
             foreach (var texture in textures) texture.Dispose();
             foreach (var buffer in buffers) buffer.Dispose();
@@ -246,11 +246,11 @@ public sealed class MemoryTests
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(GraphicsAPI.NONE, messages);
 
-        using var a = device.CreateBuffer(StorageBuffer);
-        using var b = device.CreateBuffer(new BufferDesc { size = 65536, usage = BufferUsageBits.VERTEX });
-        using var texture = device.CreateTexture(SampledTexture);
+        using var a = device.Legacy.CreateBuffer(StorageBuffer);
+        using var b = device.Legacy.CreateBuffer(new BufferDesc { size = 65536, usage = BufferUsageBits.VERTEX });
+        using var texture = device.Legacy.CreateTexture(SampledTexture);
 
-        var memories = device.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [a, b]);
+        var memories = device.Legacy.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [a, b]);
         Assert.Empty(memories);
         Assert.Equal(3, device.LiveObjects);
     }
@@ -263,12 +263,12 @@ public sealed class MemoryTests
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
 
-        var buffer = device.CreateBuffer(StorageBuffer);
-        var texture = device.CreateTexture(SampledTexture);
-        var bufferMemory = device.AllocateMemory(AllocationFor(buffer.GetMemoryDesc(MemoryLocation.DEVICE)));
-        var textureMemory = device.AllocateMemory(AllocationFor(texture.GetMemoryDesc(MemoryLocation.DEVICE)));
-        device.BindBufferMemory(buffer, bufferMemory);
-        device.BindTextureMemory(texture, textureMemory);
+        var buffer = device.Legacy.CreateBuffer(StorageBuffer);
+        var texture = device.Legacy.CreateTexture(SampledTexture);
+        var bufferMemory = device.AllocateMemory(AllocationFor(device.Legacy.GetBufferMemoryDesc(buffer, MemoryLocation.DEVICE)));
+        var textureMemory = device.AllocateMemory(AllocationFor(device.Legacy.GetTextureMemoryDesc(texture, MemoryLocation.DEVICE)));
+        device.Legacy.BindBufferMemory(buffer, bufferMemory);
+        device.Legacy.BindTextureMemory(texture, textureMemory);
         Assert.Equal(4, device.LiveObjects);
 
         buffer.Dispose();
@@ -312,18 +312,18 @@ public sealed class MemoryTests
             NriMemory Memory(NriMemory memory) { memories.Add(memory); return memory; }
             try
             {
-                var boundBuffer = Resource(device.CreateBuffer(StorageBuffer));
-                var bufferRequirements = boundBuffer.GetMemoryDesc(MemoryLocation.DEVICE);
+                var boundBuffer = Resource(device.Legacy.CreateBuffer(StorageBuffer));
+                var bufferRequirements = device.Legacy.GetBufferMemoryDesc(boundBuffer, MemoryLocation.DEVICE);
                 Assert.True(bufferRequirements.mustBeDedicated == 0, $"{backend}: the buffer needs a dedicated allocation, so a second cannot be placed beside it");
                 var stride = Align(bufferRequirements.size, Math.Max(bufferRequirements.alignment, 1u));
                 var bufferMemory = Memory(device.AllocateMemory(new AllocateMemoryDesc { size = stride * 2, type = bufferRequirements.type }));
-                device.BindBufferMemory(boundBuffer, bufferMemory);
+                device.Legacy.BindBufferMemory(boundBuffer, bufferMemory);
                 var placedBuffer = Resource(device.CreatePlacedBuffer(bufferMemory, stride, StorageBuffer));
 
-                var boundTexture = Resource(device.CreateTexture(SampledTexture));
-                var textureRequirements = boundTexture.GetMemoryDesc(MemoryLocation.DEVICE);
+                var boundTexture = Resource(device.Legacy.CreateTexture(SampledTexture));
+                var textureRequirements = device.Legacy.GetTextureMemoryDesc(boundTexture, MemoryLocation.DEVICE);
                 var textureMemory = Memory(device.AllocateMemory(AllocationFor(textureRequirements)));
-                device.BindTextureMemory(boundTexture, textureMemory);
+                device.Legacy.BindTextureMemory(boundTexture, textureMemory);
                 var placedTextureMemory = Memory(device.AllocateMemory(AllocationFor(textureRequirements)));
                 var placedTexture = Resource(device.CreatePlacedTexture(placedTextureMemory, 0, SampledTexture));
 
@@ -412,13 +412,13 @@ public sealed class MemoryTests
 
         using (var device = TestDevice.Create(backend.Api, messages))
         {
-            var first = device.CreateBuffer(StorageBuffer);
-            var second = device.CreateBuffer(StorageBuffer);
-            var texture = device.CreateTexture(SampledTexture);
+            var first = device.Legacy.CreateBuffer(StorageBuffer);
+            var second = device.Legacy.CreateBuffer(StorageBuffer);
+            var texture = device.Legacy.CreateTexture(SampledTexture);
             NriMemory[] allocations = [];
             try
             {
-                allocations = device.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [first, second], preferredMemorySize: 1);
+                allocations = device.Legacy.AllocateAndBindMemory(MemoryLocation.DEVICE, [texture], [first, second], preferredMemorySize: 1);
                 Record($"{backend}: AllocateAndBindMemory(2 buffers + 1 texture, preferred size 1) returned {allocations.Length} allocations");
                 Assert.Equal(3, allocations.Length);
                 Assert.All(allocations, a => Assert.Equal(3, a.BoundResources));

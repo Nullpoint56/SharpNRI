@@ -228,12 +228,12 @@ public sealed class BufferTests
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
         using var device = TestDevice.Create(backend.Api, messages);
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 1000, usage = BufferUsageBits.SHADER_RESOURCE });
+        using var buffer = device.Legacy.CreateBuffer(new BufferDesc { size = 1000, usage = BufferUsageBits.SHADER_RESOURCE });
 
         // Measured for 1000 bytes: VK size 1008, alignment 16; D3D12 size 65536, alignment 65536
         // on the inbox runtime (ID3D12Device14) and size 1024, alignment 128 with the Agility SDK
         // 1.619 (ID3D12Device15, tight buffer alignment). Hence only ">= size" and "power of two".
-        var memory = buffer.GetMemoryDesc(MemoryLocation.DEVICE);
+        var memory = device.Legacy.GetBufferMemoryDesc(buffer, MemoryLocation.DEVICE);
         Record($"{backend}: buffer of 1000 bytes needs size={memory.size} alignment={memory.alignment} type=0x{memory.type:X} dedicated={memory.mustBeDedicated}");
 
         Assert.True(memory.size >= 1000, $"size {memory.size}");

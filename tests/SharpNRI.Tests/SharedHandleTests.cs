@@ -360,8 +360,8 @@ public sealed class SharedHandleTests
         sharedTexture.shared = 1;
         foreach (var (what, create, rule) in new (string, Action, string)[]
         {
-            ("CreateBuffer", () => device.CreateBuffer(sharedBuffer).Dispose(), "'CreateCommittedBuffer'"),
-            ("CreateTexture", () => device.CreateTexture(sharedTexture).Dispose(), "'CreateCommittedTexture'"),
+            ("CreateBuffer", () => device.Legacy.CreateBuffer(sharedBuffer).Dispose(), "'CreateCommittedBuffer'"),
+            ("CreateTexture", () => device.Legacy.CreateTexture(sharedTexture).Dispose(), "'CreateCommittedTexture'"),
             ("CreateCommittedBuffer in HOST_UPLOAD", () => device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, sharedBuffer).Dispose(), "'DEVICE' memory"),
             ("CreateCommittedBuffer in HOST_READBACK", () => device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, sharedBuffer).Dispose(), "'DEVICE' memory"),
         })

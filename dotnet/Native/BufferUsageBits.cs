@@ -24,16 +24,16 @@ public enum BufferUsageBits : ushort
     SHADER_BINDING_TABLE = (1 << 7),
     /// <summary>SHADER_RESOURCE Read-only input in "CmdBuildAccelerationStructures" command</summary>
     ACCELERATION_STRUCTURE_BUILD_INPUT = (1 << 8),
-    /// <summary>ACCELERATION_STRUCTURE_READ/WRITE (INTERNAL) acceleration structure storage</summary>
-    ACCELERATION_STRUCTURE_STORAGE = (1 << 9),
     /// <summary>SHADER_RESOURCE Read-only input in "CmdBuildMicromaps" command</summary>
-    MICROMAP_BUILD_INPUT = (1 << 10),
-    /// <summary>MICROMAP_READ/WRITE (INTERNAL) micromap storage</summary>
-    MICROMAP_STORAGE = (1 << 11),
+    MICROMAP_BUILD_INPUT = (1 << 9),
     /// <summary>VIDEO_DECODE Video decode bitstream input</summary>
-    VIDEO_DECODE = (1 << 12),
+    VIDEO_DECODE = (1 << 10),
     /// <summary>VIDEO_ENCODE Video encode bitstream output</summary>
-    VIDEO_ENCODE = (1 << 13),
-    /// <summary>- Sparse buffer, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")</summary>
+    VIDEO_ENCODE = (1 << 11),
+    /// <summary>Internal ACCELERATION_STRUCTURE_READ/WRITE Storage for an AccelerationStructure</summary>
+    ACCELERATION_STRUCTURE_STORAGE = (1 << 12),
+    /// <summary>MICROMAP_READ/WRITE Storage for a Micromap</summary>
+    MICROMAP_STORAGE = (1 << 13),
+    /// <summary>- Marks a sparse buffer</summary>
     SPARSE = (1 << 14),
 }

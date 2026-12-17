@@ -1,5 +1,6 @@
 namespace SharpNRI.Native;
 
+/// <summary>Multi-planar and combined depth/stencil formats require a single plane in "dstRegion.planes". D3D11: multi-planar formats and depth-stencil attachments are unsupported; combined depth/stencil aspects cannot be uploaded individually. WGPU: depth uploads require "D16_UNORM"</summary>
 public unsafe partial struct StreamTextureDataDesc
 {
     /// <summary>Data to upload</summary>

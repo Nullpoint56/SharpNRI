@@ -303,20 +303,20 @@ using var vb = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD,
     new BufferDesc { size = 1024, usage = BufferUsageBits.VERTEX });
 Span<byte> mapped = vb.Map();  vb.Unmap();
 
-// Create, measure, allocate, bind. `using` disposes in reverse order and the memory must go last,
-// so the texture's `using` comes after the memory's.
-var unbound = device.CreateTexture(new TextureDesc
+// Vulkan style (NRI's Legacy interface since v193): create, measure, allocate, bind. `using` disposes
+// in reverse order and the memory must go last, so the texture's `using` comes after the memory's.
+var unbound = device.Legacy.CreateTexture(new TextureDesc
 {
     type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE,
     format = Format.RGBA8_UNORM, width = 256, height = 256,
 });
-var req = unbound.GetMemoryDesc(MemoryLocation.DEVICE);
+var req = device.Legacy.GetTextureMemoryDesc(unbound, MemoryLocation.DEVICE);
 using var mem = device.AllocateMemory(new AllocateMemoryDesc { size = req.size, type = req.type });
 using var tex = unbound;
-device.BindTextureMemory(tex, mem);
+device.Legacy.BindTextureMemory(tex, mem);
 
 // Group unbound resources into few allocations; dispose tex2 and buf2 before any of these
-NriMemory[] allocations = device.AllocateAndBindMemory(MemoryLocation.DEVICE, [tex2], [buf2]);
+NriMemory[] allocations = device.Legacy.AllocateAndBindMemory(MemoryLocation.DEVICE, [tex2], [buf2]);
 
 // Placed
 using var placed = device.CreatePlacedBuffer(mem, offset: 0, new BufferDesc { size = 256, usage = BufferUsageBits.SHADER_RESOURCE });
@@ -620,6 +620,7 @@ Acquired once per device on first use. `device.TryX` is null when the backend la
 | Property | NONE | Vulkan | D3D12 |
 |---|---|---|---|
 | `RayTracing`, `MeshShader`, `DescriptorHeap`, `Streamer`, `SwapChain`, `LowLatency`, `Upscaler`, `Imgui`, `Video` | yes | per device | per device |
+| `Legacy` (Vulkan-style create, bind, grouped allocation) | yes | yes | yes |
 | `SplitBarrier` | yes | `synchronization2` (and `events` on portability devices) | yes |
 | `Sparse` | yes | `tiers.sparseResources != 0` | `tiers.sparseResources != 0` |
 | `WrapperVK` | no | yes | no |
@@ -859,13 +860,12 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
 
 - `StreamerDesc.constantBufferMemoryLocation` and `constantBufferSize` are optional: leave both at
   their defaults for a streamer without a constant buffer.
-- **`StreamerDesc.queuedFrameNum` counts the frame being filled.** It is the number of per-frame
-  regions in the dynamic buffer: data streamed in frame N is overwritten by frame
-  N + `queuedFrameNum`, so the GPU must be done with frame N before that frame streams anything.
-  An application that waits for frame N - k to finish before it streams frame N's data passes k;
-  one that streams before that wait passes k + 1. Upstream's header says NRI adds one for the
-  current frame. The code stopped doing that in May 2025; the comment is stale and not patched.
-  Measured: with 2, frame 2 reuses frame 0's offset.
+- **`StreamerDesc.queuedFrameNum` counts the frames in flight; NRI adds a region for the frame being
+  filled.** Data streamed in frame N is overwritten by frame N + `queuedFrameNum` + 1, so the GPU
+  must be done with frame N before that frame streams anything. An application that waits for frame
+  N - k to finish before it streams frame N's data passes k - 1; one that streams before that wait
+  passes k. Measured (NRI main 9d6ccfdb): with 2, frame 3 reuses frame 0's offset. NRI v192 and main
+  before 48335994 added nothing, so there `queuedFrameNum` regions in all.
 - **Block-compressed textures**: `StreamTextureData`'s `DataRowPitch` is the distance between rows
   of blocks, and they are staged in rows of blocks (a 64x64 BC1 mip takes 2,048 B).
 - `EndStreamerFrame` discards every copy batch not yet recorded with `CopyStreamedData`: fill and
@@ -873,11 +873,11 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   recording thread before that frame's `EndStreamerFrame`.
 - **`StreamerDesc.dynamicBufferDesc.size` is the initial per-frame size of the dynamic buffer**
   (0: none until a frame streams something). The buffer is
-  allocated at creation as `size` rounded up to 64 KiB times `queuedFrameNum`; frames that stream
+  allocated at creation as `size` rounded up to 64 KiB times `queuedFrameNum` + 1; frames that stream
   less never allocate, and a frame that streams more still grows it: a new committed buffer, the
-  old one destroyed `queuedFrameNum + 1` frames later inside `EndStreamerFrame`, on the thread that
-  calls it. Measured: 100 KiB x 2 frames gives a 256 KiB buffer at creation; one 192 KiB frame
-  grows it to 384 KiB. Growth is to the exact 64 KiB-rounded high-water mark, not geometric, so
+  old one destroyed `queuedFrameNum + 2` frames later inside `EndStreamerFrame`, on the thread that
+  calls it. Measured (NRI main 9d6ccfdb): 100 KiB with `queuedFrameNum` 2 gives a 384 KiB buffer at
+  creation; one 192 KiB frame grows it to 576 KiB. Growth is to the exact 64 KiB-rounded high-water mark, not geometric, so
   size the ring for the biggest frame rather than rely on growth. The host copy runs under the
   streamer's lock; NRI's `MapBuffer` on the dynamic buffer is a pointer add (it is persistently
   mapped on both backends).
@@ -970,8 +970,8 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
 
 ### Sparse
 
-- Sparse resources (D3D12 reserved, Vulkan sparse): `device.CreateBuffer` / `CreateTexture` with
-  `BufferUsageBits.SPARSE` / `TextureUsageBits.SPARSE`, never bound to memory as a whole; or wrapped
+- Sparse resources (D3D12 reserved, Vulkan sparse, D3D11 tiled): `device.Sparse.CreateSparseBuffer` /
+  `CreateSparseTexture` (NRI marks them with its internal `SPARSE` usage bit), never bound to memory as a whole; or wrapped
   (`WrapperD3D12.CreateTextureD3D12(..., reserved: true)`, Vulkan with the sparse create flags).
   `device.Sparse.BindSparseMemory(queue, buffers, textures, waits, signals)` binds tiles of
   `NriApi.SPARSE_TILE_SIZE` (64 KiB) to `NriMemory`, or unbinds them with a `default` memory. It is ordered
@@ -991,7 +991,7 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   per layer into `packedTileNum` tiles bound together by naming any packed mip. Sparse buffers have a
   device address but are no acceleration-structure or micromap storage; a partial last tile is bound
   whole.
-- Memory for tiles: `AllocateMemory` with the `type` of the sparse resource's `GetMemoryDesc(DEVICE)`
+- Memory for tiles: `AllocateMemory` with the `type` of `GetSparseBufferMemoryDesc` / `GetSparseTextureMemoryDesc`
   (its `size` is the whole resource's; a `vma` sub-allocation needs an alignment that is a multiple
   of `SPARSE_TILE_SIZE`). One `NriMemory` holds tiles of many resources; `tiers.memory` 0 keeps buffers,
   attachments and other textures apart. `SingleMemoryTile: true` maps every tile of a binding to the

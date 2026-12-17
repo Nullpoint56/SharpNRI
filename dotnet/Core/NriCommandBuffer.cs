@@ -163,7 +163,7 @@ public sealed unsafe class NriCommandBuffer : NriObject
         Core.CmdSetDescriptorSet(Raw, &desc);
     }
 
-    public void SetRootConstants(uint rootConstantIndex, ReadOnlySpan<byte> data, uint offset = 0, BindPoint bindPoint = BindPoint.INHERIT)
+    public void SetRootConstants(uint rootConstantIndex, ReadOnlySpan<byte> data, ulong offset = 0, BindPoint bindPoint = BindPoint.INHERIT)
     {
         fixed (byte* p = data)
         {
@@ -172,7 +172,7 @@ public sealed unsafe class NriCommandBuffer : NriObject
         }
     }
 
-    public void SetRootConstants<T>(uint rootConstantIndex, in T value, uint offset = 0, BindPoint bindPoint = BindPoint.INHERIT) where T : unmanaged
+    public void SetRootConstants<T>(uint rootConstantIndex, in T value, ulong offset = 0, BindPoint bindPoint = BindPoint.INHERIT) where T : unmanaged
     {
         fixed (T* p = &value)
         {
@@ -191,7 +191,7 @@ public sealed unsafe class NriCommandBuffer : NriObject
     /// resolved to the rest of the buffer, so a whole-buffer view accepts offset 0 only. For a
     /// sliding window, make the view as large as the window. See the guide (root descriptors).
     /// </summary>
-    public void SetRootDescriptor(uint rootDescriptorIndex, NriDescriptor descriptor, uint offset = 0, BindPoint bindPoint = BindPoint.INHERIT)
+    public void SetRootDescriptor(uint rootDescriptorIndex, NriDescriptor descriptor, ulong offset = 0, BindPoint bindPoint = BindPoint.INHERIT)
     {
         var desc = new SetRootDescriptorDesc { rootDescriptorIndex = rootDescriptorIndex, descriptor = descriptor.Raw, offset = offset, bindPoint = bindPoint };
         Core.CmdSetRootDescriptor(Raw, &desc);

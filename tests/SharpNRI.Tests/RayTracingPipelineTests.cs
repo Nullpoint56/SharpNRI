@@ -128,8 +128,8 @@ public sealed class RayTracingPipelineTests
         var desc = RayScene.BlasDesc(flags);
 
         // Unbound, measured, bound: the Vulkan-style path.
-        var placed = scene.Own(rt.CreateAccelerationStructure(desc));
-        var requirement = placed.GetMemoryDesc(MemoryLocation.DEVICE);
+        var placed = scene.Own(rt.Device.Legacy.CreateAccelerationStructure(desc));
+        var requirement = device.Legacy.GetAccelerationStructureMemoryDesc(placed, MemoryLocation.DEVICE);
         if (device.Desc.features.getMemoryDesc2 != 0)
         {
             var predicted = rt.GetAccelerationStructureMemoryDesc(desc, MemoryLocation.DEVICE);
@@ -138,7 +138,7 @@ public sealed class RayTracingPipelineTests
             Assert.Equal(requirement.type, predicted.type);
         }
         var memory = scene.OwnBeneath(device.AllocateMemory(new AllocateMemoryDesc { size = requirement.size, type = requirement.type }));
-        rt.BindAccelerationStructureMemory(placed, memory);
+        rt.Device.Legacy.BindAccelerationStructureMemory(placed, memory);
 
         var build = placed.BuildScratchBufferSize;
         var update = placed.UpdateScratchBufferSize;

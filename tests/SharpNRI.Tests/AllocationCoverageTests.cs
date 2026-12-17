@@ -62,6 +62,8 @@ public sealed class AllocationCoverageTests
 
         // Setup: memory requirements and binding, capability queries, exports, names
         ["Nri.FitPipelineLayoutSettingsIntoDeviceLimits"] = "layout planning, before pipelines are made",
+        ["Nri.AccumulateDescriptorPoolDesc"] = "pool planning, before pools are made",
+        ["NriDevice.GetSupportedDepthFormat"] = "a capability query, asked before creation",
         ["Nri.GetFormatName"] = "a format's name as a new string, by design; GetFormatProps is the zero-allocation form",
         ["Nri.GetGraphicsAPIString"] = "the API's name as a new string, by design, for diagnostics",
         ["Nri.BindingNriVersion"] = "a version, read once",
@@ -82,7 +84,7 @@ public sealed class AllocationCoverageTests
         ["NriBuffer.GetSharedHandle"] = "an export, made once per shared object",
         ["NriDevice.CreateSharedBuffer"] = "a buffer made to be exported, once per shared object",
         ["NriDevice.CreateSharedTexture"] = "a texture made to be exported, once per shared object",
-        ["NriDevice.AllocateAndBindMemory"] = "returns a new array of allocations by design, at load; a streaming loop uses AllocateMemory and Bind*Memory, which are measured",
+        ["NriLegacyExtension.AllocateAndBindMemory"] = "returns a new array of allocations by design, at load; a streaming loop uses AllocateMemory and Bind*Memory, which are measured",
         ["NriBuffer.Desc"] = "returns a reference into NRI's own desc; no marshalling",
         ["NriTexture.GetSharedHandle"] = "an export, made once per shared object",
         ["NriFence.GetSharedHandle"] = "an export, made once per shared object",
@@ -122,6 +124,7 @@ public sealed class AllocationCoverageTests
         ["NriVideoExtension.GetVideoCapabilities"] = "a capability query, asked before creation",
         ["NriVideoExtension.GetVideoAV1Capabilities"] = "a capability query, asked before creation",
         ["NriSwapChainExtension.GetDisplayDesc"] = "the display's fixed properties, read on creation or a move",
+        ["NriSwapChainExtension.GetDisplayRefreshInfo"] = "the display's refresh configuration, read on creation or a move",
     };
 
     [Fact]

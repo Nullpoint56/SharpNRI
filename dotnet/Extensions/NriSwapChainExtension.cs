@@ -223,6 +223,17 @@ public sealed unsafe class NriSwapChainExtension
     }
 
     /// <summary>
+    /// <c>GetDisplayRefreshInfo</c>: the refresh rates (0: unknown), variable refresh support and
+    /// current refresh mode of the display the swap chain's window is on.
+    /// </summary>
+    public DisplayRefreshInfo GetDisplayRefreshInfo(NriSwapChain swapChain)
+    {
+        DisplayRefreshInfo info;
+        NriException.Check(_table.GetDisplayRefreshInfo(swapChain.Raw, &info), "GetDisplayRefreshInfo");
+        return info;
+    }
+
+    /// <summary>
     /// Acquires the next texture to render to into <paramref name="textureIndex"/>.
     /// <paramref name="acquireSemaphore"/> must be created with <see cref="SwapChainSemaphore"/>
     /// (ignored in D3D). <see cref="NriSwapChainStatus.OutOfDate"/> (VK only: the window changed

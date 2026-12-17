@@ -64,14 +64,16 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 4c4e3590 (2026-12-15) with patches 0054 and 0057 (Patches) and binds
-  main's API since v192: present timing, swap-chain native object and wrapping, HDR metadata,
-  `waveLaneNum`, `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface` and 0057's
-  `SplitBarrierInterface` (not yet `GetDisplayRefreshInfo`). It builds
-  the Agility SDK 1.621.0 where NRI main pins 1.620.2 (`AgilitySdkOverridesNri` in `Directory.Build.props`,
-  NRI's own cache variables, no patch; owner, 2026-12-07), taken for microsoft/DirectX-Specs #291's
-  fix; the GPU-based validation hang with ray tracing pipelines it was meant for remains on 1.621
-  (oddities: D3D12 and the Agility SDK).
+  one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17, `NRI_VERSION` 193, untagged; `next` packages are
+  `193.0.0-next.N`) with patches 0054 and 0057 (Patches) and binds main's API since v192: present
+  timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
+  `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
+  (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper
+  interfaces; `NriLegacyExtension`), `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc` and
+  0057's `SplitBarrierInterface`. NRI main pins the Agility SDK 1.621.0 itself, which `next` had built
+  through `AgilitySdkOverridesNri` since 2026-12-07 for microsoft/DirectX-Specs #291's fix; the GPU-based
+  validation hang with ray tracing pipelines it was meant for remains on 1.621 (oddities: D3D12 and the
+  Agility SDK).
 - **Local feed.** The engine takes packages built from `next` on the owner's machine, never from
   NuGet.org or CI: no release, no tag, win-x64 only. `pwsh tools/pack-local.ps1` builds, tests and packs
   `192.0.0-next.N`, a new number every time (NuGet keeps a version once restored), into a folder the
@@ -151,10 +153,12 @@ NRI shape facts behind this: flat `nri*` exports plus function-pointer table str
 free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v192 surface (without
 the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
-(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 4c4e3590 (on `next`): 245 function
+(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 9d6ccfdb (on `next`, v193): 249 function
 pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
-`GetDisplayRefreshInfo` and `SparseInterface` (2); 20 flat exports (`nriSetD3D12AgilitySdkPath`). `next` with
-0057: 249 function pointers (`SplitBarrierInterface`: 4).
+`GetDisplayRefreshInfo` and `SparseInterface` (6), with `LegacyInterface` (14) holding what left
+`CoreInterface` (6), `RayTracingInterface` (6) and `HelperInterface` (2); 22 flat exports
+(`nriSetD3D12AgilitySdkPath`, `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`). `next` with
+0057: 253 function pointers (`SplitBarrierInterface`: 4).
 
 ---
 
@@ -403,7 +407,7 @@ for after the release.
 
 ## Patches
 
-None on master. On `next`, against NRI main 4c4e3590, each with its test (red without it, measured) and
+None on master. On `next`, against NRI main 9d6ccfdb, each with its test (red without it, measured) and
 its report text and filing state in `docs/upstream.md`. Patches of earlier releases (up to 192.0.0-beta.2) are
 in git log and `docs/upstream.md`.
 

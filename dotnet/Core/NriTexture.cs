@@ -61,14 +61,6 @@ public readonly unsafe struct NriTexture : IDisposable, IEquatable<NriTexture>
     /// <summary>The desc NRI holds for this texture, with NRI's defaults filled in.</summary>
     public ref readonly TextureDesc Desc => ref *Device.Core.GetTextureDesc(Live);
 
-    /// <summary>Memory requirements for binding this texture into memory at <paramref name="location"/>.</summary>
-    public MemoryDesc GetMemoryDesc(MemoryLocation location)
-    {
-        MemoryDesc desc;
-        Device.Core.GetTextureMemoryDesc(Live, location, &desc);
-        return desc;
-    }
-
     /// <summary>
     /// A view for binding as a descriptor or attachment. <paramref name="desc"/>'s <c>texture</c>
     /// field is set by this call; leave it null.

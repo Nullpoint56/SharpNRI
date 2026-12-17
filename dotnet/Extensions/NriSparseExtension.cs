@@ -1,13 +1,13 @@
 // L3 — the Sparse extension (NRISparse.h).
 //
-// Sparse resources (D3D12 reserved resources, Vulkan sparse residency): buffers and textures created
-// with BufferUsageBits.SPARSE / TextureUsageBits.SPARSE have no memory behind them; tiles of
+// Sparse resources (D3D12 reserved resources, Vulkan sparse residency, D3D11 tiled resources): buffers and
+// textures created with CreateSparseBuffer / CreateSparseTexture have no memory behind them; tiles of
 // NriApi.SPARSE_TILE_SIZE bytes are bound to and unbound from NriMemory on a queue, ordered only by
 // the call's fences. Textures are TEXTURE_2D with FormatSupportBits.SPARSE (arrays with packed mips at
 // tiers.sparseResources >= 4) or TEXTURE_3D with SPARSE_3D, one sample, a color format; mips below
 // TextureSparseDesc.standardMipNum bind by tile-aligned regions of a layer, the rest (the packed mips)
-// per layer as one unit. Memory for tiles is AllocateMemory with the type of GetBufferMemoryDesc /
-// GetTextureMemoryDesc of a sparse resource in DEVICE memory; one NriMemory holds tiles of many
+// per layer as one unit. Memory for tiles is AllocateMemory with the type of GetSparseBufferMemoryDesc /
+// GetSparseTextureMemoryDesc; one NriMemory holds tiles of many
 // resources (tiers.memory 0: of one category only).
 //
 // The binding does not track which tiles live in which memory: freeing memory that tiles are still
@@ -40,6 +40,38 @@ public sealed unsafe class NriSparseExtension
         }
         extension = null;
         return false;
+    }
+
+    /// <summary><c>CreateSparseBuffer</c>: a buffer without memory whose tiles are bound with <see cref="BindSparseMemory"/> (NRI adds <c>SPARSE</c> to its usage).</summary>
+    public NriBuffer CreateSparseBuffer(in BufferDesc desc)
+    {
+        Native.Buffer* handle = null;
+        fixed (BufferDesc* p = &desc) NriException.Check(Table.CreateSparseBuffer(Device.Raw, p, &handle), "CreateSparseBuffer");
+        return new NriBuffer(Device, handle);
+    }
+
+    /// <summary><c>CreateSparseTexture</c>: a texture without memory whose tiles are bound with <see cref="BindSparseMemory"/> (NRI adds <c>SPARSE</c> to its usage).</summary>
+    public NriTexture CreateSparseTexture(in TextureDesc desc)
+    {
+        Texture* handle = null;
+        fixed (TextureDesc* p = &desc) NriException.Check(Table.CreateSparseTexture(Device.Raw, p, &handle), "CreateSparseTexture");
+        return new NriTexture(Device, handle);
+    }
+
+    /// <summary><c>GetSparseBufferMemoryDesc</c>: the memory type and alignment for the buffer's tiles, in <c>DEVICE</c> memory; the size is the whole buffer's.</summary>
+    public MemoryDesc GetSparseBufferMemoryDesc(NriBuffer buffer)
+    {
+        MemoryDesc desc;
+        Table.GetSparseBufferMemoryDesc(buffer.Live, &desc);
+        return desc;
+    }
+
+    /// <summary><c>GetSparseTextureMemoryDesc</c>: the memory type and alignment for the texture's tiles, in <c>DEVICE</c> memory; the size is the whole texture's.</summary>
+    public MemoryDesc GetSparseTextureMemoryDesc(NriTexture texture)
+    {
+        MemoryDesc desc;
+        Table.GetSparseTextureMemoryDesc(texture.Live, &desc);
+        return desc;
     }
 
     /// <summary><c>GetTextureSparseDesc</c>: the tile shape in texels, the standard and packed mips, and the packed mips' tile count per layer.</summary>

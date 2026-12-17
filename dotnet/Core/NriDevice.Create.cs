@@ -1,5 +1,5 @@
-// L2 — the device's Create* surface, one method per CoreInterface entry, plus the two Helper
-// entries that belong beside them.
+// L2 — the device's Create* surface, one method per CoreInterface entry, plus Helper's
+// QueryVideoMemoryInfo and nriGetSupportedDepthFormat. The Vulkan-style create and bind are NriLegacyExtension's.
 
 using System.Diagnostics.CodeAnalysis;
 using SharpNRI.Native;
@@ -140,7 +140,7 @@ public sealed unsafe partial class NriDevice
         return new NriDescriptor(this, handle, NriDescriptorKind.Sampler);
     }
 
-    // ---------------------------------------------------------------- memory, Vulkan style
+    // ---------------------------------------------------------------- memory
 
     public NriMemory AllocateMemory(in AllocateMemoryDesc desc)
     {
@@ -148,48 +148,6 @@ public sealed unsafe partial class NriDevice
         fixed (AllocateMemoryDesc* p = &desc) NriException.Check(Core.AllocateMemory(Raw, p, &handle), "AllocateMemory");
         return new NriMemory(this, handle);
     }
-
-    /// <summary>An unbound buffer. Bind it with <see cref="BindBufferMemory(NriBuffer, NriMemory, ulong)"/> before use.</summary>
-    public NriBuffer CreateBuffer(in BufferDesc desc)
-    {
-        Buffer* handle = null;
-        fixed (BufferDesc* p = &desc) NriException.Check(Core.CreateBuffer(Raw, p, &handle), "CreateBuffer");
-        return new NriBuffer(this, handle);
-    }
-
-    /// <summary>An unbound texture. Bind it with <see cref="BindTextureMemory(NriTexture, NriMemory, ulong)"/> before use.</summary>
-    public NriTexture CreateTexture(in TextureDesc desc)
-    {
-        Texture* handle = null;
-        fixed (TextureDesc* p = &desc) NriException.Check(Core.CreateTexture(Raw, p, &handle), "CreateTexture");
-        return new NriTexture(this, handle);
-    }
-
-    /// <summary>Binds each buffer into its memory; each memory refuses disposal until its buffers are disposed.</summary>
-    public void BindBufferMemory(ReadOnlySpan<NriBufferMemoryBinding> bindings)
-    {
-        var native = stackalloc BindBufferMemoryDesc[bindings.Length];
-        for (var i = 0; i < bindings.Length; i++) native[i] = bindings[i].ToNative();
-        NriException.Check(Core.BindBufferMemory(native, (uint)bindings.Length), "BindBufferMemory");
-        foreach (ref readonly var binding in bindings) binding.Buffer.BoundTo(binding.Memory);
-    }
-
-    /// <summary>Binds <paramref name="buffer"/> into <paramref name="memory"/>, which refuses disposal until the buffer is disposed.</summary>
-    public void BindBufferMemory(NriBuffer buffer, NriMemory memory, ulong offset = 0) =>
-        BindBufferMemory([new NriBufferMemoryBinding(buffer, memory, offset)]);
-
-    /// <summary>Binds each texture into its memory; each memory refuses disposal until its textures are disposed.</summary>
-    public void BindTextureMemory(ReadOnlySpan<NriTextureMemoryBinding> bindings)
-    {
-        var native = stackalloc BindTextureMemoryDesc[bindings.Length];
-        for (var i = 0; i < bindings.Length; i++) native[i] = bindings[i].ToNative();
-        NriException.Check(Core.BindTextureMemory(native, (uint)bindings.Length), "BindTextureMemory");
-        foreach (ref readonly var binding in bindings) binding.Texture.BoundTo(binding.Memory);
-    }
-
-    /// <summary>Binds <paramref name="texture"/> into <paramref name="memory"/>, which refuses disposal until the texture is disposed.</summary>
-    public void BindTextureMemory(NriTexture texture, NriMemory memory, ulong offset = 0) =>
-        BindTextureMemory([new NriTextureMemoryBinding(texture, memory, offset)]);
 
     // ---------------------------------------------------------------- memory, D3D12 style
 
@@ -277,43 +235,13 @@ public sealed unsafe partial class NriDevice
     // ---------------------------------------------------------------- helper
 
     /// <summary>
-    /// Allocates and binds memory for a group of unbound resources in as few allocations as NRI
-    /// can manage. Returns the allocations; dispose them after the resources. NRI does not say
-    /// which resource went into which allocation, so each allocation refuses disposal, throwing
-    /// <see cref="InvalidOperationException"/>, while any resource of this call is alive (see
-    /// <see cref="NriMemory"/>).
+    /// <c>nriGetSupportedDepthFormat</c>: the first depth format with <c>DEPTH_STENCIL_ATTACHMENT</c>
+    /// support of at least <paramref name="minBits"/> bits, with stencil when <paramref name="stencil"/>
+    /// (D16, D24S8, D32, D32S8 in that order).
     /// </summary>
-    public NriMemory[] AllocateAndBindMemory(MemoryLocation location, ReadOnlySpan<NriTexture> textures, ReadOnlySpan<NriBuffer> buffers, ulong preferredMemorySize = 0, float residencyPriority = 0, bool vma = false)
+    public Format GetSupportedDepthFormat(uint minBits, bool stencil)
     {
-        var rawTextures = stackalloc Texture*[textures.Length];
-        for (var i = 0; i < textures.Length; i++) rawTextures[i] = textures[i].Raw;
-        var rawBuffers = stackalloc Buffer*[buffers.Length];
-        for (var i = 0; i < buffers.Length; i++) rawBuffers[i] = buffers[i].Raw;
-
-        var desc = new ResourceGroupDesc
-        {
-            memoryLocation = location,
-            textures = rawTextures,
-            textureNum = (uint)textures.Length,
-            buffers = rawBuffers,
-            bufferNum = (uint)buffers.Length,
-            preferredMemorySize = preferredMemorySize,
-            residencyPriority = residencyPriority,
-            vma = Bool(vma),
-        };
-
-        var count = Helper.CalculateAllocationNumber(Raw, &desc);
-        var handles = stackalloc Memory*[checked((int)count)];
-        NriException.Check(Helper.AllocateAndBindMemory(Raw, &desc, handles), "AllocateAndBindMemory");
-
-        // The allocations share one count, so each resource of the call holds every one of them.
-        var result = new NriMemory[count];
-        if (count == 0) return result; // NONE allocates nothing
-        var group = Resources.NewGroup(shared: true);
-        for (var i = 0; i < count; i++) result[i] = new NriMemory(this, handles[i], group);
-        foreach (var texture in textures) texture.BoundTo(result[0]);
-        foreach (var buffer in buffers) buffer.BoundTo(result[0]);
-        return result;
+        fixed (CoreInterface* core = &_core) return NriApi.nriGetSupportedDepthFormat(core, Raw, minBits, Bool(stencil));
     }
 
     /// <summary>The OS-reported video memory budget and current usage for a location.</summary>

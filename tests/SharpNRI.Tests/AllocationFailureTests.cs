@@ -167,8 +167,8 @@ public sealed unsafe class AllocationFailureTests
         using var device = TestDevice.Create(api, messages, o => { o.Allocator = allocator; o.EnableNriValidation = nriValidation; });
         var queue = device.GetQueue(QueueType.GRAPHICS);
         using var commandAllocator = queue.CreateCommandAllocator();
-        using var buffer = device.CreateBuffer(new BufferDesc { size = 256, usage = BufferUsageBits.SHADER_RESOURCE });
-        var bufferMemory = buffer.GetMemoryDesc(MemoryLocation.DEVICE);
+        using var buffer = device.Legacy.CreateBuffer(new BufferDesc { size = 256, usage = BufferUsageBits.SHADER_RESOURCE });
+        var bufferMemory = device.Legacy.GetBufferMemoryDesc(buffer, MemoryLocation.DEVICE);
         var texture = new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 4, height = 4, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1 };
         var samplerDesc = new SamplerDesc { filters = new Filters { min = Filter.LINEAR, mag = Filter.LINEAR, mip = Filter.LINEAR }, mipMax = 16 };
 
@@ -179,8 +179,8 @@ public sealed unsafe class AllocationFailureTests
         var calls = new (string Name, Func<IDisposable> Create)[]
         {
             ("CreateFence", () => device.CreateFence()),
-            ("CreateBuffer", () => device.CreateBuffer(new BufferDesc { size = 256, usage = BufferUsageBits.SHADER_RESOURCE })),
-            ("CreateTexture", () => device.CreateTexture(texture)),
+            ("CreateBuffer", () => device.Legacy.CreateBuffer(new BufferDesc { size = 256, usage = BufferUsageBits.SHADER_RESOURCE })),
+            ("CreateTexture", () => device.Legacy.CreateTexture(texture)),
             ("AllocateMemory", () => device.AllocateMemory(new AllocateMemoryDesc { size = bufferMemory.size, type = bufferMemory.type })),
             ("CreateCommandAllocator", queue.CreateCommandAllocator),
             ("CreateCommandBuffer", commandAllocator.CreateCommandBuffer),

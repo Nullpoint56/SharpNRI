@@ -760,7 +760,7 @@ Measured by `DebugAidTests`.
 - **GPU-based validation removes the device once a ray tracing pipeline is bound (NVIDIA, Agility
   1.620).** Reported downstream (2026-12-06): DEVICE_HUNG after "[1000] ... bypasses GBV inside
   raytracing shaders"; fine on 1.619 and on AMD. Microsoft answered a similar report (microsoft/DirectX-Specs
-  #291) with "try 1.621"; `next` builds 1.621.0 (`AgilitySdkOverridesNri`), and the renderer measured
+  #291) with "try 1.621"; `next` built 1.621.0 through `AgilitySdkOverridesNri` until NRI main pinned it (9d6ccfdb), and the renderer measured
   the same hang on it with the 1.621 debug layer (2026-12-07): the device hangs in a dispatch the
   layer adds after the probe rays. Microsoft's, not NRI's; not reproduced here; a report to Microsoft
   is the owner's call.
@@ -1169,6 +1169,12 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   - `NRI.dll` imports `GDI32.dll` at load time (f3bb4aeb links gdi32 for `D3DKMTOpenAdapterFromLuid` /
     `D3DKMTQueryAdapterInfo`, skipping display-only adapters): a system library, in the contract.
   - Main moved Vulkan-Headers to v1.4.369 and ShaderMake to d7550f0 (THIRD-PARTY-NOTICES).
+- **Display refresh info differs by API (`GetDisplayRefreshInfo`, NRI main c8b295d6).** On one 165 Hz panel,
+  windowed (RTX 4070 SUPER, driver 621.14, main 9d6ccfdb, 2026-12-17): D3D12 reports the nominal rate
+  164.958 Hz, no minimum or maximum (0), variable refresh `SUPPORTED` and the mode `VARIABLE`; Vulkan reports
+  165.00017 Hz as minimum, maximum and nominal, variable refresh `UNKNOWN` and the mode `FIXED`. Both nominal
+  rates match the refresh cycle present timing measures within 2% (`PresentTimingTests`). Caller's rule:
+  read the nominal rate; treat a 0 bound and `UNKNOWN` support as "not reported", not as "absent".
 - **D3D12 present timing, samples that go backward (fixed upstream, PR #335, f32e3500).** DXGI can report a `SyncQPCTime` 7 to
   11 ms earlier than the previous sample while `SyncRefreshCount` advances by one: one run of 2026-12-02
   (8 of 120 reported presents; cycles of 0.7 to 38.6 ms between the others), not reproduced in 297 later
@@ -1186,18 +1192,21 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   the defaults. The patch checks the location only with a constant buffer.
   `StreamerExtensionTests.A_streamer_without_a_constant_buffer_takes_the_default_constant_buffer_location`:
   red without it on both backends, green with it, no constant buffer handed out.
-- **Streamer ring: `queuedFrameNum` regions, no +1; the header comment is wrong** (its "adds 1
-  under the hood" came with 3f38b1a; 6f80a7c dropped the `++` and kept the comment). The binding's
-  docs state the code's behaviour. `StreamerExtensionTests`: with 2, frame 2 reuses frame 0's
-  offset.
+- **Streamer ring: `queuedFrameNum` + 1 regions again (NRI main since 48335994, 2026-12-16).** The
+  header's "adds 1 under the hood" came with 3f38b1a; 6f80a7c dropped the `++` and kept the comment, so
+  v192 has `queuedFrameNum` regions; main restored it ("Reserved storage for queued frames and the
+  current recording frame"). `StreamerExtensionTests` (main 9d6ccfdb, RTX 4070 SUPER, both APIs): with
+  2, frames 0-4 stream at offsets 0, 65536, 131072, 0, 65536; 100 KiB per frame gives 393,216 B at
+  creation and 589,824 B after one 192 KiB frame. A caller that passed k + 1 for the old rule now
+  reserves one frame more than it needs.
 - **Streamer texture staging.** Block-compressed formats stage rows of blocks (fixed upstream,
   bc3ebe7; v190 staged a 64x64 BC1 mip 0 in 32,768 B instead of 2,048, readback still exact).
   NV12/P010/P016 stay on texel rows (unmeasured). Batches not recorded by `EndStreamerFrame` are
   discarded; the stale-batch check is an `NRI_CHECK` (gone in release builds), so only NRI
   validation refuses one.
 - **Streamer initial size (patch 0012 until v192; upstream since PR #315, efb158d1).** Upstream grows from empty: `Grow` sizes exactly
-  `Align(offset, 64 KiB) * queuedFrameNum`, parks the old buffer, and `EndFrame` destroys it
-  `queuedFrameNum + 1` frames later under the streamer's spin lock, which `StreamBufferData` /
+  `Align(offset, 64 KiB) * queuedFrameNum` (main since 48335994: times `queuedFrameNum` + 1), parks the old buffer, and `EndFrame` destroys it
+  `queuedFrameNum + 1` frames later (since 48335994: + 2) under the streamer's spin lock, which `StreamBufferData` /
   `StreamTextureData` also hold across `Grow`, map, memcpy and unmap (`MapBuffer` is a pointer add on
   both backends). With the patch: 100 KiB x 2 gives 262,144 B at creation, unchanged over 64 KiB
   frames, 393,216 B after one 192 KiB frame. Not taken: geometric growth (policy), freeing outside

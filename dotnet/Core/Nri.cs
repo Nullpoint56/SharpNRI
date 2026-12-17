@@ -91,6 +91,25 @@ public static unsafe class Nri
         }
     }
 
+    // ---------------------------------------------------------------- descriptor pools
+
+    /// <summary>
+    /// <c>nriAccumulateDescriptorPoolDesc</c>: adds to <paramref name="poolDesc"/> the capacity and flags
+    /// one <c>AllocateDescriptorSets</c> call of <paramref name="instanceNum"/> sets of
+    /// <paramref name="setDesc"/> needs (<paramref name="variableDescriptorNum"/> for a variable-sized last
+    /// range), keeping what is already there. Throws with <see cref="Result.INVALID_ARGUMENT"/> on invalid
+    /// counts or overflow, leaving <paramref name="poolDesc"/> unchanged.
+    /// </summary>
+    public static void AccumulateDescriptorPoolDesc(ref DescriptorPoolDesc poolDesc, NriDescriptorSetDesc setDesc, uint instanceNum = 1, uint variableDescriptorNum = 0)
+    {
+        fixed (DescriptorRangeDesc* ranges = setDesc.Ranges)
+        fixed (DescriptorPoolDesc* pool = &poolDesc)
+        {
+            var native = new DescriptorSetDesc { registerSpace = setDesc.RegisterSpace, ranges = ranges, rangeNum = (uint)setDesc.Ranges.Length };
+            NriException.Check(NriApi.nriAccumulateDescriptorPoolDesc(pool, &native, instanceNum, variableDescriptorNum), "AccumulateDescriptorPoolDesc");
+        }
+    }
+
     // ---------------------------------------------------------------- diagnostics
 
     /// <summary>

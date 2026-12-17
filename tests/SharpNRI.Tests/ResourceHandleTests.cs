@@ -110,12 +110,12 @@ public sealed class ResourceHandleTests
         var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 4096, type = device.GetBufferMemoryDesc(Desc, MemoryLocation.DEVICE).type });
         var freed = memory;
         memory.Dispose();
-        var unbound = device.CreateBuffer(Desc);
-        Assert.Throws<ObjectDisposedException>(() => device.BindBufferMemory(unbound, freed, 0));
+        var unbound = device.Legacy.CreateBuffer(Desc);
+        Assert.Throws<ObjectDisposedException>(() => device.Legacy.BindBufferMemory(unbound, freed, 0));
         Assert.Throws<ObjectDisposedException>(() => device.CreatePlacedBuffer(freed, 0, Desc).Dispose());
         unbound.Dispose();
         using var live = device.AllocateMemory(new AllocateMemoryDesc { size = 4096, type = device.GetBufferMemoryDesc(Desc, MemoryLocation.DEVICE).type });
-        Assert.Throws<ObjectDisposedException>(() => device.BindBufferMemory(unbound, live, 0));
+        Assert.Throws<ObjectDisposedException>(() => device.Legacy.BindBufferMemory(unbound, live, 0));
         Assert.Equal(1, device.LiveObjects);
     }
 

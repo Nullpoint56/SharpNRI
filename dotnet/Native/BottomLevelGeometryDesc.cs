@@ -11,7 +11,7 @@ public partial struct BottomLevelGeometryDesc
     [NativeTypeName("nri::BottomLevelGeometryType")]
     public BottomLevelGeometryType type;
 
-    [NativeTypeName("__AnonymousRecord_NRIRayTracing_L180_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIRayTracing_L174_C5")]
     public _Anonymous_e__Union Anonymous;
 
     [UnscopedRef]

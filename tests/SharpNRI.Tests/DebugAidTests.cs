@@ -282,11 +282,11 @@ public sealed unsafe class DebugAidTests
             width = 4, height = 4, depth = 1, mipNum = 1, layerNum = 1, sampleNum = 1,
         });
         // The buffer is disposed before the memory it is bound to (using order is reverse declaration order).
-        var unbound = device.CreateBuffer(new BufferDesc { size = Bytes });
-        var requirements = unbound.GetMemoryDesc(MemoryLocation.DEVICE);
+        var unbound = device.Legacy.CreateBuffer(new BufferDesc { size = Bytes });
+        var requirements = device.Legacy.GetBufferMemoryDesc(unbound, MemoryLocation.DEVICE);
         using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = requirements.size, type = requirements.type });
         using var placed = unbound;
-        device.BindBufferMemory(placed, memory);
+        device.Legacy.BindBufferMemory(placed, memory);
         using var bufferView = buffer.CreateView(BufferView.STORAGE_STRUCTURED_BUFFER, structureStride: sizeof(uint));
         using var textureView = texture.CreateView(TextureView.TEXTURE, Format.RGBA8_UNORM);
         using var sampler = device.CreateSampler(new SamplerDesc());

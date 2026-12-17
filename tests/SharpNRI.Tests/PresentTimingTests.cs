@@ -93,6 +93,17 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
         Assert.True(known.Count > 0, "the refresh cycle is unknown at the end of the run");
         var refresh = known[known.Count / 2];
 
+        // GetDisplayRefreshInfo: the configured rate (0: unknown) is the measured cycle's, within 2%; the bounds hold it
+        var rates = Assert.Single(lines, l => l.StartsWith("REFRESH ", StringComparison.Ordinal)).Split(' ');
+        var (minRate, maxRate, nominal) = (float.Parse(rates[1], CultureInfo.InvariantCulture), float.Parse(rates[2], CultureInfo.InvariantCulture), float.Parse(rates[3], CultureInfo.InvariantCulture));
+        GpuWork.Record($"{backend}: display refresh {minRate}-{maxRate} Hz, nominal {nominal} Hz, {rates[4]}, {rates[5]}");
+        if (nominal != 0)
+        {
+            Assert.InRange(1e9 / nominal, refresh * 0.98, refresh * 1.02);
+            if (minRate != 0) Assert.True(minRate <= nominal, $"minimum {minRate} Hz above the nominal {nominal} Hz");
+            if (maxRate != 0) Assert.True(maxRate >= nominal, $"maximum {maxRate} Hz below the nominal {nominal} Hz");
+        }
+
         // Consecutive presents, both shown: a whole number of refresh cycles apart. Not "at least
         // one": NVIDIA's Vulkan driver reported the same first-pixel time for two consecutive
         // presents (a standalone probe, windowed FIFO, 2026-12-01). How many are one cycle apart
@@ -182,9 +193,10 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
         var timings = new List<PresentTiming>();
         ulong start, end;
         string untimed;
+        DisplayRefreshInfo refreshInfo;
         try
         {
-            (start, end) = Present(device, hwnd, timings);
+            (start, end) = Present(device, hwnd, timings, out refreshInfo);
             untimed = Untimed(device, hwnd);
         }
         finally
@@ -195,6 +207,7 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
         Console.WriteLine($"RESULT {api} on {adapter}: {timings.Count} timings for {FrameNum} presents");
         Console.WriteLine($"WINDOW {start} {end}");
         Console.WriteLine($"UNTIMED {untimed}");
+        Console.WriteLine(FormattableString.Invariant($"REFRESH {refreshInfo.minRefreshRate} {refreshInfo.maxRefreshRate} {refreshInfo.nominalRefreshRate} {refreshInfo.variableRefreshSupport} {refreshInfo.refreshMode}"));
         foreach (var t in timings)
             Console.WriteLine($"TIMING {t.presentId} {t.displayTime} {t.refreshDuration} {t.isVariableRefresh}");
         foreach (var m in fixture.Messages.Where(m => m.IsError && !m.Text.Contains("'PRESENT_TIMING' flag", StringComparison.Ordinal)))
@@ -226,7 +239,7 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
         }
     }
 
-    private static (ulong Start, ulong End) Present(NriDevice device, nint hwnd, List<PresentTiming> timings)
+    private static (ulong Start, ulong End) Present(NriDevice device, nint hwnd, List<PresentTiming> timings, out DisplayRefreshInfo refreshInfo)
     {
         var ext = device.SwapChain;
         var queue = device.GetQueue(QueueType.GRAPHICS);
@@ -240,6 +253,7 @@ public sealed partial class PresentTimingTests(ITestOutputHelper output)
             Format = SwapChainFormat.BT709_G22_8BIT,
             Flags = SwapChainBits.VSYNC | SwapChainBits.PRESENT_TIMING,
         });
+        refreshInfo = ext.GetDisplayRefreshInfo(swapChain);
         var textures = swapChain.Textures;
         var acquire = textures.Select(_ => device.CreateFence(NriSwapChainExtension.SwapChainSemaphore)).ToArray();
         var release = textures.Select(_ => device.CreateFence(NriSwapChainExtension.SwapChainSemaphore)).ToArray();

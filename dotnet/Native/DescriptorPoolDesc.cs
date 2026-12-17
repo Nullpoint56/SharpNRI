@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Descriptor pool https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptor-heaps https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_descriptor_heap_desc https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorPoolCreateInfo.html</summary>
+/// <summary>Descriptor pool https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptor-heaps https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_descriptor_heap_desc https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorPoolCreateInfo.html Use "nriAccumulateDescriptorPoolDesc" from "NRIHelper" to calculate capacities from descriptor set descriptions</summary>
 public partial struct DescriptorPoolDesc
 {
     /// <summary>Maximum number of descriptor sets that can be allocated from this pool</summary>

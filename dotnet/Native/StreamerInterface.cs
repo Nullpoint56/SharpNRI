@@ -14,8 +14,8 @@ public unsafe partial struct StreamerInterface
     public delegate* unmanaged[Stdcall]<Streamer*, Buffer*> GetStreamerConstantBuffer;
 
     /// <summary>(HOST) Streams data to a constant buffer. Returns "offset" in "GetStreamerConstantBuffer" for direct usage in the current frame</summary>
-    [NativeTypeName("uint32_t (*)(Streamer &, const void *, uint32_t) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Streamer*, void*, uint, uint> StreamConstantData;
+    [NativeTypeName("uint64_t (*)(Streamer &, const void *, uint32_t) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Streamer*, void*, uint, ulong> StreamConstantData;
 
     /// <summary>(HOST) The returned pointer stays valid until the ring wraps. "placementAlignment" must be a power of two, with 0 treated as 1</summary>
     [NativeTypeName("void *(*)(Streamer &, const void *, uint64_t, uint32_t) __attribute__((stdcall))")]
@@ -25,7 +25,7 @@ public unsafe partial struct StreamerInterface
     [NativeTypeName("StreamerCopyBatch (*)(Streamer &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, ulong> BeginStreamerCopyBatch;
 
-    /// <summary>(HOST) Stream data to a dynamic buffer. Return "buffer &amp; offset" for direct usage in the current frame</summary>
+    /// <summary>(HOST) Stream data to a dynamic buffer. Return "buffer &amp; offset" for direct usage in the current frame, or a "NULL" buffer on failure</summary>
     [NativeTypeName("BufferOffset (*)(Streamer &, const StreamBufferDataDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Streamer*, StreamBufferDataDesc*, BufferOffset> StreamBufferData;
 

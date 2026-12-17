@@ -128,7 +128,7 @@ public sealed unsafe partial class WrapperExtensionTests
             // The readback buffer is NRI's, bound into a HOST_VISIBLE VkDeviceMemory imported with
             // no mapping, which NRI maps itself.
             var layout = new CopyLayout(device);
-            var readback = device.CreateBuffer(new BufferDesc { size = layout.ReadbackSize });
+            var readback = device.Legacy.CreateBuffer(new BufferDesc { size = layout.ReadbackSize });
             VkMemoryRequirements readbackRequirements;
             api.vkGetBufferMemoryRequirements(new VkBuffer(readback.GetNativeObject()), &readbackRequirements);
             var hostType = MemoryType(readbackRequirements.memoryTypeBits, VkMemoryPropertyFlags.HostVisible | VkMemoryPropertyFlags.HostCoherent);
@@ -137,7 +137,7 @@ public sealed unsafe partial class WrapperExtensionTests
             var importedMemory = vk.CreateMemoryVK(hostMemory.Handle, 0, 0, readbackRequirements.size, hostType);
             cleanup.Add(importedMemory.Dispose);
             cleanup.Add(readback.Dispose);                                      // before the memory it is bound to
-            device.BindBufferMemory(readback, importedMemory);
+            device.Legacy.BindBufferMemory(readback, importedMemory);
             var staging = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = layout.SlicePitch });
             cleanup.Add(staging.Dispose);
 
@@ -292,7 +292,7 @@ public sealed unsafe partial class WrapperExtensionTests
         // refuses Begin. The descriptor pool is set by SetDescriptorPool instead of Begin.
 
         using (var memory = wrapper.CreateMemoryD3D12(heap.NativePointer))
-        using (var readback = device.CreateBuffer(new BufferDesc { size = layout.ReadbackSize }))
+        using (var readback = device.Legacy.CreateBuffer(new BufferDesc { size = layout.ReadbackSize }))
         using (var texture = wrapper.CreateTextureD3D12(nativeTexture.NativePointer))
         using (var pool = wrapper.CreateDescriptorPoolD3D12(resourceHeap.NativePointer, samplerHeap.NativePointer, 1))
         using (var commandBuffer = wrapper.CreateCommandBufferD3D12(commandList.NativePointer, commandAllocator.NativePointer))
@@ -307,7 +307,7 @@ public sealed unsafe partial class WrapperExtensionTests
         using (var staging = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = layout.SlicePitch }))
         using (var fence = device.CreateFence())
         {
-            device.BindBufferMemory(readback, memory);
+            device.Legacy.BindBufferMemory(readback, memory);
             Assert.Equal(TextureType.TEXTURE_2D, texture.Desc.type);
             Assert.Equal(Format.RGBA8_UNORM, texture.Desc.format);    // read back from the resource's DXGI format
             Assert.Equal((ushort)4, texture.Desc.width);

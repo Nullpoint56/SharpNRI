@@ -11,8 +11,8 @@ public unsafe partial struct SetRootDescriptorDesc
     public Descriptor* descriptor;
 
     /// <summary>a non-"CONSTANT_BUFFER" descriptor requires "features.nonConstantBufferRootDescriptorOffset"</summary>
-    [NativeTypeName("uint32_t")]
-    public uint offset;
+    [NativeTypeName("uint64_t")]
+    public ulong offset;
 
     [NativeTypeName("nri::BindPoint")]
     public BindPoint bindPoint;

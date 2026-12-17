@@ -36,9 +36,9 @@ public sealed class ExtensionAllocationTests
         using var picture = device.Video.CreateVideoPicture(new NriVideoPictureDesc { Texture = texture, Usage = VideoPictureUsage.DECODE_OUTPUT });
         using var swapChain = device.SwapChain.CreateSwapChain(new NriSwapChainDesc { Window = new NriWindow { Windows = new NriWindowsWindow(0x1234) }, Queue = queue, Width = 8, Height = 8, TextureNum = 2 });
         using var splitBarrier = device.SplitBarrier.Create();
-        using var sparseBuffer = device.CreateBuffer(new BufferDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, usage = BufferUsageBits.SPARSE });
-        using var sparseTexture = device.CreateTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SPARSE | TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
-        using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, type = sparseBuffer.GetMemoryDesc(MemoryLocation.DEVICE).type });
+        using var sparseBuffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = 2 * NriApi.SPARSE_TILE_SIZE });
+        using var sparseTexture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
+        using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, type = device.Sparse.GetSparseBufferMemoryDesc(sparseBuffer).type });
         using var tileFence = device.CreateFence();
 
         // Everything passed by span or memory is built once, here.
@@ -98,6 +98,11 @@ public sealed class ExtensionAllocationTests
             device.LowLatency.SetLatencyMarker(swapChain, 1, LatencyMarker.SIMULATION_START);
             device.Sparse.BindSparseMemory(queue, tileBuffers, tileTextures, tileFences, tileFences);
             _ = device.Sparse.GetTextureSparseDesc(sparseTexture);
+            var frameSparseBuffer = device.Sparse.CreateSparseBuffer(new BufferDesc { size = NriApi.SPARSE_TILE_SIZE });
+            var frameSparseTexture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 128, height = 128 });
+            _ = device.Sparse.GetSparseBufferMemoryDesc(frameSparseBuffer).size + device.Sparse.GetSparseTextureMemoryDesc(frameSparseTexture).size;
+            frameSparseTexture.Dispose();
+            frameSparseBuffer.Dispose();
         }
 
         Frame(); // warm-up: JIT, static constructors, the scratch arena's first chunk, the ArrayPool bucket

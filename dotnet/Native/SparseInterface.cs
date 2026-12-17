@@ -1,8 +1,22 @@
 namespace SharpNRI.Native;
 
-/// <summary>Available if "nriGetInterface" succeeds (requires "tiers.sparseResources != 0"). Threadsafe: "GetTextureSparseDesc" - yes, "QueueBindSparseMemory" - no (as with "QueueSubmit")</summary>
+/// <summary>Requires "tiers.sparseResources != 0" Threadsafe: yes, except "QueueBindSparseMemory" - no (as with "QueueSubmit")</summary>
 public unsafe partial struct SparseInterface
 {
+    /// <summary>Create</summary>
+    [NativeTypeName("Result (*)(Device &, const BufferDesc &, Buffer *&) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Device*, BufferDesc*, Buffer**, Result> CreateSparseBuffer;
+
+    [NativeTypeName("Result (*)(Device &, const TextureDesc &, Texture *&) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Device*, TextureDesc*, Texture**, Result> CreateSparseTexture;
+
+    /// <summary>Get memory requirements for sparse resources in "DEVICE" memory</summary>
+    [NativeTypeName("void (*)(const Buffer &, MemoryDesc &) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Buffer*, MemoryDesc*, void> GetSparseBufferMemoryDesc;
+
+    [NativeTypeName("void (*)(const Texture &, MemoryDesc &) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Texture*, MemoryDesc*, void> GetSparseTextureMemoryDesc;
+
     [NativeTypeName("void (*)(const Texture &, TextureSparseDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Texture*, TextureSparseDesc*, void> GetTextureSparseDesc;
 

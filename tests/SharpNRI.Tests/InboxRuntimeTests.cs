@@ -129,15 +129,15 @@ public sealed class InboxRuntimeTests(ITestOutputHelper output)
         {
             var requirements = device.GetBufferMemoryDesc(StorageBuffer, MemoryLocation.DEVICE);
             using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = requirements.size, type = requirements.type });
-            using var buffer = device.CreateBuffer(StorageBuffer);
-            device.BindBufferMemory(buffer, memory);
+            using var buffer = device.Legacy.CreateBuffer(StorageBuffer);
+            device.Legacy.BindBufferMemory(buffer, memory);
         });
         Try("bound texture", () =>
         {
             var requirements = device.GetTextureMemoryDesc(SampledTexture, MemoryLocation.DEVICE);
             using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = requirements.size, type = requirements.type });
-            using var texture = device.CreateTexture(SampledTexture);
-            device.BindTextureMemory(texture, memory);
+            using var texture = device.Legacy.CreateTexture(SampledTexture);
+            device.Legacy.BindTextureMemory(texture, memory);
         });
         Try("placed buffer and texture", () =>
         {

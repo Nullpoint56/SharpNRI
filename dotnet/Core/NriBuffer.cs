@@ -73,14 +73,6 @@ public readonly unsafe struct NriBuffer : IDisposable, IEquatable<NriBuffer>
     /// <summary>The desc NRI holds for this buffer.</summary>
     public ref readonly BufferDesc Desc => ref *Device.Core.GetBufferDesc(Live);
 
-    /// <summary>Memory requirements for binding this buffer into memory at <paramref name="location"/>.</summary>
-    public MemoryDesc GetMemoryDesc(MemoryLocation location)
-    {
-        MemoryDesc desc;
-        Device.Core.GetBufferMemoryDesc(Live, location, &desc);
-        return desc;
-    }
-
     /// <summary>
     /// Maps a host-visible range. Persistent on D3D12 and Vulkan; <see cref="Unmap"/> flushes
     /// where the memory is not host-coherent. Not valid on <c>DEVICE</c> memory.

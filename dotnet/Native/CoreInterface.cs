@@ -99,26 +99,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(Memory *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Memory*, void> FreeMemory;
 
-    /// <summary>Resources and memory (VK style) - create a resource (buffer or texture) - use "Get[Resource]MemoryDesc" to get "MemoryDesc" ("usageBits" and "MemoryLocation" affect returned "MemoryType") - (optional) group returned "MemoryDesc"s by "MemoryType", but don't group if "mustBeDedicated = true" - (optional) sort returned "MemoryDesc"s by alignment - call "AllocateMemory" (even if "mustBeDedicated = true") - call "Bind[Resource]Memory" to bind resources to "Memory" objects - (optional) "CalculateAllocationNumber" and "AllocateAndBindMemory" from "NRIHelper" interface simplify this process for buffers and textures</summary>
-    [NativeTypeName("Result (*)(Device &, const BufferDesc &, Buffer *&) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Device*, BufferDesc*, Buffer**, Result> CreateBuffer;
-
-    [NativeTypeName("Result (*)(Device &, const TextureDesc &, Texture *&) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Device*, TextureDesc*, Texture**, Result> CreateTexture;
-
-    [NativeTypeName("void (*)(const Buffer &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Buffer*, MemoryLocation, MemoryDesc*, void> GetBufferMemoryDesc;
-
-    [NativeTypeName("void (*)(const Texture &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<Texture*, MemoryLocation, MemoryDesc*, void> GetTextureMemoryDesc;
-
-    [NativeTypeName("Result (*)(const BindBufferMemoryDesc *, uint32_t) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<BindBufferMemoryDesc*, uint, Result> BindBufferMemory;
-
-    [NativeTypeName("Result (*)(const BindTextureMemoryDesc *, uint32_t) __attribute__((stdcall))")]
-    public delegate* unmanaged[Stdcall]<BindTextureMemoryDesc*, uint, Result> BindTextureMemory;
-
-    /// <summary>Resources and memory (D3D12 style) - VK: "Get[Resource]MemoryDesc2" requires "maintenance4" - Pass a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro in place of "memory, offset" to select a heap and let NRI allocate the backing memory requires "features.getMemoryDesc2"</summary>
+    /// <summary>Resources and memory (D3D12 style, see "NRILegacy.h" for VK style) - VK: "Get[Resource]MemoryDesc2" requires "maintenance4" - Pass a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro in place of "memory, offset" to select a heap and let NRI allocate the backing memory requires "features.getMemoryDesc2"</summary>
     [NativeTypeName("void (*)(const Device &, const BufferDesc &, MemoryLocation, MemoryDesc &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, BufferDesc*, MemoryLocation, MemoryDesc*, void> GetBufferMemoryDesc2;
 
@@ -138,7 +119,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("Result (*)(Device &, Memory *, uint64_t, const TextureDesc &, Texture *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, Memory*, ulong, TextureDesc*, Texture**, Result> CreatePlacedTexture;
 
-    /// <summary>Descriptor sets - Update descriptors and the data they reference before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET" - Sets have no individual destroy call. "ResetDescriptorPool" invalidates every set from the pool - D3D12: for directly indexed arrays, use the offsets from "GetDescriptorSetOffsets" in shaders for sets allocated after the first - VK: "GetDescriptorSetOffsets" returns zero. Use DXC's "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" to select the matching bindings</summary>
+    /// <summary>Descriptor sets - Update descriptors before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET" - Resource data can change with proper synchronization, without rebinding the set, unless the range uses "DATA_STATIC_WHILE_SET" - Sets have no individual destroy call. "ResetDescriptorPool" invalidates every set from the pool - D3D12: for directly indexed arrays, use the offsets from "GetDescriptorSetOffsets" in shaders for sets allocated after the first - VK: "GetDescriptorSetOffsets" returns zero. Use DXC's "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" to select the matching bindings</summary>
     [NativeTypeName("Result (*)(DescriptorPool &, const PipelineLayout &, uint32_t, DescriptorSet **, uint32_t, uint32_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<DescriptorPool*, PipelineLayout*, uint, DescriptorSet**, uint, uint, Result> AllocateDescriptorSets;
 

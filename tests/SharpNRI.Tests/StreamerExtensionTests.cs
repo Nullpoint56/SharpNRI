@@ -194,14 +194,13 @@ public sealed class StreamerExtensionTests
     }
 
     /// <summary>
-    /// queuedFrameNum is the number of per-frame regions in the dynamic buffer, the frame being
-    /// filled among them: with 2, frames 0 and 1 stream into two regions and frame 2 reuses frame
-    /// 0's offset. Upstream's header says NRI adds one region for the current frame; the code has
-    /// not since 6f80a7c (the comment is stale; the binding's docs carry the measured rule).
+    /// queuedFrameNum counts the frames in flight, and NRI adds a per-frame region for the frame being
+    /// filled (as its header says; main 48335994 restored the +1 that 6f80a7c had dropped): with 2,
+    /// frames 0, 1 and 2 stream into three regions and frame 3 reuses frame 0's offset.
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void Data_streamed_in_a_frame_is_overwritten_queuedFrameNum_frames_later(Backend backend)
+    public void Data_streamed_in_a_frame_is_overwritten_queuedFrameNum_plus_one_frames_later(Backend backend)
     {
         TestDevice.RequireAvailable(backend);
         var messages = new List<NriMessage>();
@@ -209,18 +208,18 @@ public sealed class StreamerExtensionTests
         var ext = device.Streamer;
         using var streamer = ext.CreateStreamer(Desc() with { queuedFrameNum = 2 });
 
-        var placed = new NriBufferOffset[4];
+        var placed = new NriBufferOffset[5];
         for (var frame = 0; frame < placed.Length; frame++)
         {
             placed[frame] = ext.StreamBufferData(streamer, [1, 2, 3, 4]);
             ext.EndStreamerFrame(streamer);
         }
-        GpuWork.Record($"{backend}: frames 0-3 streamed at offsets {string.Join(", ", placed.Select(p => p.Offset))}");
+        GpuWork.Record($"{backend}: frames 0-4 streamed at offsets {string.Join(", ", placed.Select(p => p.Offset))}");
 
         Assert.True(placed[0].Buffer.IsValid);
-        Assert.NotEqual(placed[0].Offset, placed[1].Offset);
-        Assert.Equal(placed[0], placed[2]);
-        Assert.Equal(placed[1], placed[3]);
+        Assert.Equal(3, placed.Take(3).Select(p => p.Offset).Distinct().Count());
+        Assert.Equal(placed[0], placed[3]);
+        Assert.Equal(placed[1], placed[4]);
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -229,7 +228,7 @@ public sealed class StreamerExtensionTests
     /// upstream v190 ignores it and grows from empty, one committed buffer per new per-frame
     /// high-water mark, each parked and destroyed queuedFrameNum frames later). Frames that stream
     /// less than that size all get the same buffer, sized the 64 KiB-rounded per-frame size times
-    /// queuedFrameNum; a frame that streams more still grows it.
+    /// queuedFrameNum + 1 (NRI's region for the frame being filled); a frame that streams more still grows it.
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
@@ -256,7 +255,7 @@ public sealed class StreamerExtensionTests
             ext.EndStreamerFrame(streamer);
         }
         var initialSize = first.Buffer.Desc.size;
-        Assert.Equal(128 * 1024 * (ulong)queued, initialSize);
+        Assert.Equal(128 * 1024 * ((ulong)queued + 1), initialSize);
 
         // 192 KiB in one frame outgrows the 128 KiB per-frame region: a new, larger buffer.
         ext.StreamBufferData(streamer, data);
@@ -265,7 +264,7 @@ public sealed class StreamerExtensionTests
         Assert.NotEqual(first.Buffer, grown.Buffer);
         Assert.True(grown.Buffer!.Desc.size > initialSize, $"grown buffer {grown.Buffer.Desc.size} B is not larger than {initialSize} B");
         ext.EndStreamerFrame(streamer);
-        GpuWork.Record($"{backend}: per-frame size {perFrame} B x {queued} frames: dynamic buffer {initialSize} B at creation, {grown.Buffer.Desc.size} B after a 192 KiB frame");
+        GpuWork.Record($"{backend}: per-frame size {perFrame} B x {queued} + 1 frames: dynamic buffer {initialSize} B at creation, {grown.Buffer.Desc.size} B after a 192 KiB frame");
 
         Assert.DoesNotContain(messages, m => m.IsError);
     }

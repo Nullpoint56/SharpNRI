@@ -381,7 +381,7 @@ public sealed class AllocationTests
                     + (device.TryMeshShader is null ? 0ul : 1) + (device.TryDescriptorHeap is null ? 0ul : 1) + (device.TryStreamer is null ? 0ul : 1)
                     + (device.TrySwapChain is null ? 0ul : 1) + (device.TryLowLatency is null ? 0ul : 1) + (device.TryUpscaler is null ? 0ul : 1)
                     + (device.TryImgui is null ? 0ul : 1) + (device.TryVideo is null ? 0ul : 1) + (device.TryRayTracing is null ? 0ul : 1)
-                    + (device.TryWrapperVK is null ? 0ul : 1) + (device.TryWrapperD3D12 is null ? 0ul : 1) + (device.TrySplitBarrier is null ? 0ul : 1) + (device.TrySparse is null ? 0ul : 1)
+                    + (device.TryWrapperVK is null ? 0ul : 1) + (device.TryWrapperD3D12 is null ? 0ul : 1) + (device.TrySplitBarrier is null ? 0ul : 1) + (device.TrySparse is null ? 0ul : 1) + (device.TryLegacy is null ? 0ul : 1)
                     + texture.GetNativeObject() + texture.Desc.width + (texture.IsOwned ? 1ul : 0) + storage.GetNativeObject()
                     + (ulong)texture.NriHandle + (texture.IsDisposed ? 1ul : 0) + (texture.Device == device ? 1ul : 0);
             }
@@ -550,12 +550,12 @@ public sealed class AllocationTests
             sink += (ulong)commandAllocator.NriHandle + (commandAllocator.IsDisposed ? 1ul : 0) + (commandAllocator.Device == device ? 1ul : 0);
 
             var committed = device.CreateCommittedBuffer(MemoryLocation.DEVICE, bufferDesc);
-            var bound = device.CreateBuffer(bufferDesc);
-            var alsoBound = device.CreateBuffer(bufferDesc);
-            sink += bound.GetMemoryDesc(MemoryLocation.DEVICE).size;
-            device.BindBufferMemory(bound, memory, 0);
+            var bound = device.Legacy.CreateBuffer(bufferDesc);
+            var alsoBound = device.Legacy.CreateBuffer(bufferDesc);
+            sink += device.Legacy.GetBufferMemoryDesc(bound, MemoryLocation.DEVICE).size;
+            device.Legacy.BindBufferMemory(bound, memory, 0);
             bufferBindings[0] = new NriBufferMemoryBinding(alsoBound, memory, 4096);
-            device.BindBufferMemory(bufferBindings);
+            device.Legacy.BindBufferMemory(bufferBindings);
             var placed = device.CreatePlacedBuffer(memory, 8192, bufferDesc);
             var bufferView = committed.CreateView(BufferView.STORAGE_BUFFER, format: Format.R32_UINT);
             var bufferViewFromDesc = placed.CreateView(new BufferViewDesc { type = BufferView.STORAGE_BUFFER, format = Format.R32_UINT, size = NriApi.WHOLE_SIZE });
@@ -565,12 +565,12 @@ public sealed class AllocationTests
 
             sink += device.GetTextureMemoryDesc(textureDesc, MemoryLocation.DEVICE).size;
             var texture = device.CreateCommittedTexture(MemoryLocation.DEVICE, textureDesc);
-            var boundTexture = device.CreateTexture(textureDesc);
-            var alsoBoundTexture = device.CreateTexture(textureDesc);
-            sink += boundTexture.GetMemoryDesc(MemoryLocation.DEVICE).size;
-            device.BindTextureMemory(boundTexture, memory, 65536);
+            var boundTexture = device.Legacy.CreateTexture(textureDesc);
+            var alsoBoundTexture = device.Legacy.CreateTexture(textureDesc);
+            sink += device.Legacy.GetTextureMemoryDesc(boundTexture, MemoryLocation.DEVICE).size;
+            device.Legacy.BindTextureMemory(boundTexture, memory, 65536);
             textureBindings[0] = new NriTextureMemoryBinding(alsoBoundTexture, memory, 131072);
-            device.BindTextureMemory(textureBindings);
+            device.Legacy.BindTextureMemory(textureBindings);
             var placedTexture = device.CreatePlacedTexture(memory, 196608, textureDesc);
             var textureView = texture.CreateView(TextureView.TEXTURE, Format.RGBA8_UNORM);
             var textureViewFromDesc = placedTexture.CreateView(new TextureViewDesc { type = TextureView.TEXTURE, format = Format.RGBA8_UNORM, mipNum = NriApi.REMAINING, layerNum = NriApi.REMAINING, sliceNum = NriApi.REMAINING, planes = PlaneBits.ALL });
@@ -585,12 +585,12 @@ public sealed class AllocationTests
 
             sink += rt.GetAccelerationStructureMemoryDesc(structureDesc, MemoryLocation.DEVICE).size + rt.GetMicromapMemoryDesc(micromapDesc, MemoryLocation.DEVICE).size;
             var structure = rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, structureDesc);
-            var boundStructure = rt.CreateAccelerationStructure(structureDesc);
-            var alsoBoundStructure = rt.CreateAccelerationStructure(structureDesc);
-            sink += boundStructure.GetMemoryDesc(MemoryLocation.DEVICE).size;
-            rt.BindAccelerationStructureMemory(boundStructure, memory, 262144);
+            var boundStructure = rt.Device.Legacy.CreateAccelerationStructure(structureDesc);
+            var alsoBoundStructure = rt.Device.Legacy.CreateAccelerationStructure(structureDesc);
+            sink += device.Legacy.GetAccelerationStructureMemoryDesc(boundStructure, MemoryLocation.DEVICE).size;
+            rt.Device.Legacy.BindAccelerationStructureMemory(boundStructure, memory, 262144);
             structureBindings[0] = (alsoBoundStructure, memory, 327680);
-            rt.BindAccelerationStructureMemory(structureBindings);
+            rt.Device.Legacy.BindAccelerationStructureMemory(structureBindings);
             var placedStructure = rt.CreatePlacedAccelerationStructure(memory, 393216, structureDesc);
             var structureDescriptor = structure.CreateDescriptor();
             structure.SetDebugName(name);
@@ -598,17 +598,19 @@ public sealed class AllocationTests
             sink += (ulong)structure.NriHandle + structure.Buffer.Desc.size + (structure.IsValid ? 1ul : 0) + (structure.IsDisposed ? 1ul : 0) + (structure.Device == device ? 1ul : 0) + (structure.Extension == rt ? 1ul : 0);
 
             var micromap = rt.CreateCommittedMicromap(MemoryLocation.DEVICE, micromapDesc);
-            var boundMicromap = rt.CreateMicromap(micromapDesc);
-            sink += boundMicromap.GetMemoryDesc(MemoryLocation.DEVICE).size;
-            micromapBindings[0] = (boundMicromap, memory, 458752);
-            rt.BindMicromapMemory(micromapBindings);
+            var boundMicromap = rt.Device.Legacy.CreateMicromap(micromapDesc);
+            var alsoBoundMicromap = rt.Device.Legacy.CreateMicromap(micromapDesc);
+            sink += device.Legacy.GetMicromapMemoryDesc(boundMicromap, MemoryLocation.DEVICE).size;
+            rt.Device.Legacy.BindMicromapMemory(boundMicromap, memory, 458752);
+            micromapBindings[0] = (alsoBoundMicromap, memory, 589824);
+            rt.Device.Legacy.BindMicromapMemory(micromapBindings);
             var placedMicromap = rt.CreatePlacedMicromap(memory, 524288, micromapDesc);
             micromap.SetDebugName(name);
             micromap.SetDebugName("Micromap");
             sink += (ulong)micromap.NriHandle + micromap.Buffer.Desc.size + (micromap.IsValid ? 1ul : 0) + (micromap.IsDisposed ? 1ul : 0) + (micromap.Device == device ? 1ul : 0) + (micromap.Extension == rt ? 1ul : 0);
 
             // Resources first, then the memory they are in (which refuses otherwise)
-            placedMicromap.Dispose(); boundMicromap.Dispose(); micromap.Dispose();
+            placedMicromap.Dispose(); alsoBoundMicromap.Dispose(); boundMicromap.Dispose(); micromap.Dispose();
             structureDescriptor.Dispose(); placedStructure.Dispose(); alsoBoundStructure.Dispose(); boundStructure.Dispose(); structure.Dispose();
             sampler.Dispose(); textureViewFromDesc.Dispose(); textureView.Dispose();
             placedTexture.Dispose(); alsoBoundTexture.Dispose(); boundTexture.Dispose(); texture.Dispose();

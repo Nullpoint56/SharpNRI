@@ -1,5 +1,6 @@
 namespace SharpNRI.Native;
 
+/// <summary>WGPU: attachment views must expose one layer or depth slice</summary>
 public unsafe partial struct TextureViewDesc
 {
     [NativeTypeName("const Texture *")]
@@ -15,7 +16,7 @@ public unsafe partial struct TextureViewDesc
     [NativeTypeName("nri::Dim_t")]
     public ushort mipOffset;
 
-    /// <summary>can be "REMAINING"</summary>
+    /// <summary>sampled views only, can be "REMAINING"</summary>
     [NativeTypeName("nri::Dim_t")]
     public ushort mipNum;
 
@@ -30,7 +31,7 @@ public unsafe partial struct TextureViewDesc
     [NativeTypeName("nri::Dim_t")]
     public ushort sliceOffset;
 
-    /// <summary>can be "REMAINING" (METAL: used only by "CmdClearStorage", shader views expose all slices, attachments use "sliceOffset")</summary>
+    /// <summary>can be "REMAINING" at "mipOffset" (METAL/WGPU: shader views expose the whole mip depth; "CmdClearStorage" honors this range)</summary>
     [NativeTypeName("nri::Dim_t")]
     public ushort sliceNum;
 

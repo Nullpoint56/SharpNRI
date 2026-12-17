@@ -1,6 +1,6 @@
 // The device-independent nri* exports through SharpNRI.Nri: format conversion both ways for every
 // format in the generated enum, FormatProps against the enum, the API names, pipeline layout
-// fitting against hand-made limits, and the thread-global annotations and live-object report
+// fitting against hand-made limits, descriptor pool budgets, and the thread-global annotations and live-object report
 // beside a device that keeps working.
 
 using SharpNRI.Native;
@@ -192,5 +192,27 @@ public sealed class FlatExportTests
         Assert.Equal(pattern, readback.Map().ToArray());
         readback.Unmap();
         Assert.DoesNotContain(messages, m => m.IsError);
+    }
+    /// <summary>
+    /// nriAccumulateDescriptorPoolDesc adds the budget of one AllocateDescriptorSets call to what the
+    /// desc already holds: 4 sets of 2 constant buffers and 3 textures onto 1 set and 5 textures. An
+    /// instance count whose total overflows is refused with INVALID_ARGUMENT and leaves the desc as it was.
+    /// </summary>
+    [Fact]
+    public void A_descriptor_pool_desc_accumulates_the_budget_of_a_set_layout()
+    {
+        var set = new NriDescriptorSetDesc(0,
+        [
+            new DescriptorRangeDesc { baseRegisterIndex = 0, descriptorNum = 2, descriptorType = DescriptorType.CONSTANT_BUFFER, shaderStages = StageBits.ALL },
+            new DescriptorRangeDesc { baseRegisterIndex = 2, descriptorNum = 3, descriptorType = DescriptorType.TEXTURE, shaderStages = StageBits.ALL },
+        ]);
+        var pool = new DescriptorPoolDesc { descriptorSetMaxNum = 1, textureMaxNum = 5 };
+        Nri.AccumulateDescriptorPoolDesc(ref pool, set, instanceNum: 4);
+        Assert.Equal((5u, 8u, 17u), (pool.descriptorSetMaxNum, pool.constantBufferMaxNum, pool.textureMaxNum));
+
+        var before = pool;
+        var e = Assert.Throws<NriException>(() => Nri.AccumulateDescriptorPoolDesc(ref pool, set, instanceNum: uint.MaxValue));
+        Assert.Equal(Result.INVALID_ARGUMENT, e.Result);
+        Assert.Equal(before, pool);
     }
 }

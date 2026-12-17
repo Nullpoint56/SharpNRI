@@ -103,7 +103,7 @@ public sealed unsafe class InteropTests
         const string sizeZero = "'size' is 0";
         const string outsidePass = "must be called inside 'CmdBeginRendering/CmdEndRendering'";
 
-        var refused = Assert.Throws<NriException>(() => device.CreateBuffer(new BufferDesc { size = 0 }));
+        var refused = Assert.Throws<NriException>(() => device.Legacy.CreateBuffer(new BufferDesc { size = 0 }));
         Record($"{backend}: {refused.Message}");
         Assert.Equal(Result.INVALID_ARGUMENT, refused.Result);
         Assert.Contains(sizeZero, refused.Message, StringComparison.Ordinal);

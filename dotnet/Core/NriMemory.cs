@@ -20,11 +20,11 @@ namespace SharpNRI;
 /// <remarks>
 /// <see cref="Dispose"/> throws <see cref="InvalidOperationException"/>, and the memory
 /// stays allocated and usable, while a resource bound into it or placed in it through the binding
-/// is alive: <see cref="NriDevice.BindBufferMemory(ReadOnlySpan{NriBufferMemoryBinding})"/>,
-/// <see cref="NriDevice.BindTextureMemory(ReadOnlySpan{NriTextureMemoryBinding})"/>,
+/// is alive: <see cref="NriLegacyExtension.BindBufferMemory(ReadOnlySpan{NriBufferMemoryBinding})"/>,
+/// <see cref="NriLegacyExtension.BindTextureMemory(ReadOnlySpan{NriTextureMemoryBinding})"/>,
 /// <see cref="NriDevice.CreatePlacedBuffer"/>, <see cref="NriDevice.CreatePlacedTexture"/> and the
-/// RayTracing extension's acceleration-structure and micromap binds and placements. Dispose those
-/// first. The allocations <see cref="NriDevice.AllocateAndBindMemory"/> returns refuse while any
+/// Legacy and RayTracing extensions' acceleration-structure and micromap binds and placements. Dispose those
+/// first. The allocations <see cref="NriLegacyExtension.AllocateAndBindMemory"/> returns refuse while any
 /// resource of that call is alive, each of them: NRI does not say which resource went into which.
 /// A handle: copies refer to the same allocation, and <c>default</c> is no memory.
 /// </remarks>
@@ -67,7 +67,7 @@ public readonly unsafe struct NriMemory : IDisposable, IEquatable<NriMemory>
 
     /// <summary>
     /// Resources bound into or placed in this memory through the binding and not yet disposed; for
-    /// an allocation of <see cref="NriDevice.AllocateAndBindMemory"/>, those of the whole call.
+    /// an allocation of <see cref="NriLegacyExtension.AllocateAndBindMemory"/>, those of the whole call.
     /// </summary>
     internal int BoundResources => Device.Resources.BoundResources(_handle, _generation);
 
