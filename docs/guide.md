@@ -979,10 +979,15 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   work still using the old ones (Vulkan does not order sparse binding with submissions on the same
   queue). A tile at most once per call. `GRAPHICS` queues; `COMPUTE` / `COPY` where
   `features.sparseBindingOnCompute` / `sparseBindingOnCopy`. No heap allocation.
-- Cost on D3D12: each native `UpdateTileMappings` call has a fixed cost (about 78 µs per call on an
-  RTX 4070 SUPER), and consecutive bindings of the same resource to the same memory go into one call.
-  Keep a resource's bindings next to each other and its tiles in few, large memories: 256 scattered
-  single-tile bindings took 20.0 ms one call each and 1.95 ms merged.
+- Cost: each native operation has a fixed cost, a D3D12 `UpdateTileMappings` call (about 78 µs on an
+  RTX 4070 SUPER) and a Vulkan bind info (50-100 µs on the same GPU's Vulkan driver), and consecutive
+  bindings of the same resource go into one (on D3D12 only those to the same memory). Keep a resource's
+  bindings next to each other and its tiles in few, large memories: 256 scattered single-tile bindings
+  took 20.0 ms on D3D12 one call each and 1.95 ms merged; 4096 took 429 ms on Vulkan one bind info each
+  and 11.3 ms merged. A call has no size limit (2048 tiles in one native call measured). With the
+  Khronos validation layer the cost of a call's buffer tiles bound one by one grows with the square
+  of their number (4096 single-tile buffer bindings: 0.8 s; texture tiles are not affected), so
+  validated runs bind buffers in calls of a few hundred tiles.
 - Textures: `TEXTURE_2D` with `FormatSupportBits.SPARSE` (arrays too; arrays with packed mips at
   `tiers.sparseResources >= 4`) or `TEXTURE_3D` with `FormatSupportBits.SPARSE_3D` (no attachment
   usage); one sample, a color format. `GetTextureSparseDesc(texture)` gives the tile shape in texels (may

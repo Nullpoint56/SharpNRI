@@ -182,6 +182,7 @@ dedicated allocations, so they need a capability check first.
 | 0057 `SplitBarrierInterface`: split barriers (D3D12 `SYNC_SPLIT`, Vulkan events) | proposal | patched on `next` 2026-12-07 (requested downstream); never discussed upstream (no issue, PR or commit); not filed; no gain measured: synthetic here (both APIs) and a real frame downstream (Sponza, D3D12, 11 splits per frame, 964-966 vs 964-965 frames per 5 s), RTX 4070 SUPER; section below; re-cut 2026-12-15 on main 4c4e3590: its D3D12 global and buffer barrier hunks re-applied to the barrier code as reworked for #339, the rest beside the sparse interface; re-cut again 2026-12-17 on main 9d6ccfdb (v193), whose refactoring moved the barrier, device and validation code it touches: nine hunks ported by hand to the moved code, the rest applied |
 | 0058 D3D12, D3D11: integer render targets cleared with the clear value's bits read as floats (0 instead of the integers) | bug | patched on `next` 2026-12-12 (reported downstream); filed 2026-12-12 as [PR #342](https://github.com/NVIDIA-RTX/NRI/pull/342) from the fork (`d3d-integer-render-target-clears`, d06af154 on main b42df217), Codex: no findings; measured on main 9880826b, section below; merged 2026-12-15 as 2775223e, the maintainer simplified the conversion and documented the 2^24 limit (a070d81d); dropped from `next` 2026-12-15 (main 4c4e3590) |
 | 0059 `TilingInterface`: tiled resources (D3D12 reserved, Vulkan sparse) | proposal (the maintainer's own request) | patched on `next` 2026-12-13 (requested downstream for streaming); answers #26, open since 2024-01, in the shape the maintainer reviewed there (draft PR #28 by another contributor, D3D12 only, closed unmerged 2026-02); filed 2026-12-14 as [PR #343](https://github.com/NVIDIA-RTX/NRI/pull/343) from the fork (`tiling-interface`, 59807d36 on main b42df217); section below; merged 2026-12-15 as 4c4e3590, then renamed by the maintainer to sparse resources (`NRISparse.h`, `SparseInterface`, `QueueBindSparseMemory`, `SPARSE` bits, `tiers.sparseResources`; `offset` to `memoryOffset` in the bind-memory descs) and reworded (406549c3, e48a3bdd); dropped from `next` 2026-12-15 (main 4c4e3590) |
+| 0060 Vulkan: every sparse binding gets its own bind info; NVIDIA charges 50-100 µs per bind info, so many small bindings of one resource are slow on Vulkan only (D3D12 and D3D11 group them) | performance | patched on `next` 2026-12-20 (found chasing a downstream request to cap calls at 512 tiles, which did not reproduce: oddities, Memory and resources); our code from #343; not filed: drafted on the fork (`vk-sparse-bind-infos`, d96edbe4 + one commit, local), section below |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1243,3 +1244,26 @@ regions in texels (his draft) against tiles, `TILE_SIZE` as a constant, the Vulk
 D3D12 wrapper's `reserved` field (`GetHeapProperties` would tell, but is debug-layer error [901] on a
 reserved resource), the queue features.
 Measurements: `docs/agents/oddities.md` (Memory and resources).
+
+## 0060 — Vulkan: consecutive sparse bindings of one resource share one bind info
+
+Drafted 2026-12-20 against main d96edbe4 (`QueueVK.hpp` and `NRISparse.h` are the same as at 9d6ccfdb,
+where it was measured); the fork branch `vk-sparse-bind-infos` has one commit, not pushed. The shape
+that hit the cost is ours (#343: one bind info per binding); the maintainer kept it through the rename.
+NRI-standard review (2026-12-20): no correctness finding; its three nits (comments in D3D11's register
+without a cost claim, "and the same memory", an empty line before the loop) taken. Measurements:
+`docs/agents/oddities.md` (Memory and resources). Draft, in the register of #335 and #342:
+
+**VK: consecutive sparse bindings of one resource share one bind info**
+
+`QueueBindSparseMemory` gives every binding its own `VkSparseBufferMemoryBindInfo` /
+`VkSparseImageMemoryBindInfo` / `VkSparseImageOpaqueMemoryBindInfo` (`QueueVK.hpp:234`, `:274`, `:302`;
+from #343). On NVIDIA each bind info has a fixed cost in `vkQueueBindSparse`, while binds inside one are
+almost free, so many small bindings of one resource are slow on VK only: D3D12 and D3D11 already group
+them into one `UpdateTileMappings`.
+
+Consecutive bindings of the same resource now share one bind info; their binds are already contiguous.
+The header note now covers every backend.
+
+Main 9d6ccfdb, RTX 4070 SUPER, validation off, until the signal fence: 4096 scattered single-tile
+bindings of one buffer take 429 ms before, 11.3 ms after (D3D12: 11.3 ms).

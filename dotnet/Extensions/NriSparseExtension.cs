@@ -85,8 +85,10 @@ public sealed unsafe class NriSparseExtension
     /// <summary>
     /// <c>QueueBindSparseMemory</c>: binds (or, with a <c>default</c> memory, unbinds) tiles on
     /// <paramref name="queue"/>, after <paramref name="waits"/> and before <paramref name="signals"/>
-    /// (their stages are ignored). Each tile at most once per call. Externally synchronized with the
-    /// queue's other work. No heap allocation.
+    /// (their stages are ignored). Each tile at most once per call. Consecutive bindings of the same
+    /// resource (on D3D12 also to the same memory) become one native operation, each of which has a
+    /// fixed cost: keep a resource's bindings together. Externally synchronized with the queue's other
+    /// work. No heap allocation.
     /// </summary>
     public void BindSparseMemory(NriQueue queue, ReadOnlySpan<NriSparseBufferMemoryBinding> buffers, ReadOnlySpan<NriSparseTextureMemoryBinding> textures,
         ReadOnlySpan<NriFenceSubmit> waits = default, ReadOnlySpan<NriFenceSubmit> signals = default)

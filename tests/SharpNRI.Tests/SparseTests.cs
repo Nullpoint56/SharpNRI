@@ -3,6 +3,7 @@
 // result is read back byte for byte; the binding's fence is waited on by the work that uses the
 // tiles (Vulkan does not order sparse binding with later submissions by itself).
 
+using System.Runtime.InteropServices;
 using SharpNRI.Native;
 using SharpNRI.Testing;
 using Xunit;
@@ -325,6 +326,67 @@ public sealed class SparseTests
         byte[] texel = [0x9A, 0xBC, 0xDE, 0xF0];
         ulong value = 1;
         Assert.True(UploadThenRead(device, fence, ref value, texture, last, last, texel, 1, 1, 1).SequenceEqual(texel), $"{backend}: layer 1's packed mip 9 does not hold the texel");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// Tier 4: the packed mips of two layers bound in one call, each to its own memory (consecutive
+    /// bindings of one texture: D3D12 binds them in one native call, Vulkan in one bind info): the
+    /// 1 x 1 mip 9 uploaded to each layer reads back from that layer.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Packed_mips_of_two_layers_bound_in_one_call_each_hold_their_texel(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var sparse = RequireSparse(device, 4);
+
+        using var texture = device.Sparse.CreateSparseTexture(Sparse2D(512, 512, 10, 2));
+        var desc = sparse.GetTextureSparseDesc(texture);
+        Assert.SkipWhen(desc.packedMipNum == 0, $"{backend}: no packed mips for this texture");
+
+        // Layer 0 on the second half of the memory, layer 1 on the first
+        var packed = desc.packedTileNum * Tile;
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * packed, type = device.Sparse.GetSparseTextureMemoryDesc(texture).type });
+        using var fence = device.CreateFence();
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [],
+            [
+                new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum }, memory, packed),
+                new NriSparseTextureMemoryBinding(texture, new TextureRegionDesc { mipOffset = desc.standardMipNum, layerOffset = 1 }, memory),
+            ],
+            signals: [new NriFenceSubmit(fence, 1)]);
+
+        var alignment = device.Desc.memoryAlignment;
+        var layout = new TextureDataLayoutDesc { rowPitch = (uint)Align(4, alignment.uploadBufferTextureRow) };
+        layout.slicePitch = (uint)Align(layout.rowPitch, alignment.uploadBufferTextureSlice);
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = 2UL * layout.slicePitch });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = 2UL * layout.slicePitch });
+        byte[][] texels = [[0x9A, 0xBC, 0xDE, 0xF0], [0x12, 0x34, 0x56, 0x78]];
+        var mapped = upload.Map();
+        for (var layer = 0; layer < 2; layer++)
+            texels[layer].CopyTo(mapped[(int)(layer * layout.slicePitch)..]);
+        upload.Unmap();
+        static TextureRegionDesc Mip9(ushort layer) => new() { width = 1, height = 1, depth = 1, mipOffset = 9, layerOffset = layer };
+
+        SubmitAfter(device, fence, 1, cmd =>
+        {
+            cmd.Barrier(new NriTextureBarrier(texture, Undefined, TextureCopyDestination));
+            for (ushort layer = 0; layer < 2; layer++)
+                cmd.UploadBufferToTexture(texture, Mip9(layer), upload, layout with { offset = layer * layout.slicePitch });
+        });
+        SubmitAfter(device, fence, 2, cmd =>
+        {
+            cmd.Barrier(new NriTextureBarrier(texture, TextureCopyDestination, TextureCopySource));
+            for (ushort layer = 0; layer < 2; layer++)
+                cmd.ReadbackTextureToBuffer(readback, layout with { offset = layer * layout.slicePitch }, texture, Mip9(layer));
+        });
+
+        var read = readback.Map();
+        for (var layer = 0; layer < 2; layer++)
+            Assert.True(read.Slice((int)(layer * layout.slicePitch), 4).SequenceEqual(texels[layer]), $"{backend}: layer {layer}'s packed mip 9 does not hold its texel");
+        readback.Unmap();
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -662,6 +724,121 @@ public sealed class SparseTests
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
+    /// <summary>
+    /// More than 512 tiles in one call, with no limit on a call's size (oddities: Memory and
+    /// resources, sparse binding cost): buffer A's 1024 tiles in one binding, then buffer B's 1024
+    /// tiles one binding each onto the same memory in a scattered order, B's run broken in the middle
+    /// by a binding of buffer D (D3D12 binds each run in one native call, Vulkan in one bind info).
+    /// Bytes copied into A read back through B where B's bindings put them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void More_than_512_buffer_tiles_in_one_call_land_where_each_binding_says(Backend backend)
+    {
+        const int n = 1024;
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var sparse = RequireSparse(device, 1);
+
+        using var a = device.Sparse.CreateSparseBuffer(new BufferDesc { size = n * Tile });
+        using var b = device.Sparse.CreateSparseBuffer(new BufferDesc { size = n * Tile });
+        using var d = device.Sparse.CreateSparseBuffer(new BufferDesc { size = Tile });
+        var type = device.Sparse.GetSparseBufferMemoryDesc(a).type;
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = n * Tile, type = type });
+        using var other = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = type });
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = n * Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = n * Tile });
+        using var fence = device.CreateFence();
+
+        // A, B's first half, D, B's second half; B's tile k on memory tile Scatter(k, n)
+        var bindings = new NriSparseBufferMemoryBinding[n + 2];
+        bindings[0] = new(a, 0, n * Tile, memory);
+        for (var k = 0; k < n; k++)
+            bindings[k < n / 2 ? 1 + k : 2 + k] = new(b, (ulong)k * Tile, Tile, memory, (ulong)Scatter(k, n) * Tile);
+        bindings[1 + n / 2] = new(d, 0, Tile, other);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), bindings, [], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var mapped = upload.Map();
+        for (var t = 0; t < n; t++)
+            Stamp(mapped.Slice((int)((ulong)t * Tile), (int)Tile), t);
+        upload.Unmap();
+        SubmitAfter(device, fence, 1, cmd => cmd.CopyBuffer(a, 0, upload, 0, n * Tile));
+        SubmitAfter(device, fence, 2, cmd => cmd.CopyBuffer(readback, 0, b, 0, n * Tile));
+
+        var expected = new byte[(int)Tile];
+        var read = readback.Map();
+        for (var k = 0; k < n; k++)
+        {
+            Stamp(expected, Scatter(k, n));
+            Assert.True(read.Slice((int)((ulong)k * Tile), (int)Tile).SequenceEqual(expected), $"{backend}: B's tile {k} does not hold A's tile {Scatter(k, n)}");
+        }
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// The texture form of the test above: texture A's 32 x 32 tiles in one region, texture C's one
+    /// binding each onto the same memory in a scattered order, C's run broken in the middle by a
+    /// binding of texture E. Tiles uploaded to A read back from C where C's bindings put them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void More_than_512_texture_tiles_in_one_call_land_where_each_binding_says(Backend backend)
+    {
+        const int side = 32, n = side * side;
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var sparse = RequireSparse(device, 1);
+
+        using var a = device.Sparse.CreateSparseTexture(Sparse2D(side * 128, side * 128, 1, 1));
+        using var c = device.Sparse.CreateSparseTexture(Sparse2D(side * 128, side * 128, 1, 1));
+        using var e = device.Sparse.CreateSparseTexture(Sparse2D(256, 256, 1, 1));
+        var type = device.Sparse.GetSparseTextureMemoryDesc(a).type;
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = n * Tile, type = type });
+        using var other = device.AllocateMemory(new AllocateMemoryDesc { size = 4 * Tile, type = type });
+        using var upload = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = n * Tile });
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = n * Tile });
+        using var fence = device.CreateFence();
+        static TextureRegionDesc TileAt(int k) => new() { x = (ushort)(k % side * 128), y = (ushort)(k / side * 128), width = 128, height = 128, depth = 1 };
+
+        // A, C's first half, E, C's second half; C's tile k (x, y order) on memory tile Scatter(k, n)
+        var bindings = new NriSparseTextureMemoryBinding[n + 2];
+        bindings[0] = new(a, new TextureRegionDesc { width = side * 128, height = side * 128, depth = 1 }, memory);
+        for (var k = 0; k < n; k++)
+            bindings[k < n / 2 ? 1 + k : 2 + k] = new(c, TileAt(k), memory, (ulong)Scatter(k, n) * Tile);
+        bindings[1 + n / 2] = new(e, new TextureRegionDesc { width = 256, height = 256, depth = 1 }, other);
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], bindings, signals: [new NriFenceSubmit(fence, 1)]);
+
+        var mapped = upload.Map();
+        for (var t = 0; t < n; t++)
+            Stamp(mapped.Slice((int)((ulong)t * Tile), (int)Tile), t);
+        upload.Unmap();
+        var layout = new TextureDataLayoutDesc { rowPitch = 128 * 4, slicePitch = (uint)Tile };
+        SubmitAfter(device, fence, 1, cmd =>
+        {
+            cmd.Barrier([], [], [new NriTextureBarrier(a, Undefined, TextureCopyDestination), new NriTextureBarrier(c, Undefined, TextureCopySource)]);
+            for (var t = 0; t < n; t++)
+                cmd.UploadBufferToTexture(a, TileAt(t), upload, layout with { offset = (ulong)t * Tile });
+        });
+        SubmitAfter(device, fence, 2, cmd =>
+        {
+            for (var k = 0; k < n; k++)
+                cmd.ReadbackTextureToBuffer(readback, layout with { offset = (ulong)k * Tile }, c, TileAt(k));
+        });
+
+        var expected = new byte[(int)Tile];
+        var read = readback.Map();
+        for (var k = 0; k < n; k++)
+        {
+            Stamp(expected, Scatter(k, n));
+            Assert.True(read.Slice((int)((ulong)k * Tile), (int)Tile).SequenceEqual(expected), $"{backend}: C's tile {k} does not hold A's tile {Scatter(k, n)}");
+        }
+        readback.Unmap();
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
     private static TextureDesc Sparse2D(ushort width, ushort height, ushort mipNum, ushort layerNum) => new()
     {
         type = TextureType.TEXTURE_2D,
@@ -743,4 +920,14 @@ public sealed class SparseTests
         for (var i = 0; i < length; i++) bytes[i] = (byte)(seed * 37 + i * 13 + (i >> 8) * 7);
         return bytes;
     }
+
+    /// <summary>Fills <paramref name="tile"/> with words that differ from every other tile's (<see cref="Pattern"/> repeats after 256 seeds).</summary>
+    private static void Stamp(Span<byte> tile, int t)
+    {
+        var words = MemoryMarshal.Cast<byte, uint>(tile);
+        for (var w = 0; w < words.Length; w++) words[w] = (uint)t * 0x9E3779B1u + (uint)w;
+    }
+
+    /// <summary>A permutation of [0, <paramref name="n"/>) for <paramref name="n"/> a power of two.</summary>
+    private static int Scatter(int k, int n) => (int)(k * 389L % n);
 }

@@ -65,7 +65,7 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
   one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17; its header says `NRI_VERSION` 193, but v193 is not tagged, so
-  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patches 0054 and 0057 (Patches) and binds main's API since v192: present
+  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patches 0054, 0057 and 0060 (Patches) and binds main's API since v192: present
   timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
   `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
   (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper
@@ -415,6 +415,7 @@ in git log and `docs/upstream.md`.
 |---|---|---|---|
 | 0054 | bug | D3D12: `SetEnableGPUBasedValidation` follows each device's request, not only `true` (oddities: D3D12 and the Agility SDK) | `D3D12DebugLayerTests.GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it` |
 | 0057 | feature | `SplitBarrierInterface`: a barrier in two halves (D3D12 `SYNC_SPLIT`, Vulkan events), a `SplitBarrier` object pairing them; requested downstream (2026-12-07) for a render graph; no timing gain measured here (oddities: Barriers) | `SplitBarrierTests` |
+| 0060 | performance | Vulkan: consecutive sparse bindings of one resource share one bind info, as D3D12 and D3D11 already group them into one native call; NVIDIA's Vulkan driver costs 50-100 µs per bind info (4096 scattered tiles 429 -> 11.3 ms; oddities: Memory and resources) | `SparseTests.More_than_512_buffer_tiles_in_one_call_land_where_each_binding_says`, `More_than_512_texture_tiles_in_one_call_land_where_each_binding_says`, `Packed_mips_of_two_layers_bound_in_one_call_each_hold_their_texel` (green without it too: a cost change, measured, not a wrong result) |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

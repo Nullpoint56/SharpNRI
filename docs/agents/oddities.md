@@ -377,6 +377,28 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   through one alias and read through another (another resource, or another tile of the same one) only
   across submissions. Reportable to NVIDIA (third-party reports are the owner's call, deferred like the
   AV1 one).
+- **Sparse binding costs per native operation, not per tile; a call has no size limit (2026-12-20).**
+  Measured on NRI main 9d6ccfdb with 0054 and 0057 (RTX 4070 SUPER, driver 621.47; a temporary probe:
+  call plus a spin wait on the signal fence, median of 5, validation off unless named):
+  - NVIDIA Vulkan: each `VkSparse*MemoryBindInfo` costs 50-100 µs in `vkQueueBindSparse`, rising with
+    their number, and more before the fence signals; binds inside one bind info about 0.3 µs.
+    Contiguous memory, scattered memory and unbinding cost the same. NRI gave every binding its own bind
+    info: N single-tile bindings of one buffer took 25 / 101 / 429 ms for N = 256 / 1024 / 4096, one
+    binding of 4096 single-memory-tile binds 16 ms. 0060 groups consecutive bindings of one resource into
+    one bind info (D3D12 and D3D11 already group into one native call): 1.1 / 3.5 / 11.3 ms; 1024
+    scattered texture tiles 174 -> 3.6 ms; D3D12 on the same GPU 0.8 / 3.0 / 11.3 ms and 3.6 ms. The
+    cost per bind info is the driver's (other Vulkan drivers not measured); the shape that hit it was
+    NRI's. `SparseTests.More_than_512_*` cover the grouped runs, broken by another resource.
+  - Khronos validation layer (1.4.363): the cost of buffer binds in one call grows with the square of
+    their number, 3.1 / 48.6 / 775 ms for 256 / 1024 / 4096 single-tile binds in one bind info (4096
+    unbinds 94 ms); 1024 image binds of one texture 0.6-1.9 ms. Third-party, validated runs only, not
+    patched. Caller's rule: with the layer on, bind buffers in calls of a few hundred tiles.
+  - No size limit for one call: one D3D12 `UpdateTileMappings` with 2048 single-tile regions, one buffer
+    binding of 2048 tiles and one texture region of 1024 tiles map every tile on both APIs (read back
+    through a second resource on the same memory). Intel's SamplerFeedbackStreaming (archived 714e144)
+    caps its calls at 512 single-tile regions in a workaround config (`config/fragmentationWA.json`:
+    "exceeding the limit can result in crash on some hardware", no hardware named; its default config
+    4096); asked downstream to cap NRI's calls (2026-12-20), not reproduced here, so NRI does not cap.
 
 ## Barriers
 
