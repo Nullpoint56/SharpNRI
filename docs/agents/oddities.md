@@ -770,15 +770,28 @@ Measured by `DebugAidTests`.
   only slot 0 written reports "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor
   accessed ..." only with the option; dispatch + wait 13-40 ms on, 7-10 ms off. Without
   `PARTIALLY_BOUND` the CPU-side layer reports the slot either way ([646], [1023]): no test of GBV.
-- **GPU-based validation stayed on for later devices (patch 0054 on `next`).** NRI main 9880826b calls
-  `SetEnableGPUBasedValidation(true)` for a device that asks and nothing for one that does not, so
-  every D3D12 device created later in the process ran instrumented (a downstream renderer: ~10 s
-  instead of ~0.8 s per scene test after the first validated one; pipelines missed a cache made
-  without it). Measured 2026-12-07: a device with it created and destroyed, then one without it
-  draws [938] for the never-written descriptor
-  (`D3D12DebugLayerTests.GPU_based_validation_is_off_for_a_device_created_after_one_that_had_it`).
-  0054 sets it either way whenever API validation is on; a device without API validation keeps the
-  process's setting (D3D12 cannot turn the debug layer off).
+- **D3D12 validation is one setting per process; changing it under a live device removes that device.**
+  NRI main calls `SetEnableGPUBasedValidation(true)` for a device that asks and nothing for one that
+  does not, so every D3D12 device created later in the process runs instrumented (a downstream
+  renderer: ~10 s instead of ~0.8 s per scene test after the first validated one; pipelines missed a
+  cache made without it). 0054 (2026-12-07 to 2026-12-20) set it either way; filed as #340, where the
+  maintainer measured that switching it off resets a live device and kept it a startup choice
+  (header: later device creation does not disable process-global settings); dropped. Measured
+  2026-12-20 (a temporary native probe, one process per case, RTX 4070 SUPER, driver 621.47, Agility
+  1.621): `D3D12CreateDevice` gives one native device per adapter, so two devices on one adapter share
+  everything. GPU-based validation switched off with a validated device alive removes it, and switched
+  on, or the debug layer enabled, with a device alive fails the next creation with
+  `DXGI_ERROR_DEVICE_RESET` and removes the live device: NRI does both for a later device that asks,
+  also to a host application's device. `ID3D12DebugDevice1` GPU-validation settings (shader patch mode
+  `NONE` or `STATE_TRACKING_ONLY`) turn its checks and cost off for a device created after a validated
+  one was released (2000 dispatches 2.86 ms, as without; `NONE` warns once, [1044]), but act on the
+  shared native device. One `ID3D12DeviceFactory` per device (`DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON`,
+  debug layer and GPU-based validation through `GetConfigurationInterface`, also after
+  `InitializeFromGlobalState`) gives independent devices, each with its own debug layer and GPU-based
+  validation, beside a global device too, all healthy: the device-scoped route, given to the
+  maintainer as information on #340 when closing it, not filed as code. Caller's rule: one validation setting per process; a
+  separate run with GPU-based validation, or a child process for a GPU-validation check
+  (`D3D12DebugLayerTests`).
 - **GPU-based validation removes the device once a ray tracing pipeline is bound (NVIDIA, Agility
   1.620).** Reported downstream (2026-12-06): DEVICE_HUNG after "[1000] ... bypasses GBV inside
   raytracing shaders"; fine on 1.619 and on AMD. Microsoft answered a similar report (microsoft/DirectX-Specs

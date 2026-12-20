@@ -108,7 +108,11 @@ public sealed class NriDeviceOptions
     /// <summary>NRI's embedded validation. Checks NRI's own rules, both backends.</summary>
     public bool EnableNriValidation { get; init; }
 
-    /// <summary>The backend's validation: Vulkan validation layers or the D3D12 debug layer. D3D12: process-global.</summary>
+    /// <summary>
+    /// The backend's validation: Vulkan validation layers or the D3D12 debug layer. D3D12:
+    /// process-global, and asking for it while another D3D12 device without it is alive removes that
+    /// device (<c>DXGI_ERROR_DEVICE_RESET</c>).
+    /// </summary>
     public bool EnableGraphicsApiValidation { get; init; }
 
     /// <summary>D3D12 only, slow, and needs <c>NV_ALLOW_RAYTRACING_VALIDATION=1</c> in the environment.</summary>
@@ -119,7 +123,8 @@ public sealed class NriDeviceOptions
     /// which checks descriptors and resource states while shaders execute. Slow. Needs
     /// <see cref="EnableGraphicsApiValidation"/>; ignored without it. Process-global like the debug
     /// layer and never switched off again: every D3D12 device created later in the process runs
-    /// with it, whatever its own options say.
+    /// with it, whatever its own options say. Asking for it while another D3D12 device is alive removes
+    /// that device (<c>DXGI_ERROR_DEVICE_RESET</c>): keep one validation setting per process.
     /// </summary>
     public bool EnableD3D12GpuBasedValidation { get; init; }
 
