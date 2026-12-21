@@ -453,25 +453,28 @@ v191; they stay for the test that holds the fix and to recognise a regression.
   structures, which the specification refuses as an after-access, recorded clean; a micromap buffer is
   not measured. Caller's rule
   on an NRI older than #339 (v192 included): name the real access on the side before a write.
-- **Split barriers (patch 0057 on `next`, `SplitBarrierInterface`).** NRI main has none (no issue, PR or
-  commit mentions them, 2026-12-07). The patch: D3D12 records the barrier groups twice with
-  `D3D12_BARRIER_SYNC_SPLIT` on the inner sides (legacy barriers and video buffers: whole at the end);
-  Vulkan sets a device-only event with `vkCmdSetEvent2`, then `vkCmdWaitEvents2` with the same
-  `VkDependencyInfo` and `vkCmdResetEvent2` in the stages the wait releases (`HOST` masked off, which
-  the reset refuses). Correct on both APIs with validation and the layers clean, including a
-  layout transition and a reused `SplitBarrier` (`SplitBarrierTests`). Timing on RTX 4070 SUPER
-  (NRI main 9880826b + 0057, 2026-12-07; a 4096 x 4096 RGBA8 texture produced, independent compute, the texture copied;
-  median of 15): whole after the producer, whole before the consumer and split all within 2 us, on
-  D3D12 (~280-340 us) and on Vulkan (~1300 us); shortening the independent work changed nothing.
-  A real frame (downstream renderer, Sponza at noon, D3D12, RTX 4070 SUPER, 2026-12-07): 11 texture
-  barriers per frame split when the producer sits two or more passes before the consumer, one split
-  object per frame in flight; alternating off/on in four 5-second windows each: 964-966 against
-  964-965 frames, graphics busy 4.94-4.95 against 4.93-4.94 ms, no errors. No gain on this GPU; the
-  renderer keeps it off by default.
-  Reviews (2026-12-07): D3D12 cannot split global barriers ("Global barriers CAN NOT be split",
-  enhanced barriers specification), so they happen whole at the end; Vulkan events are not allowed on
-  transfer-only queues (`COPY`: whole at the end) nor with `HOST` stages (refused); set and reset of one
-  event are unordered, so reuse needs an execution dependency over all stages or a completed use.
+- **Split barriers gain only what a moved barrier gains; Vulkan events gain nothing (2026-12-21).** NRI has
+  none; patch 0057 (`SplitBarrierInterface`, on `next` 2026-12-07 to 2026-12-21) added them and was dropped.
+  Producer P, independent work X, consumer C, compute passes small enough to overlap, stable power state,
+  time to idle, median of 25 (RTX 4070 SUPER, driver 621.47; raw D3D12 and through 0057, same figures):
+
+  | X | placement | D3D12 | Vulkan |
+  |---|---|---|---|
+  | four passes with their own barriers | whole barrier after P, or before C | 488 us | 484 us |
+  | | split (`SYNC_SPLIT`, legacy `BEGIN_ONLY`; Vulkan `vkCmdSetEvent2` / `vkCmdWaitEvents2`) | 420 us | 484 us |
+  | | whole barrier moved into X's first barrier call | 420 us | 415 us |
+  | the same, C also needs a barrier on X's result | before C, split or moved | 488 us | 484 us |
+  | one pass, no barrier inside | whole at either end, or split | 414 us | 412 us |
+
+  A texture layout change measures like a buffer (D3D12). The figures fit a D3D12 driver that skips the end half
+  when another barrier has drained the GPU since the begin half, and otherwise runs it whole. On Vulkan the
+  one-pass split took about 1065 us in 4 of 10 processes, with and without the `vkCmdResetEvent2` after the wait
+  (cause not established). Fence barriers (`ID3D12GraphicsCommandList11`, tier 1 on this driver), which the
+  enhanced barriers specification says make split barriers obsolete, were never faster than a whole barrier:
+  489 us with four passes, 553 us with one. Not measured: graphics passes, AMD. The first measurement (2026-12-07, "no
+  gain") used passes that each fill the GPU, which leaves nothing to win; Sponza with 11 split texture barriers
+  per frame showed none either (964-966 against 964-965 frames per 5 s). Caller's rule: put a transition into a barrier
+  call that already exists between producer and consumer.
 - **The limit of a layout-only side.** Stages `NONE` say the subresource was not accessed earlier in
   the same submit, and the D3D12 layer checks the list
   (`D3D12DebugLayerTests.After_an_access_in_the_same_list_only_a_before_side_without_stages_is_refused_on_D3D12`):

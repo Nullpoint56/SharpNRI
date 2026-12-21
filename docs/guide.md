@@ -621,7 +621,6 @@ Acquired once per device on first use. `device.TryX` is null when the backend la
 |---|---|---|---|
 | `RayTracing`, `MeshShader`, `DescriptorHeap`, `Streamer`, `SwapChain`, `LowLatency`, `Upscaler`, `Imgui`, `Video` | yes | per device | per device |
 | `Legacy` (Vulkan-style create, bind, grouped allocation) | yes | yes | yes |
-| `SplitBarrier` | yes | `synchronization2` (and `events` on portability devices) | yes |
 | `Sparse` | yes | `tiers.sparseResources != 0` | `tiers.sparseResources != 0` |
 | `WrapperVK` | no | yes | no |
 | `WrapperD3D12` | no | no | yes |
@@ -952,21 +951,6 @@ if (up.IsUpscalerSupported(UpscalerType.FSR) && up.IsRuntimeInstalled(UpscalerTy
   Timing needs a display that shows the frames: with the display asleep (or none, as on a CI
   runner) D3D12 reports nothing, since DXGI has no vblank time, and Vulkan reports every present
   with `displayTime` 0.
-
-### SplitBarrier
-
-- A barrier in two halves: `device.SplitBarrier.Begin(cmd, split, ...)` after the work that produces,
-  `End(cmd, split, ...)` with the same barriers before the work that consumes; the GPU may resolve
-  it while the work recorded in between runs. `Create()` makes the `NriSplitBarrier` that pairs the
-  halves. Both halves in one command buffer, outside rendering, with the same barriers, no
-  ownership transfers, no `HOST` stage and no other barrier on the same resources in between (NRI
-  validation refuses what it can check). Reuse needs an execution dependency over all stages between
-  the uses, or the earlier use completed: keep one `NriSplitBarrier` per use per frame in flight.
-- D3D12: the barrier twice with `D3D12_BARRIER_SYNC_SPLIT`; global barriers, video buffers and devices
-  without enhanced barriers get the whole barrier at `End`. Vulkan: a device-only event
-  (`vkCmdSetEvent2`, then `vkCmdWaitEvents2` and a reset); on `COPY` queues the whole barrier at `End`.
-  A hint: on an RTX 4070 SUPER (NRI main 9880826b + 0057) no placement was faster than a whole barrier
-  before the consumer (`SplitBarrierTests`); measure your own frame.
 
 ### Sparse
 

@@ -65,12 +65,12 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
   one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17; its header says `NRI_VERSION` 193, but v193 is not tagged, so
-  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patches 0057 and 0060 (Patches) and binds main's API since v192: present
+  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patch 0060 (Patches) and binds main's API since v192: present
   timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
   `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
   (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper
-  interfaces; `NriLegacyExtension`), `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc` and
-  0057's `SplitBarrierInterface`. NRI main pins the Agility SDK 1.621.0 itself, which `next` had built
+  interfaces; `NriLegacyExtension`), `nriGetSupportedDepthFormat` and `nriAccumulateDescriptorPoolDesc`.
+  NRI main pins the Agility SDK 1.621.0 itself, which `next` had built
   through `AgilitySdkOverridesNri` since 2026-12-07 for microsoft/DirectX-Specs #291's fix; the GPU-based
   validation hang with ray tracing pipelines it was meant for remains on 1.621 (oddities: D3D12 and the
   Agility SDK).
@@ -157,8 +157,7 @@ the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two call
 pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
 `GetDisplayRefreshInfo` and `SparseInterface` (6), with `LegacyInterface` (14) holding what left
 `CoreInterface` (6), `RayTracingInterface` (6) and `HelperInterface` (2); 22 flat exports
-(`nriSetD3D12AgilitySdkPath`, `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`). `next` with
-0057: 253 function pointers (`SplitBarrierInterface`: 4).
+(`nriSetD3D12AgilitySdkPath`, `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`).
 
 ---
 
@@ -413,7 +412,6 @@ in git log and `docs/upstream.md`.
 
 | Patch | Kind | What | Test |
 |---|---|---|---|
-| 0057 | feature | `SplitBarrierInterface`: a barrier in two halves (D3D12 `SYNC_SPLIT`, Vulkan events), a `SplitBarrier` object pairing them; requested downstream (2026-12-07) for a render graph; no timing gain measured here (oddities: Barriers) | `SplitBarrierTests` |
 | 0060 | performance | Vulkan: consecutive sparse bindings of one resource share one bind info, as D3D12 and D3D11 already group them into one native call; NVIDIA's Vulkan driver costs 50-100 µs per bind info (4096 scattered tiles 429 -> 11.3 ms; oddities: Memory and resources) | `SparseTests.More_than_512_buffer_tiles_in_one_call_land_where_each_binding_says`, `More_than_512_texture_tiles_in_one_call_land_where_each_binding_says`, `Packed_mips_of_two_layers_bound_in_one_call_each_hold_their_texel` (green without it too: a cost change, measured, not a wrong result) |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
