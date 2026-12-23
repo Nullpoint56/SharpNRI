@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Desired decompression: if not available, the next one is used in this order "GPU_SHADER =&gt; GPU_DRIVER =&gt; CPU" (D3D12: DirectStorage prefers the driver)</summary>
+/// <summary>Desired decompression: if not available, the next one is used in this order "GPU_DRIVER =&gt; GPU_SHADER =&gt; CPU"</summary>
 [NativeTypeName("uint8_t")]
 public enum LoaderDecompression : byte
 {

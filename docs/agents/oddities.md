@@ -1406,8 +1406,11 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     decompression (8 cores). Until next.16 the factory was created with every D3D12 device that found
     the DLL; now with the first loader or file (`D3D12_starts_the_threads_of_DirectStorage_with_the_first_loader`).
   - *Driver against shader on Vulkan.* `VK_EXT_memory_decompression` is slower than NRI's shader on NVIDIA
-    (RTX 4070 SUPER, 621.47): 17 against 46 GB/s on data at 3.6:1, 7.3 against 12.5 on executable code. So
-    the shader comes first; the driver stays for devices that can't run it. Not a matter of use: a program
+    (RTX 4070 SUPER, 621.47): 17 against 46 GB/s on data at 3.6:1, 7.3 against 12.5 on executable code; whole
+    loader, from memory into sparse tiles, 10.0 against 15.7 (64 KB) and 11.7 against 19.7 (256 KB). The driver
+    comes first all the same (owner, 2026-12-23: NVIDIA's own wherever there is one, one card tells nothing
+    of the others; next.17 alone had the shader first); the shader is for devices without the
+    extension. The driver being slow is not a matter of use: a program
     without NRI (2026-12-23, decompression alone) gave the same speed, within 5 %, for the NV and the EXT
     command, the graphics and the compute queue, 1 to 4096 regions per call and inputs aligned to 16 bytes
     to 64 KB. The same driver's D3D12 metacommand, through DirectStorage from memory and with its copies, does
@@ -1418,7 +1421,8 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     is no error. Neighbouring requests of a batch share a read of up to 1 MB.
   - *Platforms.* ShaderMake's DXC comes for Windows and x64 Linux only, so `build-native.ps1` builds the
     extension for the Windows RIDs and linux-x64; `features.loader` is 0 on linux-arm64 and osx-arm64.
-  - *Throughput from files, now* (NRI fork 71339902's reads, order and limit; same machine and data as
+  - *Throughput from files, now* (NRI fork 71339902's reads and limit, VK with the shader, which is no
+    longer first: with the driver 10 at most; same machine and data as
     below, one run each, 64 KB requests into sparse BC7 tiles, 4032 in flight, GB/s decompressed, next.16
     with 2048 in brackets). `UpdateLoader` all the time, idle machine: D3D12 10.5 (10.0), VK 15.8 (5.1),
     D3D11 6.7 (3.8). At 60 fps, beside other work: 9.8 (7.0), 8.4 (4.0), 4.6 (2.8); VK's calling thread

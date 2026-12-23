@@ -415,7 +415,7 @@ in git log and `docs/upstream.md`.
 
 | Patch | Kind | What | Test |
 |---|---|---|---|
-| 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with shader, driver or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
+| 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with driver, shader or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

@@ -45,9 +45,9 @@ public readonly record struct NriLoaderDesc
     public LoaderPriority Priority { get; init; }
 
     /// <summary>
-    /// What decompresses. <c>AUTO</c> and <c>GPU</c> take the best available: on D3D12 DirectStorage's
-    /// choice, elsewhere NRI's shader, then the driver, then the CPU. NRI warns when <c>GPU</c> ends on the
-    /// CPU; <see cref="NriLoaderExtension.GetLoaderDecompressionPath"/> tells what is used.
+    /// What decompresses. When it is not available, NRI falls back in the order driver, shader, CPU, and
+    /// warns when <c>GPU</c> ends on the CPU; <see cref="NriLoaderExtension.GetLoaderDecompressionPath"/>
+    /// tells what is used.
     /// </summary>
     public LoaderDecompression Decompression { get; init; }
 

@@ -738,10 +738,11 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
 - **Textures must be in `{AccessBits.NONE, Layout.GENERAL, StageBits.ALL}`** until the batch completes;
   the loader records no barriers. A buffer must be idle. Overwriting data the GPU still reads:
   give the batch a `waitFence`.
-- **What decompresses.** `AUTO` and `GPU` take DirectStorage's choice on D3D12; on Vulkan NRI's shader, then
-  the driver (`VK_EXT_memory_decompression`, slower on NVIDIA), then the CPU. `CPU` never uses the GPU.
+- **What decompresses.** `AUTO` and `GPU` take the driver (`VK_EXT_memory_decompression` on Vulkan,
+  DirectStorage's choice on D3D12), then a shader, then the CPU; `CPU` never uses the GPU.
   When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
-  Host memory destinations are always decompressed on the CPU.
+  Host memory destinations are always decompressed on the CPU. NVIDIA's Vulkan driver decompresses about
+  three times slower than its D3D12 one (10 to 12 GB/s through the loader on an RTX 4070 SUPER).
 - **Compressed data must be valid.** Checking it is the application's part, with a checksum of its own
   when it packs the data: GDEFLATE has none. Some damage is noticed and fails its own request
   (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an error message), as a truncated file does; other

@@ -1308,7 +1308,17 @@ say, in NRI's terms:
 - New dependencies: `Microsoft.Direct3D.DirectStorage` 1.4.0 (headers; the two DLLs are copied beside the
   build output and loaded by name) and `NVIDIA/libdeflate` (four C files, linked statically: decompression
   on the CPU). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
-- On Vulkan the shader comes before the driver, because it is faster on NVIDIA (figures in the oddities).
+- NVIDIA's own wherever there is one (owner, 2026-12-23): the driver's decompression first on Vulkan,
+  `libdeflate` on the CPU, the driver through DirectStorage on D3D12. A shader (Microsoft's reference GDEFLATE one,
+  adapted) only where there is none: D3D11, WGPU, Vulkan devices without the extension.
+- **To flag in the pull request text**, all measured on one RTX 4070 SUPER, driver 621.47:
+  - `VK_EXT_memory_decompression` is slower than the shader (17 against 46 GB/s at 3.6:1, 7.3 against 12.5 on
+    executable code) and than the same driver's D3D12 metacommand, however it is called;
+  - the driver does not make the `MEMORY_DECOMPRESSION` stage wait for the copies that write its input: the
+    barrier has to name `ALL_COMMANDS`;
+  - the driver's path reports nothing about damaged data;
+  - `NVIDIA/libdeflate` lost the original's end of input check: damaged data makes it read up to 64 KB
+    beyond the input, though its header promises `LIBDEFLATE_BAD_DATA` (ClickHouse issue 128625).
 - Open for the maintainer: the name, whether the shader path belongs in NRI, Zstd.
 - Compressed data must be valid, checking it is the application's part; the header says so.
 - D3D11 has no buffer to texture copies: decompressed rows are gathered into 64 KiB tiles by a second

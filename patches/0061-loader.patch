@@ -1,10 +1,10 @@
 Loader extension ("NRILoader.h", "LoaderInterface", "features.loader"): loads optionally GDEFLATE-compressed data
-from files or host memory into buffers, textures, sparse tiles and host memory, with decompression by a
-compute shader, the driver or the CPU (requested by "LoaderDesc::decompression", queried by
+from files or host memory into buffers, textures, sparse tiles and host memory, with decompression by the
+driver, a compute shader or the CPU (requested by "LoaderDesc::decompression", queried by
 "GetLoaderDecompressionPath"). Answers NRI #86.
 
 D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" next to the executable, otherwise "features.loader" is
-false), started by the first loader. VK: OS file reads, a compute shader, "VK_EXT_memory_decompression" or the CPU.
+false), started by the first loader. VK: OS file reads, "VK_EXT_memory_decompression", a compute shader or the CPU.
 The D3D11 and WGPU parts are included, but not built here. No threads: "UpdateLoader" advances pending work.
 
 Decompression on the CPU is NVIDIA's "libdeflate" (fetched and linked statically). Off by default in NRI
@@ -213,7 +213,7 @@ index 3a6c4139..53990da2 100644
  endif()
 diff --git a/Include/Extensions/NRILoader.h b/Include/Extensions/NRILoader.h
 new file mode 100644
-index 00000000..27938891
+index 00000000..133fa6d4
 --- /dev/null
 +++ b/Include/Extensions/NRILoader.h
 @@ -0,0 +1,193 @@
@@ -293,7 +293,7 @@ index 00000000..27938891
 +    GDEFLATE
 +);
 +
-+// Desired decompression: if not available, the next one is used in this order "GPU_SHADER => GPU_DRIVER => CPU" (D3D12: DirectStorage prefers the driver)
++// Desired decompression: if not available, the next one is used in this order "GPU_DRIVER => GPU_SHADER => CPU"
 +NriEnum(LoaderDecompression, uint8_t,
 +    AUTO,                                           // best available
 +    GPU,                                            // driver or shader ("WARNING" is reported if the CPU has to be used)
@@ -3376,7 +3376,7 @@ index 00000000..3979d8d8
 +#endif
 diff --git a/Source/Shared/LoaderInterface.hpp b/Source/Shared/LoaderInterface.hpp
 new file mode 100644
-index 00000000..c39fcd42
+index 00000000..2469f506
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.hpp
 @@ -0,0 +1,1308 @@
@@ -3929,7 +3929,7 @@ index 00000000..c39fcd42
 +
 +    // Decompression on the GPU
 +    if (loaderDesc.decompression != LoaderDecompression::CPU) {
-+        constexpr std::array<LoaderDecompressionPath, 2> decompressionPaths = {LoaderDecompressionPath::GPU_SHADER, LoaderDecompressionPath::GPU_DRIVER}; // the shader is up to 2.7x faster on NVIDIA
++        constexpr std::array<LoaderDecompressionPath, 2> decompressionPaths = {LoaderDecompressionPath::GPU_DRIVER, LoaderDecompressionPath::GPU_SHADER};
 +        for (LoaderDecompressionPath decompressionPath : decompressionPaths) {
 +            result = CreateDecompression(decompressionPath);
 +            if (result == Result::SUCCESS) {
