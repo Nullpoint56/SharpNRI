@@ -51,7 +51,7 @@ public readonly record struct NriLoaderDesc
     /// </summary>
     public LoaderDecompression Decompression { get; init; }
 
-    /// <summary>Requests in flight, 1 to 4096.</summary>
+    /// <summary>Requests in flight, 1 to 2048.</summary>
     public uint QueuedRequestMaxNum { get; init; } = 256;
 
     /// <summary>
@@ -335,7 +335,7 @@ public sealed unsafe class NriLoaderExtension
     /// <param name="requests">At least one, at most <c>queuedRequestMaxNum</c>.</param>
     /// <param name="batch">For <see cref="GetLoaderBatchResult"/>; never 0 on success.</param>
     /// <param name="waitFence">Destinations are not written before it reaches its value (stages are ignored): the GPU's last use of what is overwritten, or a sparse binding.</param>
-    /// <param name="signalFences">Signaled when this and every earlier batch of the loader completed, also when requests failed (stages are ignored).</param>
+    /// <param name="signalFences">Signaled when this and every earlier batch of the loader completed, also when requests failed (stages are ignored); 64 at most.</param>
     public bool TrySubmitLoaderBatch(NriLoader loader, ReadOnlySpan<NriLoaderRequest> requests, out ulong batch, NriFenceSubmit? waitFence = null, ReadOnlySpan<NriFenceSubmit> signalFences = default)
     {
         batch = 0;

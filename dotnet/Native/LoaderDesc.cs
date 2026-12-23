@@ -17,7 +17,7 @@ public unsafe partial struct LoaderDesc
     [NativeTypeName("nri::LoaderDecompression")]
     public LoaderDecompression decompression;
 
-    /// <summary>number of requests "in-flight", must be in range [1; 4096]</summary>
+    /// <summary>number of requests "in-flight", must be in range [1; 2048]</summary>
     [NativeTypeName("uint32_t")]
     public uint queuedRequestMaxNum;
 

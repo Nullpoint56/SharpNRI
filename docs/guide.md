@@ -741,11 +741,15 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   error message) on the CPU and on Vulkan's shader path. The driver's path and DirectStorage's GPU one do
   not detect it: the result is undefined and can be a lost device. Check data you do not trust before.
 - **Fences are signaled although a request failed**: look at `GetLoaderBatchResult` before using the data.
-- **Full is not an error**: past `QueuedRequestMaxNum` requests in flight, `TrySubmitLoaderBatch` answers
-  false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
-- **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default;
-  `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only while no
-  loader exists; NRI warns otherwise.
+- **Full is not an error**: past `QueuedRequestMaxNum` requests in flight (2048 at most), `TrySubmitLoaderBatch`
+  answers false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
+  A batch signals 64 fences at most.
+- **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default, 1 GB
+  at most; `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only
+  while no loader exists; NRI warns otherwise. An application that uses DirectStorage itself must leave
+  `SetStagingBufferSize` to the loader: NRI can't query the size, and DirectStorage 1.4.0 can return
+  zeros after a call with the size it already has.
+- **A failed submission or a lost device ends the loader**: every later call answers with that result.
 - **Data layout.** Texture rows at multiples of 256 bytes, the last one not padded, each mip at a multiple
   of 512; sparse tiles 64 KiB each, tightly packed. Compress for it with DirectStorage's codec
   (`IDStorageCompressionCodec`, GDEFLATE) or Microsoft's `GDeflate` library: the same file serves both backends.

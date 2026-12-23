@@ -53,6 +53,32 @@ internal static unsafe class LoaderData
     /// <summary>The committed compressed form of <see cref="Buffer"/>, <see cref="Mips"/> or <see cref="Tiles"/>.</summary>
     public static byte[] Compressed(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "LoaderData", name + ".gdeflate"));
 
+    /// <summary>The full tiles of a compressed stream repeated until there are <paramref name="tileNum"/>.</summary>
+    public static byte[] RepeatTiles(byte[] compressed, int tileNum)
+    {
+        // TileStream: id, id ^ 0xFF, tile number (16 bits); tile size index (2 bits), size of the last tile
+        // (18 bits, 0 when full); per tile the offset of its data after this table, the first one's entry
+        // being the size of the last tile's data
+        const int header = 8;
+        var words = MemoryMarshal.Cast<byte, uint>(compressed);
+        int sourceNum = (int)(words[0] >> 16), fullNum = words[1] >> 2 == 0 ? sourceNum : sourceNum - 1, table = header + sourceNum * 4;
+        static int Begin(int tile, ReadOnlySpan<uint> w) => tile == 0 ? 0 : (int)w[2 + tile];
+        var stream = new List<byte>();
+        var offsets = new uint[tileNum];
+        var size = 0;
+        for (var i = 0; i < tileNum; i++)
+        {
+            var tile = i % fullNum;
+            var begin = Begin(tile, words);
+            size = (tile + 1 == sourceNum ? begin + (int)words[2] : Begin(tile + 1, words)) - begin;
+            offsets[i] = (uint)stream.Count;
+            stream.AddRange(compressed.AsSpan(table + begin, size));
+        }
+        offsets[0] = (uint)size;
+        uint[] head = [(words[0] & 0xFFFF) | ((uint)tileNum << 16), words[1] & 3];
+        return [.. MemoryMarshal.AsBytes(head.AsSpan()), .. MemoryMarshal.AsBytes(offsets.AsSpan()), .. stream];
+    }
+
     // Deterministic, and compressible in every way a decoder has to handle: literals of different entropy,
     // runs (matches of distance 1), copies from far back, and incompressible stretches.
     private static byte[] Bytes(int size, uint seed)

@@ -20,7 +20,7 @@ public sealed unsafe class NriFence : NriObject
 
     internal Fence* Raw => (Fence*)Handle;
 
-    /// <summary>The last value signalled so far.</summary>
+    /// <summary>The last value signalled so far; <see cref="ulong.MaxValue"/> once the device is lost, so that a poll ends.</summary>
     public ulong Value => Device.Core.GetFenceValue(Raw);
 
     /// <summary>

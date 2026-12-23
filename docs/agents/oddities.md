@@ -1361,6 +1361,29 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     `MEMORY_DECOMPRESSION` stage does not wait for the copies that write its input (wrong output); only
     `ALL_COMMANDS` with `MEMORY_READ | MEMORY_WRITE` does. Worked around in the patch; the driver's, a
     report is the owner's call.
+  - *DirectStorage returns zeros, `S_OK`.* `SetStagingBufferSize` with the size it already has, once no
+    queue is left: file reads give zeros from then on, status `S_OK`. Reproduced without NRI (1.4.0,
+    queues without a device, 300 reads each): 58 to 97 % wrong at 64 KiB in three runs, 1 or 2 reads of
+    300 at the default 32 MiB; 0 of 3000 with the size set once or changed every time, and 0 of 900 with
+    `ForceMappingLayer` (so an IoRing buffer registration kept for the old memory is the likely cause).
+    With a device, as NRI's queues have, far rarer: about 1 of 10 runs of a C++ suite. Released with the
+    last factory reference. A different size set in between, without a queue, does not help (up to 298 of
+    300 wrong). Worked around in the patch: the size is set only when it differs from the last one, 32 MiB
+    at first. It can't be queried, so an application that sets it itself makes NRI's record wrong and
+    larger requests fail. Microsoft's defect; a report is the owner's call.
+  - *DirectStorage frees what the GPU still uses.* With no queue left, `SetStagingBufferSize` and the last
+    release of the factory destroy its GDEFLATE metacommand without waiting for its initialization
+    (debug layer [921], CORRUPTION, which ends the process), 1 to 5 ms after the first queue of a device.
+    It ended a C++ program that destroyed the loader right after creating it 6 times of 6, and not once
+    a few hours later on the same machine, so no test here covers it. Worked around in the patch:
+    destroying the process's last loader waits for a 4-byte decompression. Only the last one: the staging
+    buffer is one for the process, and requests of a `LoaderDecompression::CPU` loader stay in it until its
+    `UpdateLoader`, so a wait beside such a loader never ends, on another device too (test
+    `A_loader_is_destroyed_beside_a_busy_one`). Left open: two devices whose loaders both go within
+    those milliseconds. An application's own queue with custom decompression can block the wait the same way.
+  - *Limits.* `queuedRequestMaxNum` up to 2048, 64 signal fences per batch, a staging buffer up to 1 GiB:
+    a batch must fit DirectStorage's queue (8192 entries), or `Submit` waits forever for a batch whose
+    fence is not signaled yet.
   - *CPU decoder.* NRI's own (`Source/Shared/GDeflate.hpp`). NVIDIA's `libdeflate` fork, the reference
     CPU decoder, checks no input bounds: 2995 access violations over a run of corrupted streams.
   - *Reads and threads.* A Windows overlapped read is cancelled when the thread that started it exits,

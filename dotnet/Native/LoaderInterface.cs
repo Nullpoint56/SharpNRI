@@ -32,7 +32,7 @@ public unsafe partial struct LoaderInterface
     [NativeTypeName("Result (*)(Loader &, const LoaderBatchDesc &, LoaderBatch &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Loader*, LoaderBatchDesc*, ulong*, Result> SubmitLoaderBatch;
 
-    /// <summary>Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread</summary>
+    /// <summary>Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread. If it fails, the loader can't be used anymore</summary>
     [NativeTypeName("Result (*)(Loader &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Loader*, Result> UpdateLoader;
 

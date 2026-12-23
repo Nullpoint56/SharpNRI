@@ -16,6 +16,7 @@ public unsafe partial struct LoaderBatchDesc
     [NativeTypeName("const FenceSubmitDesc *")]
     public FenceSubmitDesc* signalFences;
 
+    /// <summary>must be &lt;= 64</summary>
     [NativeTypeName("uint32_t")]
     public uint signalFenceNum;
 }

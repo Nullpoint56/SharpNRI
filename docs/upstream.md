@@ -186,6 +186,8 @@ dedicated allocations, so they need a capability check first.
 | 0061 `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into resources (DirectStorage-like loading on every backend) | proposal (answers the maintainer's [#86](https://github.com/NVIDIA-RTX/NRI/issues/86)) | an outline posted on #86 2026-12-22, no answer yet; built 2026-12-23 on the fork's local branch `loader-interface` (main 520ffb5f; not pushed, no pull request); patched on `next` 2026-12-23; section below |
 | WGPU: conversion helpers without internal linkage collide with Vulkan's in ELF and Mach-O builds with both backends (`SharedWGPU.h`: the linker keeps one, Vulkan formats go wrong) | bug | found 2026-12-23 while testing 0061 on Linux; fixed on `loader-interface` (4ff609c2); not on `next` (WebGPU is not built here); not filed: reproduce on unmodified main first |
 | WGPU: `GetFenceValue` never advances by polling: `wgpuDevicePoll`'s result says whether the queue is empty, not whether a submission is complete | bug | found 2026-12-23 with 0061; fixed on `loader-interface` (96034926, `wgpuQueueOnSubmittedWorkDone`); not on `next`; not filed |
+| VK: `GetFenceValue` drops `vkGetSemaphoreCounterValue`'s result: on a lost device a poll sees 0 or the old value and never ends, while D3D11 and D3D12 answer `UINT64_MAX` | bug | found 2026-12-23 with 0061 (injected failure); fixed on `loader-interface` and in 0061 (`FenceVK.hpp`); not filed |
+| WGPU: `MapBuffer` for reading waits for the whole queue, also when the buffer is not in use any more | performance | found 2026-12-23 with 0061; fixed on `loader-interface` and in 0061 (`BufferWGPU.hpp`); not built here; not filed |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1299,7 +1301,7 @@ say, in NRI's terms:
 |---|---|---|---|---|---|---|
 | Files, host memory | DirectStorage | OS reads | OS reads | OS reads | ✗ | no-op |
 | Decompression in the driver | ✓ (DirectStorage's choice) | ✓ `VK_EXT_memory_decompression` | ✗ | ✗ | ✗ | ✗ |
-| Decompression in a shader | ✓ (DirectStorage's) | ✓ | ✓ | ✗ (planned) | ✗ | ✗ |
+| Decompression in a shader | ✓ (DirectStorage's) | ✓ | ✓ | ✓ (tiled resources) | ✗ | ✗ |
 | Decompression on the CPU | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Sparse tiles | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
@@ -1307,5 +1309,8 @@ say, in NRI's terms:
   build output and loaded by name). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
 - Open for the maintainer: the name, whether the shader path belongs in NRI, Zstd.
 - CPU decoder: NRI's own, bounds checked; `libdeflate`'s GDEFLATE fork reads out of bounds on corrupted input.
+- D3D11 has no buffer to texture copies: decompressed rows are gathered into 64 KiB tiles by a second
+  shader, copied with `CopyTiles` into a tiled texture of the same format and from there into the
+  destination. Not built here; tested on the fork (RTX 4070 SUPER and WARP).
 
 Measurements and driver findings: `docs/agents/oddities.md` (Extensions, Loader).

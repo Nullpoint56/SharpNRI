@@ -126,6 +126,76 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// One request as large as the staging buffer, 1024 tiles of 64 KiB: every tile is decompressed. A
+    /// thread group of NRI's shader takes one tile after the other, so one limit of steps for all of its
+    /// tiles left some undone and reported success (lavapipe with 4 threads; more threads share them out).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_request_of_many_tiles_is_decompressed_completely(Backend backend)
+    {
+        const int tileNum = 1024, tileSize = 65_536, sourceTiles = 4; // the full tiles of LoaderData.Buffer
+        var messages = new List<NriMessage>();
+        using var device = CreateDevice(backend, messages);
+        var extension = device.Loader;
+        using var loader = extension.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS), Source = LoaderSource.HOST_MEMORY, StagingBufferSize = tileNum * tileSize });
+        Assert.True(extension.GetLoaderProps(loader).stagingBufferSize >= tileNum * tileSize);
+        Record($"{backend}: {extension.GetLoaderDecompressionPath(loader, LoaderCompression.GDEFLATE)}");
+
+        using var data = new Source(LoaderSource.HOST_MEMORY, extension);
+        var block = data.Add(LoaderData.RepeatTiles(LoaderData.Compressed("buffer"), tileNum));
+        data.Complete();
+        using var destination = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = tileNum * tileSize, usage = BufferUsageBits.SHADER_RESOURCE });
+        Assert.True(extension.TrySubmitLoaderBatch(loader, [data.Request(block, NriLoaderDestination.Buffer(destination, 0, tileNum * tileSize), tileNum * tileSize)], out var batch));
+        Assert.Equal(Result.SUCCESS, Complete(loader, batch));
+
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = tileNum * tileSize });
+        Run(device, cmd => cmd.CopyBuffer(readback, 0, destination, 0, tileNum * tileSize));
+        var bytes = readback.Map();
+        var wrong = new List<int>();
+        for (var i = 0; i < tileNum; i++)
+            if (!bytes.Slice(i * tileSize, tileSize).SequenceEqual(LoaderData.Buffer.AsSpan(i % sourceTiles * tileSize, tileSize)))
+                wrong.Add(i);
+        readback.Unmap();
+        Assert.True(wrong.Count == 0, $"{wrong.Count} tiles are wrong: {string.Join(", ", wrong.Take(16))}");
+        AssertNoErrors(messages);
+    }
+
+    /// <summary>
+    /// A loader goes away at once while another one has decompression left for its UpdateLoader. On D3D12
+    /// NRI waits for DirectStorage when a loader is destroyed; the staging buffer, one for the process, is
+    /// full of the other one's requests, so waiting for those would never end on one thread.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_loader_is_destroyed_beside_a_busy_one(Backend backend)
+    {
+        const int requestNum = 32, tileSize = 65_536;
+        var messages = new List<NriMessage>();
+        using var device = CreateDevice(backend, messages);
+        var extension = device.Loader;
+        var queue = device.GetQueue(QueueType.GRAPHICS);
+        using var busy = extension.CreateLoader(new NriLoaderDesc { Queue = queue, Source = LoaderSource.HOST_MEMORY, Decompression = LoaderDecompression.CPU, StagingBufferSize = tileSize });
+        using var other = extension.CreateLoader(new NriLoaderDesc { Queue = queue, Source = LoaderSource.HOST_MEMORY, StagingBufferSize = tileSize });
+
+        using var data = new Source(LoaderSource.HOST_MEMORY, extension);
+        var block = data.Add(LoaderData.RepeatTiles(LoaderData.Compressed("buffer"), 1));
+        data.Complete();
+        using var destination = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = requestNum * tileSize, usage = BufferUsageBits.SHADER_RESOURCE });
+        var requests = Enumerable.Range(0, requestNum).Select(i => data.Request(block, NriLoaderDestination.Buffer(destination, (ulong)i * tileSize, tileSize), tileSize)).ToArray();
+        Assert.True(extension.TrySubmitLoaderBatch(busy, requests, out var batch));
+        Thread.Sleep(200); // DirectStorage's threads fill the staging buffer
+
+        var destruction = new Thread(other.Dispose);
+        destruction.Start();
+        var atOnce = destruction.Join(TimeSpan.FromSeconds(5));
+        Assert.Equal(Result.SUCCESS, Complete(busy, batch)); // lets a waiting destruction go on, so that a failure is not a hang
+        destruction.Join();
+        Assert.True(atOnce, "destroying a loader waited for the requests of another one");
+        AssertNoErrors(messages);
+    }
+
+    /// <summary>
     /// Two compressed tiles of a sparse texture, loaded in a batch whose wait fence is the one their
     /// binding signals, hold the tile data; the tiles' shape is the device's.
     /// </summary>

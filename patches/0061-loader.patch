@@ -4,13 +4,13 @@ driver, a compute shader or the CPU (requested by "LoaderDesc::decompression", q
 "GetLoaderDecompressionPath"). Answers NRI #86.
 
 D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" next to the executable, otherwise "features.loader" is
-false). VK: OS file reads, "VK_EXT_memory_decompression", a compute shader or the CPU. D3D11 and WGPU parts are
+false). VK: OS file reads, "VK_EXT_memory_decompression", a compute shader or the CPU. The D3D11 and WGPU parts are
 included, but not built here. No threads: "UpdateLoader" advances pending work.
 
 Off by default in NRI ("NRI_ENABLE_LOADER_EXTENSION").
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3a6c4139..701d9e2f 100644
+index 3a6c4139..c759c515 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -72,6 +72,7 @@ option(NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS "Enable debug names, host and devi
@@ -141,17 +141,32 @@ index 3a6c4139..701d9e2f 100644
  # Metal Shader Converter: "@rpath/libmetalirconverter.dylib" is found next to "libNRI" or in the app "Frameworks" folder
  if(NRI_ENABLE_METAL_SHADER_CONVERTER AND NOT NRI_STATIC_LIBRARY)
      if(IOS)
-@@ -1512,6 +1550,7 @@ if(NRI_ENABLE_SHADERMAKE)
+@@ -1512,6 +1550,8 @@ if(NRI_ENABLE_SHADERMAKE)
          "Shaders/Imgui.metal"
          "Shaders/Imgui.vs.hlsl"
          "Shaders/InternalMetal.metal"
 +        "Shaders/Loader.cs.hlsl"
++        "Shaders/LoaderTiles.cs.hlsl"
          "Shaders/NIS.hlsl"
          "Shaders/NIS.cs.hlsl"
      )
+@@ -1577,5 +1617,13 @@ if(NRI_ENABLE_SHADERMAKE)
+             ShaderMakeBlob
+     )
+ 
++    if(NRI_ENABLE_D3D11_SUPPORT)
++        add_dependencies(NRI_D3D11 NRI_Shaders)
++        target_include_directories(NRI_D3D11
++            PRIVATE
++                "${NRI_SHADERS_PATH}"
++        )
++    endif()
++
+     message("NRI: shaders path '${NRI_SHADERS_PATH}'")
+ endif()
 diff --git a/Include/Extensions/NRILoader.h b/Include/Extensions/NRILoader.h
 new file mode 100644
-index 00000000..eab96b11
+index 00000000..7f0a1391
 --- /dev/null
 +++ b/Include/Extensions/NRILoader.h
 @@ -0,0 +1,193 @@
@@ -166,10 +181,10 @@ index 00000000..eab96b11
 +- https://docs.vulkan.org/spec/latest/chapters/memory_decompression.html
 +
 +Implementation:
-+- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues. "LoaderDecompression::CPU" is a custom format processed in "UpdateLoader": the "custom decompression queue" is process-wide and can't be used by the application at the same time
++- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues. "LoaderDecompression::CPU" is a custom format processed in "UpdateLoader": the "custom decompression queue" is process-wide and can't be used by the application at the same time. "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message gets disabled for the device by the first loader, because it's falsely reported for DirectStorage. If the application uses DirectStorage too, it must not call "SetStagingBufferSize". "DestroyLoader" waits for a tiny request if there are no more loaders in the process
 +- VK: OS file reads; "VK_EXT_memory_decompression", a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 +- WGPU: OS file reads; a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
-+- D3D11: OS file reads; CPU decompression; copies are executed in the immediate context
++- D3D11: OS file reads; a compute shader (needs tiled resources for textures) or CPU decompression; everything is executed in the immediate context, which leaves no compute shader and resources bound
 +
 +Usage:
 +- create a "Loader" and open files with "OpenLoaderFile"
@@ -252,7 +267,7 @@ index 00000000..eab96b11
 +    Nri(LoaderSource) source;                       // of all requests
 +    Nri(LoaderPriority) priority;
 +    Nri(LoaderDecompression) decompression;         // desired, use "GetLoaderDecompressionPath" to query the real one
-+    uint32_t queuedRequestMaxNum;                   // number of requests "in-flight", must be in range [1; 4096]
++    uint32_t queuedRequestMaxNum;                   // number of requests "in-flight", must be in range [1; 2048]
 +    NriOptional uint32_t stagingBufferSize;         // desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders ("WARNING" is reported otherwise)
 +};
 +
@@ -313,7 +328,7 @@ index 00000000..eab96b11
 +    const NriPtr(LoaderRequestDesc) requests;
 +    uint32_t requestNum;
 +    NriOptional const NriPtr(FenceSubmitDesc) signalFences; // signaled when this and all previous batches are completed ("stages" are ignored)
-+    uint32_t signalFenceNum;
++    uint32_t signalFenceNum;                                // must be <= 64
 +};
 +
 +// Requires "features.loader". It's "false" only if something mandatory is missing (D3D12: DirectStorage can't be loaded), decompression is always supported because of the CPU path
@@ -336,7 +351,7 @@ index 00000000..eab96b11
 +    // Starts loading. If "queuedRequestMaxNum" gets exceeded, nothing is submitted and "NOT_READY" is returned: call "UpdateLoader" and try again
 +    Nri(Result)                     (NRI_CALL *SubmitLoaderBatch)           (NriRef(Loader) loader, const NriRef(LoaderBatchDesc) loaderBatchDesc, NriOut NriRef(LoaderBatch) loaderBatch);
 +
-+    // Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread
++    // Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread. If it fails, the loader can't be used anymore
 +    Nri(Result)                     (NRI_CALL *UpdateLoader)                (NriRef(Loader) loader);
 +
 +    // "NOT_READY" - pending, "SUCCESS" - completed, "EXT_ERROR" - completed, but some requests have failed and their destinations are undefined (details are reported)
@@ -382,10 +397,10 @@ index 44d60b85..9e0f94db 100644
  - `NRI_ENABLE_D3D12_SUPPORT` - Enable *D3D12* backend
 diff --git a/Shaders/Loader.cs.hlsl b/Shaders/Loader.cs.hlsl
 new file mode 100644
-index 00000000..32bee581
+index 00000000..52e993d5
 --- /dev/null
 +++ b/Shaders/Loader.cs.hlsl
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,651 @@
 +// © 2026 NVIDIA Corporation
 +
 +#include "NRI.hlsl"
@@ -431,7 +446,7 @@ index 00000000..32bee581
 +struct Constants {
 +    uint32_t tileDescOffset; // in "g_Input"
 +    uint32_t tileNum;
-+    uint32_t stepNum;
++    uint32_t tileStepMaxNum;
 +};
 +
 +struct TileDesc {
@@ -451,6 +466,7 @@ index 00000000..32bee581
 +NRI_RESOURCE(RWByteAddressBuffer, g_Output, u, 1, 1);
 +NRI_RESOURCE(RWByteAddressBuffer, g_Status, u, 2, 1); // next tile index, then 1 bit per tile set if the tile is corrupted
 +
++groupshared uint32_t g_IsDone;
 +groupshared uint32_t g_Votes[2 * VOTE_NUM]; // for even and odd steps
 +groupshared uint32_t g_Values[LANE_NUM];
 +groupshared uint32_t g_CodeLengths[64];         // 4 bits per symbol
@@ -584,6 +600,7 @@ index 00000000..32bee581
 +    TileDesc tile = (TileDesc)0;
 +    uint32_t state = STATE_TILE;
 +    uint32_t tileIndex = 0;
++    uint32_t tileStepNum = 0;
 +    uint32_t inputOffset = 0;
 +    uint32_t outputOffset = 0;
 +    uint32_t literalNum = 0;    // in the current block, including lengths
@@ -608,10 +625,13 @@ index 00000000..32bee581
 +    if (lane < 2 * VOTE_NUM)
 +        g_Votes[lane] = 0;
 +
++    if (lane == 0)
++        g_IsDone = 0;
++
 +    GroupMemoryBarrierWithGroupSync();
 +
 +    [loop]
-+    for (uint32_t step = 0; step < g_Constants.stepNum; step++) {
++    for (uint32_t step = 0;; step++) {
 +        const uint32_t votes = (step & 1) * VOTE_NUM;
 +        uint32_t n = 0;
 +
@@ -751,7 +771,13 @@ index 00000000..32bee581
 +        if (stream.bitNum - bitNum < 32 && bitNum != 0)
 +            InterlockedOr(g_Votes[votes + VOTE_REFILL], laneBit);
 +
++        // FXC accepts leaving the loop only if there is a barrier after reading a shared value
++        bool isDone = g_IsDone != 0;
++
 +        AllMemoryBarrierWithGroupSync();
++
++        if (isDone)
++            break;
 +
 +        //==============================================================================================================
 +        // Phase 2: read votes and values, update shared state
@@ -777,6 +803,7 @@ index 00000000..32bee581
 +
 +                inputOffset = tile.inputOffset + LANE_NUM * 4;
 +                outputOffset = tile.outputOffset;
++                tileStepNum = 0;
 +
 +                // Bytes are written using "InterlockedOr"
 +                [loop]
@@ -993,6 +1020,9 @@ index 00000000..32bee581
 +            }
 +
 +            inputOffset += countbits(refillLanes) * 4;
++            tileStepNum++;
++
++            isCorrupted = isCorrupted || tileStepNum > g_Constants.tileStepMaxNum;
 +            isCorrupted = isCorrupted || outputOffset > tile.outputOffset + tile.outputSize;
 +            isCorrupted = isCorrupted || inputOffset > tile.inputOffset + tile.inputSize + LANE_NUM * 4;
 +        }
@@ -1012,29 +1042,81 @@ index 00000000..32bee581
 +            state = STATE_TILE;
 +        }
 +
++        if (lane == 0 && state == STATE_DONE)
++            g_IsDone = 1;
++
 +        // Clear votes for the next step
 +        if (lane < VOTE_NUM)
 +            g_Votes[(VOTE_NUM - votes) + lane] = 0;
 +
 +        AllMemoryBarrierWithGroupSync();
++    }
++}
+diff --git a/Shaders/LoaderTiles.cs.hlsl b/Shaders/LoaderTiles.cs.hlsl
+new file mode 100644
+index 00000000..8bdd5213
+--- /dev/null
++++ b/Shaders/LoaderTiles.cs.hlsl
+@@ -0,0 +1,44 @@
++// © 2026 NVIDIA Corporation
 +
-+#ifndef NRI_DXBC
-+        if (state == STATE_DONE)
-+            break;
-+#endif
++#include "NRI.hlsl"
++
++/*
++D3D11 only: there are no buffer to texture copies, except "CopyTiles", which needs tightly packed 64 KB tiles.
++Gathers rows of decompressed textures into such tiles, a thread group per tile.
++*/
++
++#define THREAD_NUM          64
++#define TILE_SIZE           65536
++#define TILE_DESC_SIZE      16
++
++struct TileDesc {
++    uint32_t inputOffset; // of the first row
++    uint32_t inputRowPitch;
++    uint32_t rowPitch; // in the tile
++    uint32_t rowNum;
++};
++
++NRI_RESOURCE(RWByteAddressBuffer, g_TileDescs, u, 0, 0); // read-only
++NRI_RESOURCE(RWByteAddressBuffer, g_Input, u, 1, 0); // read-only
++NRI_RESOURCE(RWByteAddressBuffer, g_Output, u, 2, 0);
++
++[numthreads(THREAD_NUM, 1, 1)]
++void main(uint3 groupID : SV_GroupID, uint32_t threadIndex : SV_GroupIndex) {
++    uint4 desc = g_TileDescs.Load4(groupID.x * TILE_DESC_SIZE);
++
++    TileDesc tile;
++    tile.inputOffset = desc.x;
++    tile.inputRowPitch = desc.y;
++    tile.rowPitch = desc.z;
++    tile.rowNum = desc.w;
++
++    uint32_t size = tile.rowPitch * tile.rowNum;
++
++    [loop]
++    for (uint32_t offset = threadIndex * 16; offset < size; offset += THREAD_NUM * 16) {
++        uint32_t row = offset / tile.rowPitch;
++        uint32_t inputOffset = tile.inputOffset + row * tile.inputRowPitch + offset % tile.rowPitch;
++
++        g_Output.Store4(groupID.x * TILE_SIZE + offset, g_Input.Load4(inputOffset));
 +    }
 +}
 diff --git a/Shaders/Shaders.cfg b/Shaders/Shaders.cfg
-index 1dfcf5f1..da6ad758 100644
+index 1dfcf5f1..5a65802c 100644
 --- a/Shaders/Shaders.cfg
 +++ b/Shaders/Shaders.cfg
-@@ -10,3 +10,6 @@ NIS.cs.hlsl -T cs -m 6_2 -D NIS_FP16=1 -D NIS_HDR_MODE={0,1} -D NIS_OUTPUT_FORMA
+@@ -10,3 +10,10 @@ NIS.cs.hlsl -T cs -m 6_2 -D NIS_FP16=1 -D NIS_HDR_MODE={0,1} -D NIS_OUTPUT_FORMA
  // NRI_ENABLE_IMGUI_EXTENSION
  Imgui.vs.hlsl -T vs
  Imgui.fs.hlsl -T ps
 +
 +// NRI_ENABLE_LOADER_EXTENSION
 +Loader.cs.hlsl -T cs
++#ifdef __spirv__
++#else
++LoaderTiles.cs.hlsl -T cs
++#endif
 diff --git a/Source/Creation/Creation.cpp b/Source/Creation/Creation.cpp
 index 56354960..e4d0a364 100644
 --- a/Source/Creation/Creation.cpp
@@ -1051,10 +1133,10 @@ index 56354960..e4d0a364 100644
          realInterfaceSize = sizeof(LowLatencyInterface);
          if (realInterfaceSize == interfaceSize)
 diff --git a/Source/D3D11/DeviceD3D11.h b/Source/D3D11/DeviceD3D11.h
-index 5f1dc78f..63898cd8 100644
+index 5f1dc78f..052d4926 100644
 --- a/Source/D3D11/DeviceD3D11.h
 +++ b/Source/D3D11/DeviceD3D11.h
-@@ -152,6 +152,9 @@ struct DeviceD3D11 final : public DeviceBase {
+@@ -152,9 +152,14 @@ struct DeviceD3D11 final : public DeviceBase {
  #if NRI_ENABLE_IMGUI_EXTENSION
      Result FillFunctionTable(ImguiInterface& table) const override;
  #endif
@@ -1064,11 +1146,100 @@ index 5f1dc78f..63898cd8 100644
  
      // NRI
  
++    void BeginUAVOverlap(); // on the immediate context
++    void EndUAVOverlap();
+     void FreeSparseMemory(uint64_t offset, uint64_t size);
+     Result CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer);
+     Result CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture);
 diff --git a/Source/D3D11/DeviceD3D11.hpp b/Source/D3D11/DeviceD3D11.hpp
-index 818e90d7..7d4a0a5e 100644
+index 818e90d7..af9ea9a4 100644
 --- a/Source/D3D11/DeviceD3D11.hpp
 +++ b/Source/D3D11/DeviceD3D11.hpp
-@@ -1180,6 +1180,9 @@ void DeviceD3D11::FillDesc() {
+@@ -155,21 +155,8 @@ DeviceD3D11::DeviceD3D11(const CallbackInterface& callbacks, const AllocationCal
+ }
+ 
+ DeviceD3D11::~DeviceD3D11() {
+-    if (m_ImmediateContext) {
+-        if (HasNvExt()) {
+-#if NRI_ENABLE_NVAPI
+-            NvAPI_Status status = NvAPI_D3D11_EndUAVOverlap(m_ImmediateContext);
+-            if (status != NVAPI_OK)
+-                NRI_REPORT_WARNING(this, "NvAPI_D3D11_EndUAVOverlap() failed!");
+-#endif
+-        } else if (HasAmdExt()) {
+-#if NRI_ENABLE_AMDAGS
+-            AGSReturnCode res = m_AmdExt.EndUAVOverlap(m_AmdExt.context, m_ImmediateContext);
+-            if (res != AGS_SUCCESS)
+-                NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_EndUAVOverlap() failed!");
+-#endif
+-        }
+-    }
++    if (m_ImmediateContext)
++        EndUAVOverlap();
+ 
+     for (auto& queueFamily : m_QueueFamilies) {
+         for (auto queue : queueFamily)
+@@ -415,19 +402,7 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
+     NRI_REPORT_INFO(this, "Using ID3D11Device%u and ID3D11DeviceContext%u", m_Version, m_ImmediateContextVersion);
+ 
+     // Skip UAV barriers by default on the immediate context
+-    if (HasNvExt()) {
+-#if NRI_ENABLE_NVAPI
+-        NvAPI_Status status = NvAPI_D3D11_BeginUAVOverlap(m_ImmediateContext);
+-        if (status != NVAPI_OK)
+-            NRI_REPORT_WARNING(this, "NvAPI_D3D11_BeginUAVOverlap() failed!");
+-#endif
+-    } else if (HasAmdExt()) {
+-#if NRI_ENABLE_AMDAGS
+-        AGSReturnCode res = m_AmdExt.BeginUAVOverlap(m_AmdExt.context, m_ImmediateContext);
+-        if (res != AGS_SUCCESS)
+-            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_BeginUAVOverlap() failed!");
+-#endif
+-    }
++    BeginUAVOverlap();
+ 
+     // Threading
+     D3D11_FEATURE_DATA_THREADING threadingCaps = {};
+@@ -493,6 +468,38 @@ void DeviceD3D11::Destruct() {
+     Destroy(GetAllocationCallbacks(), this);
+ }
+ 
++void DeviceD3D11::BeginUAVOverlap() {
++    if (HasNvExt()) {
++#if NRI_ENABLE_NVAPI
++        NvAPI_Status status = NvAPI_D3D11_BeginUAVOverlap(m_ImmediateContext);
++        if (status != NVAPI_OK)
++            NRI_REPORT_WARNING(this, "NvAPI_D3D11_BeginUAVOverlap() failed!");
++#endif
++    } else if (HasAmdExt()) {
++#if NRI_ENABLE_AMDAGS
++        AGSReturnCode res = m_AmdExt.BeginUAVOverlap(m_AmdExt.context, m_ImmediateContext);
++        if (res != AGS_SUCCESS)
++            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_BeginUAVOverlap() failed!");
++#endif
++    }
++}
++
++void DeviceD3D11::EndUAVOverlap() {
++    if (HasNvExt()) {
++#if NRI_ENABLE_NVAPI
++        NvAPI_Status status = NvAPI_D3D11_EndUAVOverlap(m_ImmediateContext);
++        if (status != NVAPI_OK)
++            NRI_REPORT_WARNING(this, "NvAPI_D3D11_EndUAVOverlap() failed!");
++#endif
++    } else if (HasAmdExt()) {
++#if NRI_ENABLE_AMDAGS
++        AGSReturnCode res = m_AmdExt.EndUAVOverlap(m_AmdExt.context, m_ImmediateContext);
++        if (res != AGS_SUCCESS)
++            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_EndUAVOverlap() failed!");
++#endif
++    }
++}
++
+ void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
+     MultiThreadProtection multiThreadProtection(*this);
+     m_FreeSparseRanges.push_back({offset, size});
+@@ -1180,6 +1187,9 @@ void DeviceD3D11::FillDesc() {
      m_Desc.features.tessellationShader = true;
      m_Desc.features.geometryShader = true;
      m_Desc.features.lowLatency = HasNvExt();
@@ -1185,10 +1356,10 @@ index 7b7edbc7..ce18a9a6 100644
  
 diff --git a/Source/D3D11/LoaderD3D11.h b/Source/D3D11/LoaderD3D11.h
 new file mode 100644
-index 00000000..1688f0e9
+index 00000000..2a347acf
 --- /dev/null
 +++ b/Source/D3D11/LoaderD3D11.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,84 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -1197,21 +1368,77 @@ index 00000000..1688f0e9
 +
 +namespace nri {
 +
-+// There is no staging buffer: data is copied from host memory in the immediate context
++constexpr uint32_t LOADER_TILE_GRID_SIZE = 16; // "BC1" tiles are 512 texels wide, i.e. "32" is the maximum
++constexpr uint32_t LOADER_TILE_MAX_NUM = LOADER_TILE_GRID_SIZE * LOADER_TILE_GRID_SIZE;
++
++struct LoaderGatherDesc { // see "LoaderTiles.cs.hlsl"
++    uint32_t inputOffset;
++    uint32_t inputRowPitch;
++    uint32_t rowPitch;
++    uint32_t rowNum;
++};
++
++struct LoaderTileTexture {
++    ComPtr<ID3D11Texture2D> texture; // "nullptr" - can't be used, i.e. decompression on the CPU is needed
++    DXGI_FORMAT format;
++    uint32_t tileWidth;
++    uint32_t tileHeight;
++};
++
++struct LoaderTileRange { // tiles of different formats never overlap
++    ID3D11Texture2D* texture;
++    uint32_t tileOffset;
++    uint32_t tileNum;
++};
++
++struct LoaderTileCopy { // a horizontal run of tiles
++    ID3D11Resource* dst;
++    ID3D11Texture2D* src;
++    D3D11_BOX srcBox;
++    uint32_t dstSubresource;
++    uint32_t dstX;
++    uint32_t dstY;
++    uint32_t dstZ;
++};
++
++// Data, which doesn't need decompression on the GPU, is copied from host memory. Everything is executed in the immediate context, because emulated command buffers can't record native commands
 +struct LoaderD3D11 final : public LoaderImpl {
 +    inline LoaderD3D11(DeviceD3D11& device)
 +        : LoaderImpl((Device&)device, device.GetCoreInterface())
-+        , m_DeviceD3D11(device) {
++        , m_DeviceD3D11(device)
++        , m_TileTextures(device.GetStdAllocator())
++        , m_GatherDescs(device.GetStdAllocator())
++        , m_TileRanges(device.GetStdAllocator())
++        , m_TileCopies(device.GetStdAllocator()) {
 +    }
++
++    ~LoaderD3D11();
 +
 +private:
 +    void Flush() override;
++    bool IsStaged(const LoaderRequestDesc& requestDesc) override;
 +    void CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data) override;
 +    Result CreateDecompression(LoaderDecompressionPath decompressionPath) override;
 +    Result CreateStaging() override;
++    Result Record(LoaderSubmission& submission) override;
++
++    LoaderTileTexture GetTileTexture(Format format);
++    void CopyToTexture(const LoaderRequest& request);
++    void CopyTiles();
 +
 +private:
 +    DeviceD3D11& m_DeviceD3D11;
++    ComPtr<ID3D11ComputeShader> m_DecompressShader;
++    ComPtr<ID3D11ComputeShader> m_GatherShader;
++    ComPtr<ID3D11Buffer> m_ConstantBuffer;
++    ComPtr<ID3D11Buffer> m_TilePool;
++    Vector<LoaderTileTexture> m_TileTextures; // per format, all use the entire "m_TilePool"
++    Vector<LoaderGatherDesc> m_GatherDescs;   // per tile
++    Vector<LoaderTileRange> m_TileRanges;
++    Vector<LoaderTileCopy> m_TileCopies;
++    std::array<Descriptor*, 2> m_TileDescriptors = {};
++    Buffer* m_GatherDescBuffer = nullptr;
++    Buffer* m_TileBuffer = nullptr;
 +};
 +
 +} // namespace nri
@@ -1219,22 +1446,133 @@ index 00000000..1688f0e9
 +#endif
 diff --git a/Source/D3D11/LoaderD3D11.hpp b/Source/D3D11/LoaderD3D11.hpp
 new file mode 100644
-index 00000000..fd177a28
+index 00000000..06919def
 --- /dev/null
 +++ b/Source/D3D11/LoaderD3D11.hpp
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,414 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
 +
++#    include "Loader.cs.dxbc.h"
++#    include "LoaderTiles.cs.dxbc.h"
++
++static inline void GetTileRegion(const TextureD3D11& texture, const LoaderRequestDesc& requestDesc, D3D11_TILED_RESOURCE_COORDINATE& coordinate, D3D11_TILE_REGION_SIZE& regionSize) {
++    const TextureSparseDesc& textureSparseDesc = texture.GetSparseDesc();
++
++    TextureRegionDesc region = requestDesc.dst.textureRegion.region;
++    ResolveLoaderTextureRegion(GraphicsAPI::D3D11, texture.GetDesc(), region);
++
++    coordinate = {};
++    coordinate.X = region.x / textureSparseDesc.tileWidth;
++    coordinate.Y = region.y / textureSparseDesc.tileHeight;
++    coordinate.Z = region.z / textureSparseDesc.tileDepth;
++    coordinate.Subresource = texture.GetSubresourceIndex(region.layerOffset, region.mipOffset);
++
++    regionSize = {};
++    regionSize.bUseBox = TRUE;
++    regionSize.Width = (region.width + textureSparseDesc.tileWidth - 1) / textureSparseDesc.tileWidth;
++    regionSize.Height = (UINT16)((region.height + textureSparseDesc.tileHeight - 1) / textureSparseDesc.tileHeight);
++    regionSize.Depth = (UINT16)((region.depth + textureSparseDesc.tileDepth - 1) / textureSparseDesc.tileDepth);
++    regionSize.NumTiles = regionSize.Width * regionSize.Height * regionSize.Depth;
++}
++
++static inline D3D11_BOX GetBufferBox(uint64_t offset, uint64_t size) {
++    D3D11_BOX box = {};
++    box.left = (UINT)offset;
++    box.right = (UINT)(offset + size);
++    box.bottom = 1;
++    box.back = 1;
++
++    return box;
++}
++
++LoaderD3D11::~LoaderD3D11() {
++    for (Descriptor* descriptor : m_TileDescriptors)
++        m_iCore.DestroyDescriptor(descriptor);
++
++    m_iCore.DestroyBuffer(m_GatherDescBuffer);
++    m_iCore.DestroyBuffer(m_TileBuffer);
++}
++
++// The staging buffer is needed only for decompression on the GPU
 +Result LoaderD3D11::CreateStaging() {
-+    m_HostMemory.resize(m_Desc.stagingBufferSize);
++    return Result::SUCCESS;
++}
++
++Result LoaderD3D11::CreateDecompression(LoaderDecompressionPath decompressionPath) {
++    if (decompressionPath != LoaderDecompressionPath::GPU_SHADER || !m_DeviceD3D11.GetDesc().tiers.sparseResources)
++        return Result::UNSUPPORTED;
++
++    { // Buffers. The staging buffer must be "DYNAMIC", because mapping of "STAGING" buffers waits for the GPU. It needs a binding, "NO_OVERWRITE" is always supported only for this one
++        Result result = CreateBuffer(MemoryLocation::HOST_UPLOAD, GetStagingBufferSize(), BufferUsageBits::VERTEX, m_StagingBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++
++        result = CreateDecompressionBuffers();
++        if (result != Result::SUCCESS)
++            return result;
++
++        result = CreateBuffer(MemoryLocation::DEVICE, LOADER_TILE_MAX_NUM * sizeof(LoaderGatherDesc), BufferUsageBits::SHADER_RESOURCE_STORAGE, m_GatherDescBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++
++        result = CreateBuffer(MemoryLocation::DEVICE, LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_TileBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++
++        std::array<Buffer*, 2> buffers = {m_GatherDescBuffer, m_TileBuffer};
++        for (size_t i = 0; i < buffers.size(); i++) {
++            BufferViewDesc bufferViewDesc = {};
++            bufferViewDesc.buffer = buffers[i];
++            bufferViewDesc.type = BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
++            bufferViewDesc.size = WHOLE_SIZE;
++
++            result = m_iCore.CreateBufferView(bufferViewDesc, m_TileDescriptors[i]);
++            if (result != Result::SUCCESS)
++                return result;
++        }
++    }
++
++    { // Native objects
++        ID3D11DeviceBest* device = m_DeviceD3D11.GetNativeObject();
++
++        HRESULT hr = device->CreateComputeShader(g_Loader_cs_dxbc, sizeof(g_Loader_cs_dxbc), nullptr, &m_DecompressShader);
++        NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateComputeShader");
++
++        hr = device->CreateComputeShader(g_LoaderTiles_cs_dxbc, sizeof(g_LoaderTiles_cs_dxbc), nullptr, &m_GatherShader);
++        NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateComputeShader");
++
++        D3D11_BUFFER_DESC constantBufferDesc = {};
++        constantBufferDesc.ByteWidth = Align((uint32_t)sizeof(LoaderConstants), 16);
++        constantBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
++
++        hr = device->CreateBuffer(&constantBufferDesc, nullptr, &m_ConstantBuffer);
++        NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
++
++        D3D11_BUFFER_DESC tilePoolDesc = {};
++        tilePoolDesc.ByteWidth = LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE;
++        tilePoolDesc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
++
++        hr = device->CreateBuffer(&tilePoolDesc, nullptr, &m_TilePool);
++        NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
++    }
++
++    m_GatherDescs.reserve(LOADER_TILE_MAX_NUM);
 +
 +    return Result::SUCCESS;
 +}
 +
-+Result LoaderD3D11::CreateDecompression(LoaderDecompressionPath) {
-+    return Result::UNSUPPORTED;
++bool LoaderD3D11::IsStaged(const LoaderRequestDesc& requestDesc) {
++    if (m_DecompressionPath != LoaderDecompressionPath::GPU_SHADER || requestDesc.compression == LoaderCompression::NONE)
++        return false;
++
++    if (requestDesc.dstType == LoaderDestination::BUFFER || requestDesc.dstType == LoaderDestination::SPARSE_TEXTURE_TILES)
++        return true;
++
++    const TextureD3D11& texture = (TextureD3D11&)(requestDesc.dstType == LoaderDestination::TEXTURE_MIPS ? *requestDesc.dst.textureMips.texture : *requestDesc.dst.textureRegion.texture);
++
++    return GetTileTexture(texture.GetDesc().format).texture != nullptr;
 +}
 +
 +void LoaderD3D11::Flush() {
@@ -1251,11 +1589,7 @@ index 00000000..fd177a28
 +    if (requestDesc.dstType == LoaderDestination::BUFFER) {
 +        const LoaderBufferDesc& bufferDesc = requestDesc.dst.buffer;
 +
-+        D3D11_BOX box = {};
-+        box.left = (UINT)bufferDesc.offset;
-+        box.right = box.left + bufferDesc.size;
-+        box.bottom = 1;
-+        box.back = 1;
++        D3D11_BOX box = GetBufferBox(bufferDesc.offset, bufferDesc.size);
 +
 +        context->UpdateSubresource1(*(BufferD3D11*)bufferDesc.buffer, 0, &box, data, 0, 0, 0);
 +
@@ -1266,23 +1600,9 @@ index 00000000..fd177a28
 +    const TextureDesc& textureDesc = texture.GetDesc();
 +
 +    if (requestDesc.dstType == LoaderDestination::SPARSE_TEXTURE_TILES) {
-+        const TextureSparseDesc& textureSparseDesc = texture.GetSparseDesc();
-+
-+        TextureRegionDesc region = requestDesc.dst.textureRegion.region;
-+        ResolveLoaderTextureRegion(GraphicsAPI::D3D11, textureDesc, region);
-+
-+        D3D11_TILED_RESOURCE_COORDINATE coordinate = {};
-+        coordinate.X = region.x / textureSparseDesc.tileWidth;
-+        coordinate.Y = region.y / textureSparseDesc.tileHeight;
-+        coordinate.Z = region.z / textureSparseDesc.tileDepth;
-+        coordinate.Subresource = texture.GetSubresourceIndex(region.layerOffset, region.mipOffset);
-+
-+        D3D11_TILE_REGION_SIZE regionSize = {};
-+        regionSize.bUseBox = TRUE;
-+        regionSize.Width = (region.width + textureSparseDesc.tileWidth - 1) / textureSparseDesc.tileWidth;
-+        regionSize.Height = (UINT16)((region.height + textureSparseDesc.tileHeight - 1) / textureSparseDesc.tileHeight);
-+        regionSize.Depth = (UINT16)((region.depth + textureSparseDesc.tileDepth - 1) / textureSparseDesc.tileDepth);
-+        regionSize.NumTiles = regionSize.Width * regionSize.Height * regionSize.Depth;
++        D3D11_TILED_RESOURCE_COORDINATE coordinate;
++        D3D11_TILE_REGION_SIZE regionSize;
++        GetTileRegion(texture, requestDesc, coordinate, regionSize);
 +
 +        context->UpdateTiles(texture, &coordinate, &regionSize, data, 0);
 +
@@ -1307,12 +1627,248 @@ index 00000000..fd177a28
 +    });
 +}
 +
++// Buffer to texture copies don't exist in D3D11, except "CopyTiles": data is copied to tiled textures, which can be used as a source for any texture of the same format
++LoaderTileTexture LoaderD3D11::GetTileTexture(Format format) {
++    LoaderTileTexture tileTexture = {};
++    tileTexture.format = GetDxgiFormat(format).typeless;
++
++    for (const LoaderTileTexture& other : m_TileTextures) {
++        if (other.format == tileTexture.format)
++            return other;
++    }
++
++    // Standard tile shapes: from 256 x 256 blocks (1 byte) to 64 x 64 blocks (16 bytes)
++    const FormatProps& formatProps = GetFormatProps(format);
++    uint32_t blockNumLog2 = 0;
++    while ((formatProps.stride << (blockNumLog2 + 1)) <= LOADER_TILE_SIZE)
++        blockNumLog2++;
++
++    tileTexture.tileWidth = formatProps.blockWidth << ((blockNumLog2 + 1) / 2);
++    tileTexture.tileHeight = formatProps.blockHeight << (blockNumLog2 / 2);
++
++    HRESULT hr = E_NOTIMPL;
++    if (m_DeviceD3D11.GetFormatSupport(format) & FormatSupportBits::SPARSE) {
++        D3D11_TEXTURE2D_DESC textureDesc = {};
++        textureDesc.Width = tileTexture.tileWidth * LOADER_TILE_GRID_SIZE;
++        textureDesc.Height = tileTexture.tileHeight * LOADER_TILE_GRID_SIZE;
++        textureDesc.MipLevels = 1;
++        textureDesc.ArraySize = 1;
++        textureDesc.Format = tileTexture.format;
++        textureDesc.SampleDesc.Count = 1;
++        textureDesc.MiscFlags = D3D11_RESOURCE_MISC_TILED;
++
++        hr = m_DeviceD3D11.GetNativeObject()->CreateTexture2D(&textureDesc, nullptr, &tileTexture.texture);
++    }
++
++    if (SUCCEEDED(hr)) {
++        MultiThreadProtection multiThreadProtection(m_DeviceD3D11);
++
++        D3D11_TILED_RESOURCE_COORDINATE coordinate = {};
++        D3D11_TILE_REGION_SIZE regionSize = {};
++        regionSize.NumTiles = LOADER_TILE_MAX_NUM;
++        UINT rangeFlags = 0;
++        UINT rangeOffset = 0;
++        UINT rangeTileNum = LOADER_TILE_MAX_NUM;
++
++        hr = m_DeviceD3D11.GetImmediateContext()->UpdateTileMappings(tileTexture.texture, 1, &coordinate, &regionSize, m_TilePool, 1, &rangeFlags, &rangeOffset, &rangeTileNum, 0);
++    }
++
++    if (FAILED(hr)) {
++        tileTexture.texture = nullptr;
++        NRI_REPORT_WARNING(&m_DeviceD3D11, "Decompression on the GPU can't be used for '%s' textures, result = 0x%08X. Falling back to the CPU", formatProps.name, hr);
++    }
++
++    m_TileTextures.push_back(tileTexture);
++
++    return tileTexture;
++}
++
++void LoaderD3D11::CopyToTexture(const LoaderRequest& request) {
++    const LoaderRequestDesc& requestDesc = request.desc;
++    const TextureD3D11& texture = (TextureD3D11&)(requestDesc.dstType == LoaderDestination::TEXTURE_MIPS ? *requestDesc.dst.textureMips.texture : *requestDesc.dst.textureRegion.texture);
++    const TextureDesc& textureDesc = texture.GetDesc();
++    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
++
++    if (requestDesc.dstType == LoaderDestination::SPARSE_TEXTURE_TILES) {
++        D3D11_TILED_RESOURCE_COORDINATE coordinate;
++        D3D11_TILE_REGION_SIZE regionSize;
++        GetTileRegion(texture, requestDesc, coordinate, regionSize);
++
++        m_DeviceD3D11.GetImmediateContext()->CopyTiles(texture, &coordinate, &regionSize, *(BufferD3D11*)m_OutputBuffer, request.outputOffset, D3D11_TILE_COPY_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
++
++        return;
++    }
++
++    const LoaderTileTexture tileTexture = GetTileTexture(textureDesc.format);
++    uint32_t tileWidth = tileTexture.tileWidth;
++    uint32_t tileHeight = tileTexture.tileHeight;
++
++    ForEachLoaderTextureCopy(GraphicsAPI::D3D11, textureDesc, {}, requestDesc, [&](const LoaderTextureCopy& copy) {
++        const TextureRegionDesc& region = copy.region;
++        uint32_t subresource = texture.GetSubresourceIndex(region.layerOffset, region.mipOffset);
++
++        for (uint32_t z = 0; z < region.depth; z++) {
++            for (uint32_t y = 0; y < region.height; y += tileHeight) {
++                uint64_t rowOffset = request.outputOffset + copy.dataLayout.offset + uint64_t(z) * copy.dataLayout.slicePitch + uint64_t(y / formatProps.blockHeight) * copy.dataLayout.rowPitch;
++                uint32_t height = std::min<uint32_t>(tileHeight, region.height - y);
++
++                for (uint32_t x = 0; x < region.width;) {
++                    if (m_GatherDescs.size() == LOADER_TILE_MAX_NUM)
++                        CopyTiles();
++
++                    uint32_t tileIndex = (uint32_t)m_GatherDescs.size();
++                    uint32_t tileX = tileIndex % LOADER_TILE_GRID_SIZE;
++                    uint32_t tileY = tileIndex / LOADER_TILE_GRID_SIZE;
++                    uint32_t tileNum = std::min((region.width - x + tileWidth - 1) / tileWidth, LOADER_TILE_GRID_SIZE - tileX);
++                    uint32_t width = std::min(tileNum * tileWidth, region.width - x);
++
++                    if (m_TileRanges.empty() || m_TileRanges.back().texture != tileTexture.texture)
++                        m_TileRanges.push_back({tileTexture.texture, tileIndex, 0});
++
++                    m_TileRanges.back().tileNum += tileNum;
++
++                    LoaderTileCopy& tileCopy = m_TileCopies.emplace_back();
++                    tileCopy = {};
++                    tileCopy.dst = texture;
++                    tileCopy.src = tileTexture.texture;
++                    tileCopy.srcBox.left = tileX * tileWidth;
++                    tileCopy.srcBox.top = tileY * tileHeight;
++                    tileCopy.srcBox.right = tileCopy.srcBox.left + width;
++                    tileCopy.srcBox.bottom = tileCopy.srcBox.top + height;
++                    tileCopy.srcBox.back = 1;
++                    tileCopy.dstSubresource = subresource;
++                    tileCopy.dstX = region.x + x;
++                    tileCopy.dstY = region.y + y;
++                    tileCopy.dstZ = region.z + z;
++
++                    for (uint32_t i = 0; i < tileNum; i++) {
++                        LoaderGatherDesc& gatherDesc = m_GatherDescs.emplace_back();
++                        gatherDesc.inputOffset = (uint32_t)rowOffset + x / formatProps.blockWidth * formatProps.stride;
++                        gatherDesc.inputRowPitch = copy.dataLayout.rowPitch;
++                        gatherDesc.rowPitch = tileWidth / formatProps.blockWidth * formatProps.stride;
++                        gatherDesc.rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
++
++                        x += tileWidth;
++                    }
++                }
++            }
++        }
++    });
++}
++
++void LoaderD3D11::CopyTiles() {
++    if (m_GatherDescs.empty())
++        return;
++
++    ID3D11DeviceContextBest* context = m_DeviceD3D11.GetImmediateContext();
++    ID3D11Buffer* tileBuffer = *(BufferD3D11*)m_TileBuffer;
++
++    D3D11_BOX gatherDescBox = GetBufferBox(0, m_GatherDescs.size() * sizeof(LoaderGatherDesc));
++    context->UpdateSubresource1(*(BufferD3D11*)m_GatherDescBuffer, 0, &gatherDescBox, m_GatherDescs.data(), 0, 0, 0);
++
++    std::array<ID3D11UnorderedAccessView*, 3> storages = {*(DescriptorD3D11*)m_TileDescriptors[0], *(DescriptorD3D11*)m_Descriptors[1], *(DescriptorD3D11*)m_TileDescriptors[1]};
++    context->CSSetShader(m_GatherShader, nullptr, 0);
++    context->CSSetUnorderedAccessViews(0, (UINT)storages.size(), storages.data(), nullptr);
++    context->Dispatch((UINT)m_GatherDescs.size(), 1, 1);
++
++    storages = {};
++    context->CSSetUnorderedAccessViews(0, (UINT)storages.size(), storages.data(), nullptr);
++
++    // The same memory could be used by a texture with a different format
++    context->TiledResourceBarrier(nullptr, nullptr);
++
++    for (const LoaderTileRange& tileRange : m_TileRanges) {
++        D3D11_TILED_RESOURCE_COORDINATE coordinate = {};
++        coordinate.X = tileRange.tileOffset % LOADER_TILE_GRID_SIZE;
++        coordinate.Y = tileRange.tileOffset / LOADER_TILE_GRID_SIZE;
++
++        D3D11_TILE_REGION_SIZE regionSize = {};
++        regionSize.NumTiles = tileRange.tileNum;
++
++        context->CopyTiles(tileRange.texture, &coordinate, &regionSize, tileBuffer, uint64_t(tileRange.tileOffset) * LOADER_TILE_SIZE, D3D11_TILE_COPY_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
++    }
++
++    // Slices of 1D and 3D textures are copied from a 2D texture too
++    for (const LoaderTileCopy& tileCopy : m_TileCopies)
++        context->CopySubresourceRegion(tileCopy.dst, tileCopy.dstSubresource, tileCopy.dstX, tileCopy.dstY, tileCopy.dstZ, tileCopy.src, 0, &tileCopy.srcBox);
++
++    m_GatherDescs.clear();
++    m_TileRanges.clear();
++    m_TileCopies.clear();
++}
++
++Result LoaderD3D11::Record(LoaderSubmission& submission) {
++    MultiThreadProtection multiThreadProtection(m_DeviceD3D11);
++    ID3D11DeviceContextBest* context = m_DeviceD3D11.GetImmediateContext();
++    ID3D11Buffer* outputBuffer = *(BufferD3D11*)m_OutputBuffer;
++
++    LoaderConstants constants = {};
++    Result result = StageTileDescs(constants);
++    if (result != Result::SUCCESS)
++        return result;
++
++    // Clears and dispatches below depend on each other
++    m_DeviceD3D11.EndUAVOverlap();
++
++    { // Decompress
++        auto copyInput = [&](uint64_t offset, uint64_t size) {
++            D3D11_BOX box = GetBufferBox(offset, size);
++            context->CopySubresourceRegion(*(BufferD3D11*)m_InputBuffer, 0, box.left, 0, 0, *(BufferD3D11*)m_StagingBuffer, 0, &box);
++        };
++        ForEachInputRange(copyInput);
++        copyInput(constants.tileDescOffset, constants.tileNum * sizeof(LoaderTileDesc));
++
++        std::array<uint8_t, 16> constantData = {};
++        static_assert(sizeof(constants) <= sizeof(constantData), "Unexpected size");
++        memcpy(constantData.data(), &constants, sizeof(constants));
++        context->UpdateSubresource(m_ConstantBuffer, 0, nullptr, constantData.data(), 0, 0);
++
++        std::array<UINT, 4> zeros = {};
++        context->ClearUnorderedAccessViewUint(*(DescriptorD3D11*)m_Descriptors[2], zeros.data());
++
++        ID3D11Buffer* constantBuffer = m_ConstantBuffer;
++        std::array<ID3D11UnorderedAccessView*, 3> storages = {*(DescriptorD3D11*)m_Descriptors[0], *(DescriptorD3D11*)m_Descriptors[1], *(DescriptorD3D11*)m_Descriptors[2]};
++        context->CSSetShader(m_DecompressShader, nullptr, 0);
++        context->CSSetConstantBuffers(0, 1, &constantBuffer);
++        context->CSSetUnorderedAccessViews(0, (UINT)storages.size(), storages.data(), nullptr);
++
++        // Groups take tiles until nothing is left
++        context->Dispatch(std::min(constants.tileNum, LOADER_DISPATCH_MAX_NUM), 1, 1);
++
++        storages = {};
++        context->CSSetUnorderedAccessViews(0, (UINT)storages.size(), storages.data(), nullptr);
++
++        context->CopyResource(*(BufferD3D11*)submission.statusReadbackBuffer, *(BufferD3D11*)m_StatusBuffer);
++    }
++
++    // Copy
++    ForEachRecordedRequest([&](const LoaderRequest& request) {
++        if (request.desc.dstType == LoaderDestination::BUFFER) {
++            const LoaderBufferDesc& bufferDesc = request.desc.dst.buffer;
++            D3D11_BOX box = GetBufferBox(request.outputOffset, bufferDesc.size);
++
++            context->CopySubresourceRegion(*(BufferD3D11*)bufferDesc.buffer, 0, (UINT)bufferDesc.offset, 0, 0, outputBuffer, 0, &box);
++        } else
++            CopyToTexture(request);
++    });
++
++    CopyTiles();
++
++    ID3D11Buffer* constantBuffer = nullptr;
++    context->CSSetConstantBuffers(0, 1, &constantBuffer);
++    context->CSSetShader(nullptr, nullptr, 0);
++
++    m_DeviceD3D11.BeginUAVOverlap();
++
++    return Result::SUCCESS;
++}
++
 +#endif
 diff --git a/Source/D3D12/DeviceD3D12.h b/Source/D3D12/DeviceD3D12.h
-index 03518783..86677dc9 100644
+index 03518783..7e87d9d9 100644
 --- a/Source/D3D12/DeviceD3D12.h
 +++ b/Source/D3D12/DeviceD3D12.h
-@@ -49,6 +49,12 @@ struct DeviceD3D12 final : public DeviceBase {
+@@ -49,6 +49,14 @@ struct DeviceD3D12 final : public DeviceBase {
          return m_Pix;
      }
  
@@ -1320,12 +1876,14 @@ index 03518783..86677dc9 100644
 +    inline IDStorageFactory1* GetDirectStorageFactory() const {
 +        return m_DirectStorage.factory;
 +    }
++
++    Result DisableFalseDirectStorageErrors();
 +#endif
 +
      inline uint8_t GetTightAlignmentTier() const {
          return m_TightAlignmentTier;
      }
-@@ -144,6 +150,9 @@ struct DeviceD3D12 final : public DeviceBase {
+@@ -144,6 +152,9 @@ struct DeviceD3D12 final : public DeviceBase {
  #if NRI_ENABLE_IMGUI_EXTENSION
      Result FillFunctionTable(ImguiInterface& table) const override;
  #endif
@@ -1335,7 +1893,7 @@ index 03518783..86677dc9 100644
  
      // NRI
  
-@@ -169,6 +178,7 @@ private:
+@@ -169,6 +180,7 @@ private:
      void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
      void InitializeAmdExt(AGSContext* agsContext, bool isImported);
      void InitializePixExt();
@@ -1343,7 +1901,7 @@ index 03518783..86677dc9 100644
      Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
      HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
      HRESULT CreateVma();
-@@ -180,6 +190,10 @@ private:
+@@ -180,6 +192,10 @@ private:
      // Extension wrappers must be last among derived members to be destroyed
      PixExt m_Pix = {};
  
@@ -1355,7 +1913,7 @@ index 03518783..86677dc9 100644
      NvExt m_NvExt = {};
  #endif
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index f81436b9..47891234 100644
+index f81436b9..a02383a7 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
 @@ -519,6 +519,10 @@ DeviceD3D12::~DeviceD3D12() {
@@ -1363,7 +1921,7 @@ index f81436b9..47891234 100644
  #endif
  
 +#if NRI_ENABLE_LOADER_EXTENSION
-+    m_DirectStorage.factory = nullptr; // holds a reference to the device, which must be destroyed before unloading extensions
++    m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
 +#endif
 +
      for (TransferContextD3D12* context : m_TransferContexts)
@@ -1387,7 +1945,7 @@ index f81436b9..47891234 100644
      m_Desc.features.componentSwizzle = true;
      m_Desc.features.filterOpMinMax = levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_11_1 ? true : false;
      m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
-@@ -2365,6 +2373,24 @@ void DeviceD3D12::InitializePixExt() {
+@@ -2365,6 +2373,47 @@ void DeviceD3D12::InitializePixExt() {
      m_Pix.library = pixLibrary;
  }
  
@@ -1408,6 +1966,29 @@ index f81436b9..47891234 100644
 +        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' failed, result = 0x%08X", hr);
 +#endif
 +}
++
++#if NRI_ENABLE_LOADER_EXTENSION
++Result DeviceD3D12::DisableFalseDirectStorageErrors() {
++    ExclusiveScope lock(m_DirectStorage.lock);
++
++    ComPtr<ID3D12InfoQueue> infoQueue;
++    if (m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
++        return Result::SUCCESS;
++
++    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions
++    D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
++
++    D3D12_INFO_QUEUE_FILTER filter = {};
++    filter.DenyList.pIDList = &disableMessageID;
++    filter.DenyList.NumIDs = 1;
++    HRESULT hr = infoQueue->AddStorageFilterEntries(&filter);
++    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
++
++    m_DirectStorage.areFalseErrorsDisabled = true;
++
++    return Result::SUCCESS;
++}
++#endif
 +
  Result DeviceD3D12::AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context) {
      ExclusiveScope lock(m_TransferContextLock);
@@ -1538,10 +2119,10 @@ index d1d0e162..4137f14f 100644
  
 diff --git a/Source/D3D12/LoaderD3D12.h b/Source/D3D12/LoaderD3D12.h
 new file mode 100644
-index 00000000..bef17e88
+index 00000000..acbd85eb
 --- /dev/null
 +++ b/Source/D3D12/LoaderD3D12.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,95 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -1630,7 +2211,6 @@ index 00000000..bef17e88
 +    uint64_t m_BatchNum = 0;
 +    uint64_t m_SubmittedRequestNum = 0;
 +    uint64_t m_CompletedRequestNum = 0;
-+    uint32_t m_QueueCapacity = 0;
 +    LoaderSource m_Source = LoaderSource::FILE;
 +    LoaderDecompressionPath m_DecompressionPath = LoaderDecompressionPath::CPU;
 +};
@@ -1640,10 +2220,10 @@ index 00000000..bef17e88
 +#endif
 diff --git a/Source/D3D12/LoaderD3D12.hpp b/Source/D3D12/LoaderD3D12.hpp
 new file mode 100644
-index 00000000..d57ac0ed
+index 00000000..efad2ae1
 --- /dev/null
 +++ b/Source/D3D12/LoaderD3D12.hpp
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,403 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -1664,6 +2244,64 @@ index 00000000..d57ac0ed
 +    }
 +}
 +
++// DirectStorage releases its decompression resources if there are no more queues, but doesn't wait for their initialization on the GPU. A decompression request can be completed only after it.
++// Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader"
++static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
++    if (FAILED(device->GetDeviceRemovedReason()))
++        return;
++
++    constexpr uint32_t SIZE = 4;
++    constexpr std::array<uint32_t, 39> data = {0x0001FB04, 0x11, 36 * 4, 0x21}; // compressed zeros
++
++    D3D12_HEAP_PROPERTIES heapProps = {};
++    heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
++
++    D3D12_RESOURCE_DESC bufferDesc = {};
++    bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++    bufferDesc.Width = SIZE;
++    bufferDesc.Height = 1;
++    bufferDesc.DepthOrArraySize = 1;
++    bufferDesc.MipLevels = 1;
++    bufferDesc.SampleDesc.Count = 1;
++    bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++
++    ComPtr<ID3D12Resource> buffer;
++    HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buffer));
++    NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "ID3D12Device::CreateCommittedResource");
++
++    ComPtr<ID3D12Fence> fence;
++    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
++    NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "ID3D12Device::CreateFence");
++
++    DSTORAGE_QUEUE_DESC queueDesc = {};
++    queueDesc.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
++    queueDesc.Capacity = DSTORAGE_MIN_QUEUE_CAPACITY;
++    queueDesc.Priority = DSTORAGE_PRIORITY_NORMAL;
++    queueDesc.Device = device.GetNativeObject();
++
++    ComPtr<IDStorageQueue> queue;
++    hr = device.GetDirectStorageFactory()->CreateQueue(&queueDesc, IID_PPV_ARGS(&queue));
++    NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "IDStorageFactory::CreateQueue");
++
++    DSTORAGE_REQUEST request = {};
++    request.Options.CompressionFormat = DSTORAGE_COMPRESSION_FORMAT_GDEFLATE;
++    request.Options.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
++    request.Options.DestinationType = DSTORAGE_REQUEST_DESTINATION_BUFFER;
++    request.Source.Memory.Source = data.data();
++    request.Source.Memory.Size = sizeof(data);
++    request.Destination.Buffer.Resource = buffer;
++    request.Destination.Buffer.Size = SIZE;
++    request.UncompressedSize = SIZE;
++
++    queue->EnqueueRequest(&request);
++    queue->EnqueueSignal(fence, 1);
++    queue->Submit();
++
++    fence->SetEventOnCompletion(1, nullptr); // "nullptr" means waiting
++
++    queue->Close();
++}
++
 +Result LoaderFileD3D12::Create(const char* path) {
 +    size_t length = strlen(path) + 1;
 +    Scratch<wchar_t> pathW = NRI_ALLOCATE_SCRATCH(m_Device, wchar_t, length);
@@ -1682,8 +2320,14 @@ index 00000000..d57ac0ed
 +}
 +
 +LoaderD3D12::~LoaderD3D12() {
-+    if (m_Queue)
++    if (m_Queue) {
++        std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
++
++        if (--DirectStorageExt::loaderNum == 0)
++            WaitForDecompressionInitialization(m_Device);
++
 +        m_Queue->Close();
++    }
 +}
 +
 +Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
@@ -1693,59 +2337,55 @@ index 00000000..d57ac0ed
 +    m_Requests.resize(loaderDesc.queuedRequestMaxNum);
 +    m_Batches.resize(loaderDesc.queuedRequestMaxNum);
 +
-+    // Each request needs a status, leave some space for signals
-+    m_QueueCapacity = std::clamp<uint32_t>(loaderDesc.queuedRequestMaxNum * 2 + DSTORAGE_MIN_QUEUE_CAPACITY, DSTORAGE_MIN_QUEUE_CAPACITY, DSTORAGE_MAX_QUEUE_CAPACITY);
++    // Any batch must fit, otherwise enqueuing waits for free entries: each request needs a status, the rest is for signals
++    static_assert(2 * LOADER_REQUEST_MAX_NUM + DSTORAGE_MIN_QUEUE_CAPACITY <= DSTORAGE_MAX_QUEUE_CAPACITY && LOADER_SIGNAL_FENCE_MAX_NUM < DSTORAGE_MIN_QUEUE_CAPACITY, "Unexpected limits");
 +
 +    DSTORAGE_QUEUE_DESC queueDesc = {};
 +    queueDesc.SourceType = loaderDesc.source == LoaderSource::FILE ? DSTORAGE_REQUEST_SOURCE_FILE : DSTORAGE_REQUEST_SOURCE_MEMORY;
-+    queueDesc.Capacity = (UINT16)m_QueueCapacity;
++    queueDesc.Capacity = (UINT16)(loaderDesc.queuedRequestMaxNum * 2 + DSTORAGE_MIN_QUEUE_CAPACITY);
 +    queueDesc.Priority = GetLoaderPriority(loaderDesc.priority);
 +    queueDesc.Device = m_Device.GetNativeObject();
 +
 +    { // The size of the staging buffer is process-wide, can't be queried and can't be changed if there are queues
-+        static std::mutex s_Mutex;
-+        static uint32_t s_StagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
-+
-+        std::lock_guard<std::mutex> lock(s_Mutex);
++        std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
 +
 +        uint32_t desiredSize = loaderDesc.stagingBufferSize ? loaderDesc.stagingBufferSize : LOADER_STAGING_BUFFER_SIZE;
 +        uint32_t stagingBufferSize = Align(std::min(desiredSize, LOADER_STAGING_BUFFER_MAX_SIZE), LOADER_TILE_SIZE);
 +        if (stagingBufferSize < desiredSize)
 +            NRI_REPORT_WARNING(&m_Device, "'stagingBufferSize' is too large, reduced to %u bytes", stagingBufferSize);
 +
-+        HRESULT hr = factory->SetStagingBufferSize(stagingBufferSize);
-+        if (SUCCEEDED(hr))
-+            s_StagingBufferSize = stagingBufferSize;
-+        else if (s_StagingBufferSize != stagingBufferSize)
-+            NRI_REPORT_WARNING(&m_Device, "'stagingBufferSize' can't be changed, because DirectStorage is already in use. Using %u bytes", s_StagingBufferSize);
++        // Setting the same size again makes DirectStorage 1.4 return zeros instead of file data without an error
++        if (stagingBufferSize != DirectStorageExt::stagingBufferSize) {
++            HRESULT hr = factory->SetStagingBufferSize(stagingBufferSize);
++            if (SUCCEEDED(hr))
++                DirectStorageExt::stagingBufferSize = stagingBufferSize;
++            else {
++                stagingBufferSize = DirectStorageExt::stagingBufferSize;
++                NRI_REPORT_WARNING(&m_Device, "'stagingBufferSize' can't be changed, because DirectStorage is already in use. Using %u bytes", stagingBufferSize);
++            }
++        }
 +
-+        hr = factory->CreateQueue(&queueDesc, IID_PPV_ARGS(&m_Queue));
++        HRESULT hr = factory->CreateQueue(&queueDesc, IID_PPV_ARGS(&m_Queue));
 +        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::CreateQueue");
 +
-+        m_Props.stagingBufferSize = s_StagingBufferSize;
++        DirectStorageExt::loaderNum++;
++
++        m_Props.stagingBufferSize = stagingBufferSize;
 +        m_Props.queuedRequestMaxNum = loaderDesc.queuedRequestMaxNum;
 +    }
 +
 +    HRESULT hr = factory->CreateStatusArray(loaderDesc.queuedRequestMaxNum, nullptr, IID_PPV_ARGS(&m_StatusArray));
 +    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::CreateStatusArray");
 +
-+    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions
-+    ComPtr<ID3D12InfoQueue> infoQueue;
-+    if (SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue)))) {
-+        D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
-+
-+        D3D12_INFO_QUEUE_FILTER filter = {};
-+        filter.DenyList.pIDList = &disableMessageID;
-+        filter.DenyList.NumIDs = 1;
-+        hr = infoQueue->AddStorageFilterEntries(&filter);
-+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
-+    }
++    Result result = m_Device.DisableFalseDirectStorageErrors();
++    if (result != Result::SUCCESS)
++        return result;
 +
 +    if (loaderDesc.decompression == LoaderDecompression::CPU) {
 +        hr = factory->QueryInterface(IID_PPV_ARGS(&m_CustomDecompressionQueue));
 +        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::QueryInterface(IDStorageCustomDecompressionQueue1)");
 +
-+        Result result = m_Decoder.Create();
++        result = m_Decoder.Create();
 +        if (result != Result::SUCCESS)
 +            return result;
 +    } else {
@@ -1900,8 +2540,7 @@ index 00000000..d57ac0ed
 +    DSTORAGE_QUEUE_INFO queueInfo = {};
 +    m_Queue->Query(&queueInfo);
 +
-+    uint32_t entryNum = loaderBatchDesc.requestNum * 2 + loaderBatchDesc.signalFenceNum;
-+    if (queueInfo.EmptySlotCount < std::min(entryNum, m_QueueCapacity - 1))
++    if (queueInfo.EmptySlotCount < loaderBatchDesc.requestNum * 2 + loaderBatchDesc.signalFenceNum)
 +        return Result::NOT_READY;
 +
 +    // Every batch has at least 1 request, i.e. the state can't belong to a pending batch
@@ -1989,7 +2628,7 @@ index 00000000..d57ac0ed
 +
 +#endif
 diff --git a/Source/D3D12/SharedD3D12.h b/Source/D3D12/SharedD3D12.h
-index ba5f761e..a2377d9b 100644
+index ba5f761e..51f3587e 100644
 --- a/Source/D3D12/SharedD3D12.h
 +++ b/Source/D3D12/SharedD3D12.h
 @@ -8,6 +8,10 @@
@@ -2003,7 +2642,7 @@ index ba5f761e..a2377d9b 100644
  #include <mutex>
  
  // Non-Agility diagnostics accept an opaque factory pointer
-@@ -284,4 +288,22 @@ struct PixExt {
+@@ -284,4 +288,43 @@ struct PixExt {
      nri::Library* library;
  };
  
@@ -2013,14 +2652,35 @@ index ba5f761e..a2377d9b 100644
 +
 +struct DirectStorageExt {
 +    inline ~DirectStorageExt() {
-+        factory = nullptr;
++        ReleaseFactory();
 +
 +        if (library)
 +            UnloadSharedLibrary(*library);
 +    }
 +
++    inline void ReleaseFactory() {
++        if (!factory)
++            return;
++
++        std::lock_guard<std::mutex> guard(processMutex);
++
++        factory->AddRef();
++        IDStorageFactory1* lastReference = factory;
++        factory = nullptr;
++
++        if (!lastReference->Release())
++            stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
++    }
++
++    // Process-wide, because the factory is
++    inline static std::mutex processMutex;
++    inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried
++    inline static uint32_t loaderNum = 0;
++
 +    ComPtr<IDStorageFactory1> factory; // process-wide
 +    nri::Library* library = nullptr;
++    Lock lock;
++    bool areFalseErrorsDisabled = false; // lock
 +};
 +
 +#endif
@@ -2526,10 +3186,10 @@ index 00000000..b2d41aca
 +}
 diff --git a/Source/Shared/LoaderInterface.h b/Source/Shared/LoaderInterface.h
 new file mode 100644
-index 00000000..83b019eb
+index 00000000..845cea8d
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.h
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,456 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -2546,13 +3206,17 @@ index 00000000..83b019eb
 +
 +namespace nri {
 +
++constexpr uint32_t LOADER_REQUEST_MAX_NUM = 2048;
++constexpr uint32_t LOADER_SIGNAL_FENCE_MAX_NUM = 64;
 +constexpr uint32_t LOADER_SUBMISSION_MAX_NUM = 4;
 +constexpr uint32_t LOADER_TILE_SIZE = 65536;          // "GDEFLATE"
 +constexpr uint32_t LOADER_ROW_ALIGNMENT = 256;        // "TEXTURE_REGION" and "TEXTURE_MIPS"
 +constexpr uint32_t LOADER_PLACEMENT_ALIGNMENT = 512;  // same as above, and for all allocations from the staging buffer
 +constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;      // unbuffered reads
++constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024;     // thread groups
++constexpr uint32_t LOADER_TILE_STEP_MAX_NUM = 1 << 16; // valid tiles need less than 25K, limits the time spent on corrupted data
 +constexpr uint32_t LOADER_STAGING_BUFFER_SIZE = 32 * 1024 * 1024;
-+constexpr uint32_t LOADER_STAGING_BUFFER_MAX_SIZE = 1u << 31;
++constexpr uint32_t LOADER_STAGING_BUFFER_MAX_SIZE = 1u << 30; // Linux: a read is limited to "INT32_MAX" bytes
 +
 +static inline const char* GetLoaderDecompressionPathName(LoaderDecompressionPath decompressionPath) {
 +    constexpr std::array<const char*, (size_t)LoaderDecompressionPath::MAX_NUM> names = {"NONE", "CPU", "GPU_SHADER", "GPU_DRIVER"};
@@ -2833,6 +3497,12 @@ index 00000000..83b019eb
 +    uint64_t tail = 0;
 +};
 +
++struct LoaderConstants { // see "Loader.cs.hlsl"
++    uint32_t tileDescOffset;
++    uint32_t tileNum;
++    uint32_t tileStepMaxNum;
++};
++
 +// Everything needed for WGPU, other GAPIs override some functions
 +struct LoaderImpl : public DebugNameBase {
 +    inline Device& GetDevice() {
@@ -2861,15 +3531,55 @@ index 00000000..83b019eb
 +protected:
 +    // Overridables
 +    virtual void Flush();
-+    virtual void CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data); // used if there is no staging buffer
++    virtual bool IsStaged(const LoaderRequestDesc& requestDesc); // "false" - "CopyFromHost" is used
++    virtual void CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data);
 +    virtual void CmdCopyToTexture(CommandBuffer& commandBuffer, const LoaderRequestDesc& requestDesc, const Buffer& srcBuffer, uint64_t srcOffset);
-+    virtual void CmdDecompress(CommandBuffer& commandBuffer);
++    virtual Result CmdDecompress(CommandBuffer& commandBuffer);
 +    virtual void CmdEnd(CommandBuffer& commandBuffer);
 +    virtual Result CreateDecompression(LoaderDecompressionPath decompressionPath); // "UNSUPPORTED" is not an error
 +    virtual Result CreateStaging();
++    virtual Result Record(LoaderSubmission& submission);
 +
 +    void CmdCopyInput(CommandBuffer& commandBuffer);
 +    Result CreateBuffer(MemoryLocation memoryLocation, uint64_t size, BufferUsageBits usage, Buffer*& buffer);
++    Result CreateDecompressionBuffers();
++    Result StageTileDescs(LoaderConstants& constants);
++
++    inline uint64_t GetStagingBufferSize() const {
++        return m_TileDescOffset + uint64_t(m_TileMaxNum) * sizeof(LoaderTileDesc) * LOADER_SUBMISSION_MAX_NUM;
++    }
++
++    // Requests of the current submission having work for the GPU
++    template <typename Func>
++    inline void ForEachRecordedRequest(Func func) const {
++        for (uint64_t i = m_RecordedRequestNum; i < m_ProcessedRequestNum; i++) {
++            const LoaderRequest& request = m_Requests[i % m_Requests.size()];
++            if (request.state == LoaderRequestState::COPYING)
++                func(request);
++        }
++    }
++
++    // Parts of the staging buffer with compressed data of the current submission, adjacent requests are merged
++    template <typename Func>
++    inline void ForEachInputRange(Func func) const {
++        uint64_t offset = 0;
++        uint64_t end = 0;
++        ForEachRecordedRequest([&](const LoaderRequest& request) {
++            if (!request.tileNum)
++                return;
++
++            if (request.stagingOffset != end) {
++                if (end)
++                    func(offset, end - offset);
++
++                offset = request.stagingOffset;
++            }
++
++            end = request.stagingOffset + Align(request.desc.srcSize, LOADER_PLACEMENT_ALIGNMENT);
++        });
++
++        func(offset, end - offset);
++    }
 +
 +private:
 +    void StartReads();
@@ -2881,17 +3591,18 @@ index 00000000..83b019eb
 +
 +    Result CompleteSubmissions();
 +    Result Submit();
-+    Result Record(LoaderSubmission& submission);
 +
 +protected:
 +    LoaderDesc m_Desc = {};
 +    Device& m_Device;
 +    const CoreInterface& m_iCore;
 +    Vector<LoaderTileDesc> m_Tiles; // of the current submission
-+    Vector<uint8_t> m_HostMemory;   // for decompression if there is no staging buffer
++    Vector<uint8_t> m_HostMemory;   // for "CopyFromHost", allocated on demand
++    std::array<Descriptor*, 3> m_Descriptors = {}; // "Input", "Output" and "Status"
 +    Buffer* m_StagingBuffer = nullptr;
 +    Buffer* m_InputBuffer = nullptr; // mirrors "m_StagingBuffer"
 +    Buffer* m_OutputBuffer = nullptr;
++    Buffer* m_StatusBuffer = nullptr;
 +    uint64_t m_TileDescOffset = 0;
 +    LoaderDecompressionPath m_DecompressionPath = LoaderDecompressionPath::CPU;
 +
@@ -2912,8 +3623,6 @@ index 00000000..83b019eb
 +    Pipeline* m_Pipeline = nullptr;
 +    DescriptorPool* m_DescriptorPool = nullptr;
 +    DescriptorSet* m_DescriptorSet = nullptr;
-+    Buffer* m_StatusBuffer = nullptr;
-+    std::array<Descriptor*, 3> m_Descriptors = {};
 +
 +    // Total number of requests which are...
 +    uint64_t m_SubmittedRequestNum = 0; // ...submitted by the user
@@ -2929,6 +3638,7 @@ index 00000000..83b019eb
 +    uint64_t m_StagingEnd = 0; // of the current submission
 +    uint64_t m_OutputEnd = 0;  // of the current submission
 +    uint32_t m_TileMaxNum = 0;
++    Result m_Result = Result::SUCCESS; // a failed submission can't be repeated
 +};
 +
 +#pragma endregion
@@ -2938,32 +3648,19 @@ index 00000000..83b019eb
 +#endif
 diff --git a/Source/Shared/LoaderInterface.hpp b/Source/Shared/LoaderInterface.hpp
 new file mode 100644
-index 00000000..f244fcab
+index 00000000..374f02da
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.hpp
-@@ -0,0 +1,1258 @@
+@@ -0,0 +1,1268 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
-+
-+#    if NRI_ENABLE_D3D11_SUPPORT
-+#        include "Loader.cs.dxbc.h"
-+#    endif
 +
 +#    if (NRI_ENABLE_VK_SUPPORT || NRI_ENABLE_WGPU_SUPPORT)
 +#        include "Loader.cs.spirv.h"
 +#    endif
 +
 +#    include "GDeflate.hpp"
-+
-+constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024; // thread groups
-+constexpr uint32_t LOADER_STEP_MAX_NUM = 1 << 17;  // a valid tile needs less than 25K, prevents a "device lost" for corrupted data
-+
-+struct LoaderConstants { // see "Loader.cs.hlsl"
-+    uint32_t tileDescOffset;
-+    uint32_t tileNum;
-+    uint32_t stepNum;
-+};
 +
 +static_assert(LOADER_TILE_SIZE == GDEFLATE_TILE_SIZE, "Must be equal");
 +
@@ -3028,7 +3725,7 @@ index 00000000..f244fcab
 +
 +    if (!ReadFile(file.m_File, memory, size, nullptr, &read.overlapped)) {
 +        DWORD error = GetLastError();
-+        bool isTooMany = error == ERROR_NO_SYSTEM_RESOURCES || error == ERROR_NOT_ENOUGH_QUOTA || error == ERROR_WORKING_SET_QUOTA || error == ERROR_INVALID_USER_BUFFER;
++        bool isTooMany = error == ERROR_NO_SYSTEM_RESOURCES || error == ERROR_NOT_ENOUGH_QUOTA || error == ERROR_WORKING_SET_QUOTA || error == ERROR_INVALID_USER_BUFFER || error == ERROR_NOT_ENOUGH_MEMORY;
 +        if (isTooMany && m_PendingReadNum)
 +            return false;
 +
@@ -3282,7 +3979,7 @@ index 00000000..f244fcab
 +    if (realDecompressedSize != decompressedSize)
 +        return false;
 +
-+    // Tiles must be in ascending order and inside the data
++    // Tiles must be not empty, in ascending order and inside the data
 +    uint32_t dataOffset = (2 + tileNum) * sizeof(uint32_t);
 +    if (size < dataOffset)
 +        return false;
@@ -3291,13 +3988,13 @@ index 00000000..f244fcab
 +    uint32_t offset = 0;
 +    for (uint32_t i = 1; i < tileNum; i++) {
 +        uint32_t nextOffset = Read(2 + i);
-+        if (nextOffset < offset || nextOffset > dataSize || (nextOffset % sizeof(uint32_t)) != 0)
++        if (nextOffset <= offset || nextOffset > dataSize || (nextOffset % sizeof(uint32_t)) != 0)
 +            return false;
 +
 +        offset = nextOffset;
 +    }
 +
-+    return Read(2) <= dataSize - offset;
++    return Read(2) && Read(2) <= dataSize - offset;
 +}
 +
 +LoaderTileDesc LoaderTileStream::GetTile(uint32_t i) const {
@@ -3482,20 +4179,9 @@ index 00000000..f244fcab
 +    if (result != Result::SUCCESS)
 +        return result;
 +
-+    // Submissions
 +    result = m_iCore.CreateFence(m_Device, FenceDesc{}, m_Fence);
 +    if (result != Result::SUCCESS)
 +        return result;
-+
-+    for (LoaderSubmission& submission : m_Submissions) {
-+        result = m_iCore.CreateCommandAllocator(*loaderDesc.queue, submission.commandAllocator);
-+        if (result != Result::SUCCESS)
-+            return result;
-+
-+        result = m_iCore.CreateCommandBuffer(*submission.commandAllocator, submission.commandBuffer);
-+        if (result != Result::SUCCESS)
-+            return result;
-+    }
 +
 +    // Decompression on the GPU
 +    if (loaderDesc.decompression != LoaderDecompression::CPU) {
@@ -3527,13 +4213,61 @@ index 00000000..f244fcab
 +    BufferDesc bufferDesc = {};
 +    bufferDesc.size = size;
 +    bufferDesc.usage = usage;
-+    bufferDesc.byteAddress = usage != BufferUsageBits::NONE;
++    bufferDesc.byteAddress = (usage & BufferUsageBits::SHADER_RESOURCE_STORAGE) != 0;
 +
 +    return m_iCore.CreateCommittedBuffer(m_Device, memoryLocation, 0.0f, bufferDesc, buffer);
 +}
 +
 +Result LoaderImpl::CreateStaging() {
-+    return CreateBuffer(MemoryLocation::HOST_UPLOAD, m_TileDescOffset + uint64_t(m_TileMaxNum) * sizeof(LoaderTileDesc) * LOADER_SUBMISSION_MAX_NUM, BufferUsageBits::NONE, m_StagingBuffer);
++    for (LoaderSubmission& submission : m_Submissions) {
++        Result result = m_iCore.CreateCommandAllocator(*m_Desc.queue, submission.commandAllocator);
++        if (result != Result::SUCCESS)
++            return result;
++
++        result = m_iCore.CreateCommandBuffer(*submission.commandAllocator, submission.commandBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++    }
++
++    return CreateBuffer(MemoryLocation::HOST_UPLOAD, GetStagingBufferSize(), BufferUsageBits::NONE, m_StagingBuffer);
++}
++
++Result LoaderImpl::CreateDecompressionBuffers() {
++    uint64_t statusSize = (1 + (m_TileMaxNum + 31) / 32) * sizeof(uint32_t);
++
++    Result result = CreateBuffer(MemoryLocation::DEVICE, GetStagingBufferSize(), BufferUsageBits::SHADER_RESOURCE_STORAGE, m_InputBuffer);
++    if (result != Result::SUCCESS)
++        return result;
++
++    result = CreateBuffer(MemoryLocation::DEVICE, m_Desc.stagingBufferSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_OutputBuffer);
++    if (result != Result::SUCCESS)
++        return result;
++
++    result = CreateBuffer(MemoryLocation::DEVICE, statusSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_StatusBuffer);
++    if (result != Result::SUCCESS)
++        return result;
++
++    for (LoaderSubmission& submission : m_Submissions) {
++        result = CreateBuffer(MemoryLocation::HOST_READBACK, statusSize, BufferUsageBits::NONE, submission.statusReadbackBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++    }
++
++    std::array<Buffer*, 3> buffers = {m_InputBuffer, m_OutputBuffer, m_StatusBuffer};
++    static_assert(sizeof(buffers) == sizeof(m_Descriptors), "Must be equal");
++
++    for (size_t i = 0; i < buffers.size(); i++) {
++        BufferViewDesc bufferViewDesc = {};
++        bufferViewDesc.buffer = buffers[i];
++        bufferViewDesc.type = BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
++        bufferViewDesc.size = WHOLE_SIZE;
++
++        result = m_iCore.CreateBufferView(bufferViewDesc, m_Descriptors[i]);
++        if (result != Result::SUCCESS)
++            return result;
++    }
++
++    return Result::SUCCESS;
 +}
 +
 +Result LoaderImpl::CreateDecompression(LoaderDecompressionPath decompressionPath) {
@@ -3583,49 +4317,16 @@ index 00000000..f244fcab
 +            return result;
 +    }
 +
-+    { // Buffers
-+        uint64_t inputSize = m_iCore.GetBufferDesc(*m_StagingBuffer).size;
-+        uint64_t statusSize = (1 + (m_TileMaxNum + 31) / 32) * sizeof(uint32_t);
-+
-+        Result result = CreateBuffer(MemoryLocation::DEVICE, inputSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_InputBuffer);
++    { // Buffers and descriptors
++        Result result = CreateDecompressionBuffers();
 +        if (result != Result::SUCCESS)
 +            return result;
-+
-+        result = CreateBuffer(MemoryLocation::DEVICE, m_Desc.stagingBufferSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_OutputBuffer);
-+        if (result != Result::SUCCESS)
-+            return result;
-+
-+        result = CreateBuffer(MemoryLocation::DEVICE, statusSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_StatusBuffer);
-+        if (result != Result::SUCCESS)
-+            return result;
-+
-+        for (LoaderSubmission& submission : m_Submissions) {
-+            result = CreateBuffer(MemoryLocation::HOST_READBACK, statusSize, BufferUsageBits::NONE, submission.statusReadbackBuffer);
-+            if (result != Result::SUCCESS)
-+                return result;
-+        }
-+    }
-+
-+    { // Descriptors
-+        std::array<Buffer*, 3> buffers = {m_InputBuffer, m_OutputBuffer, m_StatusBuffer};
-+        static_assert(sizeof(buffers) == sizeof(m_Descriptors), "Must be equal");
-+
-+        for (size_t i = 0; i < buffers.size(); i++) {
-+            BufferViewDesc bufferViewDesc = {};
-+            bufferViewDesc.buffer = buffers[i];
-+            bufferViewDesc.type = BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
-+            bufferViewDesc.size = WHOLE_SIZE;
-+
-+            Result result = m_iCore.CreateBufferView(bufferViewDesc, m_Descriptors[i]);
-+            if (result != Result::SUCCESS)
-+                return result;
-+        }
 +
 +        DescriptorPoolDesc descriptorPoolDesc = {};
 +        descriptorPoolDesc.descriptorSetMaxNum = 1;
 +        descriptorPoolDesc.storageStructuredBufferMaxNum = (uint32_t)m_Descriptors.size();
 +
-+        Result result = m_iCore.CreateDescriptorPool(m_Device, descriptorPoolDesc, m_DescriptorPool);
++        result = m_iCore.CreateDescriptorPool(m_Device, descriptorPoolDesc, m_DescriptorPool);
 +        if (result != Result::SUCCESS)
 +            return result;
 +
@@ -3772,7 +4473,7 @@ index 00000000..f244fcab
 +    if (request.state == LoaderRequestState::READY) {
 +        if (request.isCanceled)
 +            request.state = LoaderRequestState::DONE;
-+        else if (request.desc.dstType == LoaderDestination::HOST_MEMORY || !m_StagingBuffer)
++        else if (request.desc.dstType == LoaderDestination::HOST_MEMORY || !IsStaged(request.desc))
 +            CopyOnHost(request);
 +        else if (!Stage(request))
 +            return false;
@@ -3799,6 +4500,9 @@ index 00000000..f244fcab
 +void LoaderImpl::CopyOnHost(LoaderRequest& request) {
 +    const LoaderRequestDesc& requestDesc = request.desc;
 +    bool isHostMemory = requestDesc.dstType == LoaderDestination::HOST_MEMORY;
++    if (!isHostMemory && requestDesc.compression != LoaderCompression::NONE)
++        m_HostMemory.resize(m_Desc.stagingBufferSize);
++
 +    uint8_t* dst = isHostMemory ? (uint8_t*)requestDesc.dst.hostMemory.data : m_HostMemory.data();
 +
 +    if (requestDesc.compression != LoaderCompression::NONE) {
@@ -3900,9 +4604,9 @@ index 00000000..f244fcab
 +        if (m_ProcessedRequestNum == m_RecordedRequestNum)
 +            break;
 +
-+        result = Submit();
-+        if (result != Result::SUCCESS)
-+            return result;
++        m_Result = Submit();
++        if (m_Result != Result::SUCCESS)
++            return m_Result;
 +    }
 +
 +    return Result::SUCCESS;
@@ -3934,7 +4638,7 @@ index 00000000..f244fcab
 +    queueSubmitDesc.waitFences = m_WaitFences.data();
 +    queueSubmitDesc.waitFenceNum = (uint32_t)m_WaitFences.size();
 +    queueSubmitDesc.commandBuffers = &submission.commandBuffer;
-+    queueSubmitDesc.commandBufferNum = hasCommands ? 1 : 0;
++    queueSubmitDesc.commandBufferNum = (hasCommands && submission.commandBuffer) ? 1 : 0; // D3D11 uses the immediate context
 +    queueSubmitDesc.signalFences = &signalFence;
 +    queueSubmitDesc.signalFenceNum = 1;
 +
@@ -3979,14 +4683,13 @@ index 00000000..f244fcab
 +    if (result != Result::SUCCESS)
 +        return result;
 +
-+    if (submission.tileNum)
-+        CmdDecompress(commandBuffer);
++    if (submission.tileNum) {
++        result = CmdDecompress(commandBuffer);
++        if (result != Result::SUCCESS)
++            return result;
++    }
 +
-+    for (uint64_t i = m_RecordedRequestNum; i < m_ProcessedRequestNum; i++) {
-+        const LoaderRequest& request = m_Requests[i % m_Requests.size()];
-+        if (request.state != LoaderRequestState::COPYING)
-+            continue;
-+
++    ForEachRecordedRequest([&](const LoaderRequest& request) {
 +        const Buffer& srcBuffer = request.tileNum ? *m_OutputBuffer : *m_StagingBuffer;
 +        uint64_t srcOffset = request.tileNum ? request.outputOffset : request.stagingOffset;
 +
@@ -3995,7 +4698,7 @@ index 00000000..f244fcab
 +            m_iCore.CmdCopyBuffer(commandBuffer, *bufferDesc.buffer, bufferDesc.offset, srcBuffer, srcOffset, bufferDesc.size);
 +        } else
 +            CmdCopyToTexture(commandBuffer, request.desc, srcBuffer, srcOffset);
-+    }
++    });
 +
 +    CmdEnd(commandBuffer);
 +
@@ -4003,10 +4706,13 @@ index 00000000..f244fcab
 +}
 +
 +Result LoaderImpl::CompleteSubmissions() {
-+    while (m_CompletedSubmissionNum < m_SubmissionNum) {
++    // The fence of a failed submission is never signaled
++    while (m_Result == Result::SUCCESS && m_CompletedSubmissionNum < m_SubmissionNum) {
 +        uint64_t fenceValue = m_iCore.GetFenceValue(*m_Fence);
-+        if (fenceValue == uint64_t(-1))
-+            return Result::DEVICE_LOST;
++        if (fenceValue == uint64_t(-1)) {
++            m_Result = Result::DEVICE_LOST;
++            break;
++        }
 +
 +        if (fenceValue <= m_CompletedSubmissionNum)
 +            break;
@@ -4014,8 +4720,10 @@ index 00000000..f244fcab
 +        LoaderSubmission& submission = m_Submissions[m_CompletedSubmissionNum % m_Submissions.size()];
 +        if (submission.tileNum && submission.statusReadbackBuffer) {
 +            const uint32_t* status = (uint32_t*)m_iCore.MapBuffer(*submission.statusReadbackBuffer, 0, WHOLE_SIZE);
-+            if (!status)
-+                return Result::FAILURE;
++            if (!status) {
++                m_Result = Result::FAILURE;
++                break;
++            }
 +
 +            for (uint64_t i = m_CompletedRequestNum; i < submission.requestEnd; i++) {
 +                LoaderRequest& request = m_Requests[i % m_Requests.size()];
@@ -4038,7 +4746,7 @@ index 00000000..f244fcab
 +        m_CompletedSubmissionNum++;
 +    }
 +
-+    return Result::SUCCESS;
++    return m_Result;
 +}
 +
 +Result LoaderImpl::GetBatchResult(LoaderBatch loaderBatch) {
@@ -4064,6 +4772,10 @@ index 00000000..f244fcab
 +void LoaderImpl::Flush() {
 +}
 +
++bool LoaderImpl::IsStaged(const LoaderRequestDesc&) {
++    return true;
++}
++
 +void LoaderImpl::CopyFromHost(const LoaderRequestDesc&, const uint8_t*) {
 +}
 +
@@ -4083,42 +4795,40 @@ index 00000000..f244fcab
 +}
 +
 +void LoaderImpl::CmdCopyInput(CommandBuffer& commandBuffer) {
-+    // Merge adjacent requests
-+    uint64_t offset = 0;
-+    uint64_t end = 0;
-+    for (uint64_t i = m_RecordedRequestNum; i < m_ProcessedRequestNum; i++) {
-+        const LoaderRequest& request = m_Requests[i % m_Requests.size()];
-+        if (!request.tileNum)
-+            continue;
-+
-+        if (request.stagingOffset != end) {
-+            if (end)
-+                m_iCore.CmdCopyBuffer(commandBuffer, *m_InputBuffer, offset, *m_StagingBuffer, offset, end - offset);
-+
-+            offset = request.stagingOffset;
-+        }
-+
-+        end = request.stagingOffset + Align(request.desc.srcSize, LOADER_PLACEMENT_ALIGNMENT);
-+    }
-+
-+    m_iCore.CmdCopyBuffer(commandBuffer, *m_InputBuffer, offset, *m_StagingBuffer, offset, end - offset);
++    ForEachInputRange([&](uint64_t offset, uint64_t size) {
++        m_iCore.CmdCopyBuffer(commandBuffer, *m_InputBuffer, offset, *m_StagingBuffer, offset, size);
++    });
 +}
 +
-+void LoaderImpl::CmdDecompress(CommandBuffer& commandBuffer) {
++Result LoaderImpl::StageTileDescs(LoaderConstants& constants) {
++    uint32_t submissionIndex = (uint32_t)(m_SubmissionNum % m_Submissions.size());
++
++    constants = {};
++    constants.tileDescOffset = (uint32_t)m_TileDescOffset + submissionIndex * m_TileMaxNum * sizeof(LoaderTileDesc);
++    constants.tileNum = (uint32_t)m_Tiles.size();
++    constants.tileStepMaxNum = LOADER_TILE_STEP_MAX_NUM;
++
++    uint64_t size = m_Tiles.size() * sizeof(LoaderTileDesc);
++    void* tileDescs = m_iCore.MapBuffer(*m_StagingBuffer, constants.tileDescOffset, size);
++    if (!tileDescs)
++        return Result::FAILURE;
++
++    memcpy(tileDescs, m_Tiles.data(), (size_t)size);
++    m_iCore.UnmapBuffer(*m_StagingBuffer);
++
++    return Result::SUCCESS;
++}
++
++Result LoaderImpl::CmdDecompress(CommandBuffer& commandBuffer) {
 +    constexpr AccessStage copySource = {AccessBits::COPY_SOURCE, StageBits::COPY};
 +    constexpr AccessStage copyDestination = {AccessBits::COPY_DESTINATION, StageBits::COPY};
 +    constexpr AccessStage clearStorage = {AccessBits::CLEAR_STORAGE, StageBits::CLEAR_STORAGE};
 +    constexpr AccessStage storage = {AccessBits::SHADER_RESOURCE_STORAGE, StageBits::COMPUTE_SHADER};
 +
-+    uint32_t submissionIndex = (uint32_t)(m_SubmissionNum % m_Submissions.size());
-+    uint64_t tileDescOffset = m_TileDescOffset + uint64_t(submissionIndex) * m_TileMaxNum * sizeof(LoaderTileDesc);
-+    uint64_t tileDescSize = m_Tiles.size() * sizeof(LoaderTileDesc);
-+
-+    void* tileDescs = m_iCore.MapBuffer(*m_StagingBuffer, tileDescOffset, tileDescSize);
-+    if (tileDescs)
-+        memcpy(tileDescs, m_Tiles.data(), (size_t)tileDescSize);
-+
-+    m_iCore.UnmapBuffer(*m_StagingBuffer);
++    LoaderConstants constants = {};
++    Result result = StageTileDescs(constants);
++    if (result != Result::SUCCESS)
++        return result;
 +
 +    { // Wait for the previous submission
 +        std::array<BufferBarrierDesc, 2> bufferBarriers = {};
@@ -4136,7 +4846,7 @@ index 00000000..f244fcab
 +    }
 +
 +    CmdCopyInput(commandBuffer);
-+    m_iCore.CmdCopyBuffer(commandBuffer, *m_InputBuffer, tileDescOffset, *m_StagingBuffer, tileDescOffset, tileDescSize);
++    m_iCore.CmdCopyBuffer(commandBuffer, *m_InputBuffer, constants.tileDescOffset, *m_StagingBuffer, constants.tileDescOffset, constants.tileNum * sizeof(LoaderTileDesc));
 +    m_iCore.CmdZeroBuffer(commandBuffer, *m_StatusBuffer, 0, WHOLE_SIZE);
 +
 +    {
@@ -4158,11 +4868,6 @@ index 00000000..f244fcab
 +    }
 +
 +    { // Decompress
-+        LoaderConstants constants = {};
-+        constants.tileDescOffset = (uint32_t)tileDescOffset;
-+        constants.tileNum = (uint32_t)m_Tiles.size();
-+        constants.stepNum = LOADER_STEP_MAX_NUM;
-+
 +        SetRootConstantsDesc setRootConstantsDesc = {};
 +        setRootConstantsDesc.data = &constants;
 +        setRootConstantsDesc.size = sizeof(constants);
@@ -4194,7 +4899,22 @@ index 00000000..f244fcab
 +        m_iCore.CmdBarrier(commandBuffer, barrierDesc);
 +    }
 +
-+    m_iCore.CmdCopyBuffer(commandBuffer, *m_Submissions[submissionIndex].statusReadbackBuffer, 0, *m_StatusBuffer, 0, WHOLE_SIZE);
++    Buffer* statusReadbackBuffer = m_Submissions[m_SubmissionNum % m_Submissions.size()].statusReadbackBuffer;
++    m_iCore.CmdCopyBuffer(commandBuffer, *statusReadbackBuffer, 0, *m_StatusBuffer, 0, WHOLE_SIZE);
++
++    {
++        BufferBarrierDesc bufferBarrier = {};
++        bufferBarrier.buffer = statusReadbackBuffer;
++        bufferBarrier.before = copyDestination;
++        bufferBarrier.after = {AccessBits::HOST_READ, StageBits::HOST};
++
++        BarrierDesc barrierDesc = {};
++        barrierDesc.buffers = &bufferBarrier;
++        barrierDesc.bufferNum = 1;
++        m_iCore.CmdBarrier(commandBuffer, barrierDesc);
++    }
++
++    return Result::SUCCESS;
 +}
 +
 +#pragma endregion
@@ -4388,9 +5108,18 @@ index 36db5db6..a8acafb3 100644
          GET_DEVICE_FUNC(CreateMicromapEXT);
          GET_DEVICE_FUNC(DestroyMicromapEXT);
 diff --git a/Source/VK/DispatchTable.h b/Source/VK/DispatchTable.h
-index a2334ab8..13460e8a 100644
+index a2334ab8..a7c04d88 100644
 --- a/Source/VK/DispatchTable.h
 +++ b/Source/VK/DispatchTable.h
+@@ -155,7 +155,7 @@ struct DispatchTable {
+     VK_FUNC(GetImageSparseMemoryRequirements2);           // + | +
+                                                           // v1.2
+     VK_FUNC(CreateRenderPass2);                           // + | +
+-    VK_FUNC(GetSemaphoreCounterValue);                    // + | + TODO: may return "VK_ERROR_DEVICE_LOST"
++    VK_FUNC(GetSemaphoreCounterValue);                    // + | + may return "VK_ERROR_DEVICE_LOST"
+     VK_FUNC(WaitSemaphores);                              // + | + TODO: may return "VK_ERROR_DEVICE_LOST"
+     VK_FUNC(ResetQueryPool);                              // + | +
+     VK_FUNC(GetBufferDeviceAddress);                      // + | +
 @@ -249,6 +249,8 @@ struct DispatchTable {
      VK_FUNC(GetCalibratedTimestampsEXT);                  // + | +
                                                            // VK_EXT_device_fault
@@ -4400,6 +5129,21 @@ index a2334ab8..13460e8a 100644
                                                            // VK_EXT_opacity_micromap
      VK_FUNC(CreateMicromapEXT);                           // + | +
      VK_FUNC(DestroyMicromapEXT);                          // - | +
+diff --git a/Source/VK/FenceVK.hpp b/Source/VK/FenceVK.hpp
+index 30266758..43ac463c 100644
+--- a/Source/VK/FenceVK.hpp
++++ b/Source/VK/FenceVK.hpp
+@@ -66,7 +66,8 @@ NRI_INLINE uint64_t FenceVK::GetFenceValue() const {
+     uint64_t value = 0;
+ 
+     const auto& vk = m_Device.GetDispatchTable();
+-    vk.GetSemaphoreCounterValue((VkDevice)m_Device, m_Handle, &value);
++    VkResult vkResult = vk.GetSemaphoreCounterValue((VkDevice)m_Device, m_Handle, &value);
+ 
+-    return value;
++    // Device lost: same as in D3D
++    return vkResult == VK_SUCCESS ? value : uint64_t(-1);
+ }
 diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
 index 8ae36ef5..e102c027 100644
 --- a/Source/VK/ImplVK.cpp
@@ -4507,7 +5251,7 @@ index 8ae36ef5..e102c027 100644
  
 diff --git a/Source/VK/LoaderVK.h b/Source/VK/LoaderVK.h
 new file mode 100644
-index 00000000..ed4906a0
+index 00000000..8d6959a7
 --- /dev/null
 +++ b/Source/VK/LoaderVK.h
 @@ -0,0 +1,31 @@
@@ -4529,7 +5273,7 @@ index 00000000..ed4906a0
 +
 +private:
 +    void CmdCopyToTexture(CommandBuffer& commandBuffer, const LoaderRequestDesc& requestDesc, const Buffer& srcBuffer, uint64_t srcOffset) override;
-+    void CmdDecompress(CommandBuffer& commandBuffer) override;
++    Result CmdDecompress(CommandBuffer& commandBuffer) override;
 +    void CmdEnd(CommandBuffer& commandBuffer) override;
 +    Result CreateDecompression(LoaderDecompressionPath decompressionPath) override;
 +
@@ -4544,10 +5288,10 @@ index 00000000..ed4906a0
 +#endif
 diff --git a/Source/VK/LoaderVK.hpp b/Source/VK/LoaderVK.hpp
 new file mode 100644
-index 00000000..2105900c
+index 00000000..9fc101ae
 --- /dev/null
 +++ b/Source/VK/LoaderVK.hpp
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,122 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -4575,12 +5319,9 @@ index 00000000..2105900c
 +    return Result::SUCCESS;
 +}
 +
-+void LoaderVK::CmdDecompress(CommandBuffer& commandBuffer) {
-+    if (m_DecompressionPath != LoaderDecompressionPath::GPU_DRIVER) {
-+        LoaderImpl::CmdDecompress(commandBuffer);
-+
-+        return;
-+    }
++Result LoaderVK::CmdDecompress(CommandBuffer& commandBuffer) {
++    if (m_DecompressionPath != LoaderDecompressionPath::GPU_DRIVER)
++        return LoaderImpl::CmdDecompress(commandBuffer);
 +
 +    const auto& vk = m_DeviceVK.GetDispatchTable();
 +    VkCommandBuffer handle = (CommandBufferVK&)commandBuffer;
@@ -4617,6 +5358,8 @@ index 00000000..2105900c
 +    memoryBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
 +    memoryBarrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
 +    vk.CmdPipelineBarrier2(handle, &dependencyInfo);
++
++    return Result::SUCCESS;
 +}
 +
 +void LoaderVK::CmdCopyToTexture(CommandBuffer& commandBuffer, const LoaderRequestDesc& requestDesc, const Buffer& srcBuffer, uint64_t srcOffset) {
@@ -4746,7 +5489,7 @@ index 7f5864ee..e1835957 100644
      m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
      m_IsExtSupported.sparse = deviceBaseImpl.FillFunctionTable(m_iSparseImpl) == Result::SUCCESS;
 diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
-index 6f246f35..8800323a 100644
+index 6f246f35..fc7e836f 100644
 --- a/Source/Validation/ImplVal.cpp
 +++ b/Source/Validation/ImplVal.cpp
 @@ -34,9 +34,12 @@
@@ -4792,7 +5535,7 @@ index 6f246f35..8800323a 100644
 +    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.source < LoaderSource::MAX_NUM, Result::INVALID_ARGUMENT, "'source' is invalid");
 +    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.priority < LoaderPriority::MAX_NUM, Result::INVALID_ARGUMENT, "'priority' is invalid");
 +    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.decompression < LoaderDecompression::MAX_NUM, Result::INVALID_ARGUMENT, "'decompression' is invalid");
-+    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.queuedRequestMaxNum >= 1 && loaderDesc.queuedRequestMaxNum <= 4096, Result::INVALID_ARGUMENT, "'queuedRequestMaxNum=%u' must be in range [1; 4096]", loaderDesc.queuedRequestMaxNum);
++    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.queuedRequestMaxNum >= 1 && loaderDesc.queuedRequestMaxNum <= LOADER_REQUEST_MAX_NUM, Result::INVALID_ARGUMENT, "'queuedRequestMaxNum=%u' must be in range [1; %u]", loaderDesc.queuedRequestMaxNum, LOADER_REQUEST_MAX_NUM);
 +
 +    auto loaderDescImpl = loaderDesc;
 +    loaderDescImpl.queue = NRI_GET_IMPL(Queue, loaderDesc.queue);
@@ -4962,10 +5705,10 @@ index 00000000..6afab039
 +#endif
 diff --git a/Source/Validation/LoaderVal.hpp b/Source/Validation/LoaderVal.hpp
 new file mode 100644
-index 00000000..2a67d81e
+index 00000000..082c08de
 --- /dev/null
 +++ b/Source/Validation/LoaderVal.hpp
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,208 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -5127,6 +5870,7 @@ index 00000000..2a67d81e
 +
 +    NRI_RETURN_ON_FAILURE(&m_Device, loaderBatchDesc.requests, Result::INVALID_ARGUMENT, "'requests' is NULL");
 +    NRI_RETURN_ON_FAILURE(&m_Device, loaderBatchDesc.requestNum && loaderBatchDesc.requestNum <= m_Props.queuedRequestMaxNum, Result::INVALID_ARGUMENT, "'requestNum=%u' must be in range [1; %u]", loaderBatchDesc.requestNum, m_Props.queuedRequestMaxNum);
++    NRI_RETURN_ON_FAILURE(&m_Device, loaderBatchDesc.signalFenceNum <= LOADER_SIGNAL_FENCE_MAX_NUM, Result::INVALID_ARGUMENT, "'signalFenceNum=%u' must be <= %u", loaderBatchDesc.signalFenceNum, LOADER_SIGNAL_FENCE_MAX_NUM);
 +
 +    auto loaderBatchDescImpl = loaderBatchDesc;
 +
@@ -5173,6 +5917,51 @@ index 00000000..2a67d81e
 +}
 +
 +#endif
+diff --git a/Source/WGPU/BufferWGPU.hpp b/Source/WGPU/BufferWGPU.hpp
+index 967577b5..090622d3 100644
+--- a/Source/WGPU/BufferWGPU.hpp
++++ b/Source/WGPU/BufferWGPU.hpp
+@@ -86,9 +86,9 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
+         size_t mapSize = (size_t)Align(m_MapOffset + m_MapSize - mapOffset, 4);
+         wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
+ 
+-        // Poll the device so the readback callback can complete before we return
+-        while (!context.completed.load(std::memory_order_acquire)) {
+-            wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
++        // Poll the device so the readback callback can complete before we return. Waiting is for the whole queue, i.e. not wanted if the buffer is already not in use
++        for (WGPUBool wait = WGPU_FALSE; !context.completed.load(std::memory_order_acquire); wait = WGPU_TRUE) {
++            wgpuDevicePoll(m_Device, wait, nullptr);
+             wgpuInstanceProcessEvents(m_Device.GetInstance());
+         }
+ 
+diff --git a/Source/WGPU/DeviceWGPU.h b/Source/WGPU/DeviceWGPU.h
+index d5794900..0d8c3ff7 100644
+--- a/Source/WGPU/DeviceWGPU.h
++++ b/Source/WGPU/DeviceWGPU.h
+@@ -86,6 +86,9 @@ struct DeviceWGPU final : public DeviceBase {
+ #if NRI_ENABLE_IMGUI_EXTENSION
+     Result FillFunctionTable(ImguiInterface& table) const override;
+ #endif
++#if NRI_ENABLE_LOADER_EXTENSION
++    Result FillFunctionTable(LoaderInterface& table) const override;
++#endif
+ 
+     // NRI
+ 
+diff --git a/Source/WGPU/DeviceWGPU.hpp b/Source/WGPU/DeviceWGPU.hpp
+index 655eee22..c26cc7f9 100644
+--- a/Source/WGPU/DeviceWGPU.hpp
++++ b/Source/WGPU/DeviceWGPU.hpp
+@@ -565,6 +565,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
+     m_Desc.features.timestamp = m_IsTimestampQueryInsidePassesSupported;
+     m_Desc.features.rectColorClears = true;
+     m_Desc.features.rectDepthStencilClears = true;
++#if NRI_ENABLE_LOADER_EXTENSION
++    m_Desc.features.loader = true;
++#endif
+     m_Desc.features.getMemoryDesc2 = true;
+     m_Desc.features.componentSwizzle = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureComponentSwizzle) == WGPU_TRUE;
+     m_Desc.features.rootConstantsOffset = true;
 diff --git a/Source/WGPU/ImplWGPU.cpp b/Source/WGPU/ImplWGPU.cpp
 index 853c59d4..c7daaef2 100644
 --- a/Source/WGPU/ImplWGPU.cpp
@@ -5301,31 +6090,3 @@ index 3fa1ed16..91ea6a61 100644
      <Type Name="nri::Memory">
          <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
      </Type>
-diff --git a/Source/WGPU/DeviceWGPU.h b/Source/WGPU/DeviceWGPU.h
-index d5794900..0d8c3ff7 100644
---- a/Source/WGPU/DeviceWGPU.h
-+++ b/Source/WGPU/DeviceWGPU.h
-@@ -86,6 +86,9 @@ struct DeviceWGPU final : public DeviceBase {
- #if NRI_ENABLE_IMGUI_EXTENSION
-     Result FillFunctionTable(ImguiInterface& table) const override;
- #endif
-+#if NRI_ENABLE_LOADER_EXTENSION
-+    Result FillFunctionTable(LoaderInterface& table) const override;
-+#endif
- 
-     // NRI
- 
-diff --git a/Source/WGPU/DeviceWGPU.hpp b/Source/WGPU/DeviceWGPU.hpp
-index 655eee22..c26cc7f9 100644
---- a/Source/WGPU/DeviceWGPU.hpp
-+++ b/Source/WGPU/DeviceWGPU.hpp
-@@ -565,6 +565,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
-     m_Desc.features.timestamp = m_IsTimestampQueryInsidePassesSupported;
-     m_Desc.features.rectColorClears = true;
-     m_Desc.features.rectDepthStencilClears = true;
-+#if NRI_ENABLE_LOADER_EXTENSION
-+    m_Desc.features.loader = true;
-+#endif
-     m_Desc.features.getMemoryDesc2 = true;
-     m_Desc.features.componentSwizzle = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureComponentSwizzle) == WGPU_TRUE;
-     m_Desc.features.rootConstantsOffset = true;
