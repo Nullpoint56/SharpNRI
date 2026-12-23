@@ -6,7 +6,7 @@ public enum LoaderDecompressionPath : byte
 {
     /// <summary>for "LoaderCompression::NONE"</summary>
     NONE,
-    /// <summary>in "UpdateLoader" (D3D12: in threads of DirectStorage, if "LoaderDecompression::CPU" is not requested)</summary>
+    /// <summary>in "UpdateLoader" or "DecompressLoaderRequest" (D3D12: in threads of DirectStorage, if "LoaderDecompression::CPU" is not requested)</summary>
     CPU,
     GPU_SHADER,
     GPU_DRIVER,

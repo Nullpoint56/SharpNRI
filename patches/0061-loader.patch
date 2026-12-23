@@ -5,23 +5,81 @@ driver, a compute shader or the CPU (requested by "LoaderDesc::decompression", q
 
 D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" next to the executable, otherwise "features.loader" is
 false), started by the first loader. VK: OS file reads, "VK_EXT_memory_decompression", a compute shader or the CPU.
-The D3D11 and WGPU parts are included, but not built here. No threads: "UpdateLoader" advances pending work.
+The D3D11 and WGPU parts are included, but not built here. No threads: "UpdateLoader" advances pending work,
+"DecompressLoaderRequest" moves CPU decompression to threads of the app ("LoaderDesc::enableManualDecompression").
 
 Decompression on the CPU is NVIDIA's "libdeflate" (fetched and linked statically). Off by default in NRI
-("NRI_ENABLE_LOADER_EXTENSION").
+("NRI_ENABLE_LOADER_EXTENSION"). Includes three fixes it relies on: fences of WGPU advance by polling, "GetFenceValue" of
+VK on a lost device, mapping for reading on WGPU.
 
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 3c27ef00..9c9ecb46 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -16,7 +16,7 @@ jobs:
+           submodules: true
+ 
+       - name: Deploy
+-        run: .\Scripts\Windows\1-Deploy.bat -DNRI_ENABLE_NIS_SDK=ON
++        run: .\Scripts\Windows\1-Deploy.bat -DNRI_ENABLE_NIS_SDK=ON -DNRI_ENABLE_LOADER_EXTENSION=ON
+ 
+       - name: Build
+         run: .\Scripts\Windows\2-Build.bat
+@@ -39,7 +39,7 @@ jobs:
+           submodules: true
+ 
+       - name: Deploy
+-        run: .\Scripts\Windows\1-Deploy.bat -G "Visual Studio 17 2022" -A ARM64 -DNRI_ENABLE_NIS_SDK=ON
++        run: .\Scripts\Windows\1-Deploy.bat -G "Visual Studio 17 2022" -A ARM64 -DNRI_ENABLE_NIS_SDK=ON -DNRI_ENABLE_LOADER_EXTENSION=ON
+ 
+       - name: Build
+         run: .\Scripts\Windows\2-Build.bat
+@@ -62,7 +62,7 @@ jobs:
+           submodules: true
+ 
+       - name: Deploy
+-        run: .\Scripts\Windows\1-Deploy.bat -G "Visual Studio 17 2022" -A ARM64EC -DNRI_ENABLE_NIS_SDK=ON
++        run: .\Scripts\Windows\1-Deploy.bat -G "Visual Studio 17 2022" -A ARM64EC -DNRI_ENABLE_NIS_SDK=ON -DNRI_ENABLE_LOADER_EXTENSION=ON
+ 
+       - name: Build
+         run: .\Scripts\Windows\2-Build.bat
+@@ -95,7 +95,7 @@ jobs:
+           sudo apt-get install -y libx11-xcb-dev libxcb-randr0-dev libwayland-dev
+ 
+       - name: Deploy
+-        run: bash Scripts/Linux/1-Deploy.sh -DNRI_ENABLE_NIS_SDK=ON
++        run: bash Scripts/Linux/1-Deploy.sh -DNRI_ENABLE_NIS_SDK=ON -DNRI_ENABLE_LOADER_EXTENSION=ON
+ 
+       - name: Build
+         run: bash Scripts/Linux/2-Build.sh
+@@ -131,6 +131,7 @@ jobs:
+           -DANDROID_ABI=arm64-v8a
+           -DANDROID_PLATFORM=android-24
+           -DNRI_ENABLE_NIS_SDK=ON
++          -DNRI_ENABLE_LOADER_EXTENSION=ON
+ 
+       - name: Build
+         run: cmake --build _Build --parallel
+@@ -191,6 +192,7 @@ jobs:
+         run: >-
+           bash Scripts/MacOS/1-Deploy.sh
+           -DNRI_ENABLE_NIS_SDK=ON
++          -DNRI_ENABLE_LOADER_EXTENSION=ON
+           -DNRI_ENABLE_IMGUI_EXTENSION=ON
+ 
+       - name: Build
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3a6c4139..53990da2 100644
+index 3a6c4139..93a3ba7c 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -72,6 +72,7 @@ option(NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS "Enable debug names, host and devi
- option(NRI_ENABLE_NONE_SUPPORT "Enable NONE backend" ON)
- option(NRI_ENABLE_VALIDATION_SUPPORT "Enable Validation backend (otherwise 'enableNRIValidation' is ignored)" ON)
- option(NRI_ENABLE_IMGUI_EXTENSION "Enable 'NRIImgui' extension" OFF)
-+option(NRI_ENABLE_LOADER_EXTENSION "Enable 'NRILoader' extension" OFF)
- option(NRI_STREAMER_THREAD_SAFE "'NRIStreamer' thread safety (OFF is faster)" ON)
- 
- # Metal 4 requires Xcode 26 or newer (AppleClang 17 or newer)
+@@ -124,6 +124,7 @@ cmake_dependent_option(NRI_ENABLE_D3D12_SUPPORT "Enable D3D12 backend" ON "WIN32
+ cmake_dependent_option(NRI_ENABLE_NVTX_SUPPORT "Annotations for NVIDIA Nsight Systems" ON "NOT IOS" OFF)
+ cmake_dependent_option(NRI_ENABLE_VK_SUPPORT "Enable Vulkan backend" ON "NOT IOS" OFF)
+ cmake_dependent_option(NRI_ENABLE_NIS_SDK "Enable NVIDIA Image Sharpening SDK" OFF "NOT IOS" OFF)
++cmake_dependent_option(NRI_ENABLE_LOADER_EXTENSION "Enable 'NRILoader' extension" OFF "NOT IOS" OFF)
+ cmake_dependent_option(NRI_ENABLE_WGPU_SUPPORT "Enable WebGPU backend" ${GITHUB_CI} "WGPU_BIN_ARCHITECTURE; NOT ANDROID; NOT IOS" OFF)
+ cmake_dependent_option(NRI_ENABLE_METAL_SUPPORT "Enable Metal 4 backend" ${NRI_METAL_SUPPORT_DEFAULT} "APPLE" OFF)
+ cmake_dependent_option(NRI_ENABLE_METAL_SHADER_CONVERTER "Enable DXIL conversion in the Metal backend" ${NRI_METAL_SHADER_CONVERTER_DEFAULT} "NRI_ENABLE_METAL_SUPPORT; NRI_METAL_SHADER_CONVERTER_SUPPORTED" OFF)
 @@ -138,7 +139,7 @@ cmake_dependent_option(NRI_ENABLE_FFX_SDK "Enable AMD FidelityFX SDK" OFF "(NRI_
  cmake_dependent_option(NRI_ENABLE_XESS_SDK "Enable INTEL XeSS SDK" OFF "NRI_ENABLE_D3D12_SUPPORT; WIN32; NOT IS_ARM64" OFF)
  
@@ -213,10 +271,10 @@ index 3a6c4139..53990da2 100644
  endif()
 diff --git a/Include/Extensions/NRILoader.h b/Include/Extensions/NRILoader.h
 new file mode 100644
-index 00000000..fe6af4ed
+index 00000000..08354a80
 --- /dev/null
 +++ b/Include/Extensions/NRILoader.h
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,204 @@
 +// © 2026 NVIDIA Corporation
 +
 +/*
@@ -228,7 +286,7 @@ index 00000000..fe6af4ed
 +- https://docs.vulkan.org/spec/latest/chapters/memory_decompression.html
 +
 +Implementation:
-+- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues ("DStorageSetConfiguration" can be called before the first loader or file to change the number of threads). "LoaderDecompression::CPU" is a custom format processed in "UpdateLoader": the "custom decompression queue" is process-wide and can't be used by the application at the same time. "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message gets disabled for the device by the first loader, because it's falsely reported for DirectStorage. "DestroyLoader" waits for a tiny request if there are no more loaders in the process. If the application uses DirectStorage too, it must not call "SetStagingBufferSize", must not have requests waiting for its custom decompression at this moment and must release the factory before "nriDestroyDevice", because it holds the device
++- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues ("DStorageSetConfiguration" can be called before the first loader or file to change the number of threads). "LoaderDecompression::CPU" is a custom format processed by the loader: the "custom decompression queue" is process-wide, i.e. it can't be used by the application at the same time and loaders decompress requests of each other. "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message gets disabled for the device by the first loader, because it's falsely reported for DirectStorage. "DestroyLoader" waits for a tiny request if there are no more loaders in the process. If the application uses DirectStorage too, it must not call "SetStagingBufferSize", must not have requests waiting for its custom decompression at this moment and must release the factory before "nriDestroyDevice", because it holds the device
 +- VK: OS file reads; "VK_EXT_memory_decompression", a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 +- WGPU: OS file reads; a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 +- D3D11: OS file reads; a compute shader (needs tiled resources, i.e. "WARNING" is reported and the CPU is used for textures of formats without "FormatSupportBits::SPARSE") or CPU decompression; everything is executed in the immediate context, which leaves no compute shader and resources bound
@@ -237,6 +295,8 @@ index 00000000..fe6af4ed
 +- create a "Loader" and open files with "OpenLoaderFile"
 +- submit requests in batches with "SubmitLoaderBatch"
 +- call "UpdateLoader" regularly while batches are pending (e.g. once per frame). NRI has no threads: finished reads are decompressed on the CPU and submitted to the GPU only there
++- CPU decompression can take a while: it can be moved to threads of the application with "enableManualDecompression" and "DecompressLoaderRequest"
++- reading doesn't wait for "waitFence", i.e. a batch can be submitted in advance (e.g. before binding sparse tiles)
 +- synchronize GPU usage via "signalFences" and check "GetLoaderBatchResult" before using the data, because fences are signaled even if some requests have failed
 +- waiting for "signalFences" on the host in the thread responsible for "UpdateLoader" is a deadlock
 +
@@ -281,7 +341,8 @@ index 00000000..fe6af4ed
 +    SPARSE_TEXTURE_TILES                            // "dst.textureRegion" (standard mips only, see "TextureSparseDesc"), requires "tiers.sparseResources != 0"
 +);
 +
-+NriEnum(LoaderPriority, uint8_t,                // between loaders (D3D12, ignored with a warning otherwise)
++// Priority between loaders (D3D11, VK, WGPU: ignored, "WARNING" is reported if not "NORMAL")
++NriEnum(LoaderPriority, uint8_t,
 +    NORMAL,
 +    LOW,
 +    HIGH,
@@ -304,18 +365,19 @@ index 00000000..fe6af4ed
 +// Compressed data must be valid, checking the integrity is up to the app: only some problems are detected and reported as a failure, others lead to wrong data, a crash or "DEVICE_LOST"
 +NriEnum(LoaderDecompressionPath, uint8_t,
 +    NONE,                                           // for "LoaderCompression::NONE"
-+    CPU,                                            // in "UpdateLoader" (D3D12: in threads of DirectStorage, if "LoaderDecompression::CPU" is not requested)
++    CPU,                                            // in "UpdateLoader" or "DecompressLoaderRequest" (D3D12: in threads of DirectStorage, if "LoaderDecompression::CPU" is not requested)
 +    GPU_SHADER,
 +    GPU_DRIVER
 +);
 +
 +NriStruct(LoaderDesc) {
-+    NriOptional NriPtr(Queue) queue;                // executes copies and decompression, must be "GRAPHICS" or "COMPUTE" (required, but ignored by D3D12)
++    NriOptional NriPtr(Queue) queue;                // executes copies and decompression, must be "GRAPHICS" or "COMPUTE" (D3D12: ignored, can be NULL)
 +    Nri(LoaderSource) source;                       // of all requests
 +    Nri(LoaderPriority) priority;
 +    Nri(LoaderDecompression) decompression;         // desired, use "GetLoaderDecompressionPath" to query the real one
 +    uint32_t queuedRequestMaxNum;                   // number of requests "in-flight", must be in range [1; 4032]
 +    NriOptional uint32_t stagingBufferSize;         // desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders and no open files ("WARNING" is reported otherwise)
++    NriOptional bool enableManualDecompression;     // decompress on the CPU in "DecompressLoaderRequest" instead of "UpdateLoader" (needs up to "stagingBufferSize" bytes of host memory). D3D12: used only for "LoaderDecompression::CPU", should be the same for all such loaders in the process
 +};
 +
 +NriStruct(LoaderProps) {
@@ -382,13 +444,14 @@ index 00000000..fe6af4ed
 +// Threadsafe: no, calls using the same "Loader" must be synchronized externally, but different loaders can be used in different threads
 +// - "OpenLoaderFile", "CloseLoaderFile" and "GetLoaderFileSize" are threadsafe
 +// - "UpdateLoader" must be synchronized with other usages of "LoaderDesc::queue" (as with "QueueSubmit")
++// - "DecompressLoaderRequest" is threadsafe, but must be not in progress in "DestroyLoader"
 +NriStruct(LoaderInterface) {
 +    Nri(Result)                     (NRI_CALL *CreateLoader)                (NriRef(Device) device, const NriRef(LoaderDesc) loaderDesc, NriOut NriRef(Loader*) loader);
-+    void                            (NRI_CALL *DestroyLoader)               (NriPtr(Loader) loader); // all batches must be completed
++    void                            (NRI_CALL *DestroyLoader)               (NriPtr(Loader) loader); // all batches must be completed, if the loader has not failed (see "UpdateLoader")
 +
-+    // Files can be used by all loaders
++    // Files can be used by all loaders. Windows: an open file can't be overwritten, replaced or deleted
 +    Nri(Result)                     (NRI_CALL *OpenLoaderFile)              (NriRef(Device) device, const char* path, NriOut NriRef(LoaderFile*) loaderFile); // "path" is in UTF-8
-+    void                            (NRI_CALL *CloseLoaderFile)             (NriPtr(LoaderFile) loaderFile); // all batches using the file must be completed
++    void                            (NRI_CALL *CloseLoaderFile)             (NriPtr(LoaderFile) loaderFile); // all batches using the file must be completed or their loader destroyed
 +    uint64_t                        (NRI_CALL *GetLoaderFileSize)           (const NriRef(LoaderFile) loaderFile);
 +
 +    // What is really used
@@ -398,9 +461,14 @@ index 00000000..fe6af4ed
 +    // Starts loading. If "queuedRequestMaxNum" gets exceeded, nothing is submitted and "NOT_READY" is returned: call "UpdateLoader" and try again
 +    Nri(Result)                     (NRI_CALL *SubmitLoaderBatch)           (NriRef(Loader) loader, const NriRef(LoaderBatchDesc) loaderBatchDesc, NriOut NriRef(LoaderBatch) loaderBatch);
 +
-+    // Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread
-+    // If it fails, the loader can't be used anymore and "signalFences" of pending batches don't get signaled: wait for idle, call "DestroyLoader" and only then "CloseLoaderFile"
++    // Advances pending batches without waiting
++    // If it fails, the loader can't be used anymore and doesn't signal "signalFences" of pending batches ("GetFenceValue" can return "UINT64_MAX" if the device is lost, i.e. check "GetLoaderBatchResult"): wait for idle, stop using "DecompressLoaderRequest", call "DestroyLoader" and only then "CloseLoaderFile"
 +    Nri(Result)                     (NRI_CALL *UpdateLoader)                (NriRef(Loader) loader);
++
++    // Decompresses the next request on the CPU, "false" - nothing to do at the moment. Requires "enableManualDecompression"
++    // Batches needing CPU decompression don't complete without it, even if canceled: call it after "UpdateLoader" while batches are pending, from any number of threads
++    // "HOST_MEMORY" destinations (except D3D12) and unsupported D3D11 textures need it, even if "GetLoaderDecompressionPath" returns a GPU path
++    bool                            (NRI_CALL *DecompressLoaderRequest)     (NriRef(Loader) loader);
 +
 +    // "NOT_READY" - pending, "SUCCESS" - completed, "EXT_ERROR" - completed, but some requests have failed and their destinations are undefined (details are reported), otherwise the loader has failed (see "UpdateLoader")
 +    // Can be used for the last "queuedRequestMaxNum" batches
@@ -411,20 +479,44 @@ index 00000000..fe6af4ed
 +};
 +
 +NriNamespaceEnd
+diff --git a/Include/NRI.h b/Include/NRI.h
+index 7d066bb8..7c60039d 100644
+--- a/Include/NRI.h
++++ b/Include/NRI.h
+@@ -226,7 +226,7 @@ NriStruct(CoreInterface) {
+     Nri(Result)         (NRI_CALL *QueueWaitIdle)                   (NriPtr(Queue) queue);
+     Nri(Result)         (NRI_CALL *DeviceWaitIdle)                  (NriPtr(Device) device);
+     void                (NRI_CALL *Wait)                            (NriRef(Fence) fence, uint64_t value); // on host
+-    uint64_t            (NRI_CALL *GetFenceValue)                   (NriRef(Fence) fence);
++    uint64_t            (NRI_CALL *GetFenceValue)                   (NriRef(Fence) fence); // D3D11, D3D12, VK: "UINT64_MAX" if the device is lost
+ 
+     // Command allocator
+     void                (NRI_CALL *ResetCommandAllocator)           (NriRef(CommandAllocator) commandAllocator);
 diff --git a/Include/NRIDescs.h b/Include/NRIDescs.h
-index c3c8b200..6b09bf35 100644
+index c3c8b200..4fcdc965 100644
 --- a/Include/NRIDescs.h
 +++ b/Include/NRIDescs.h
+@@ -111,8 +111,8 @@ NriBits(GraphicsAPI, uint8_t,
+ NriEnum(Result, int8_t,
+     // All bad, but optionally require an action ("callbackInterface.AbortExecution" is not triggered)
+     EXT_ERROR               = -5,   // a potentially recoverable 3rd party SDK failure; details are reported
+-    NOT_READY               = -4,   // VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry
+-    DEVICE_LOST             = -3,   // may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent"
++    NOT_READY               = -4,   // VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry. "NRILoader": a batch is pending or doesn't fit
++    DEVICE_LOST             = -3,   // may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent", "UpdateLoader", "GetLoaderBatchResult"
+     OUT_OF_DATE             = -2,   // D3D12: shader cache is stale, VK/WGPU: swap chain is out of date (can occur without "features.resizableSwapChain")
+     INVALID_SDK             = -1,   // D3D12: some interfaces are missing (potential reasons: unable to load "D3D12Core.dll", version or SDK mismatch, developer mode is not enabled)
+ 
 @@ -2364,6 +2364,7 @@ NriStruct(DeviceDesc) {
          bool geometryShader;                                      // Geometry shader stage
          bool meshShader;                                          // NRIMeshShader
          bool lowLatency;                                          // NRILowLatency
-+        bool loader;                                              // NRILoader (D3D12: requires DirectStorage DLLs, Metal: unsupported)
++        bool loader;                                              // NRILoader (D3D12: requires DirectStorage DLLs, METAL: unsupported)
          bool descriptorHeap;                                      // NRIDescriptorHeap
          bool video;                                               // NRIVideo
          bool componentSwizzle;                                    // see "ComponentSwizzle" (D3D11: unsupported)
 diff --git a/README.md b/README.md
-index 44d60b85..9e0f94db 100644
+index 44d60b85..98b595e6 100644
 --- a/README.md
 +++ b/README.md
 @@ -54,6 +54,7 @@ Available interfaces:
@@ -435,14 +527,32 @@ index 44d60b85..9e0f94db 100644
  - `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
  - `NRIMeshShader.h` - mesh shaders
  - `NRIRayTracing.h` - ray tracing
+@@ -98,7 +99,7 @@ Notes:
+ - *Xlib* and *Wayland* can both be enabled
+ - Minimum supported Windows version is Windows 8.1 (backend requirements may be higher)
+ - *Metal 4* backend requires macOS 26+ or iOS 26+ (iPadOS included) and Xcode 26+ (with `MetalToolchain` component), *metal-cpp* is fetched automatically, native `.metallib` shaders must follow `NRI.metal` ABI, *DXIL* support requires *Metal Shader Converter* 4.0.1 (macOS and iOS devices, no simulator), offline converted *DXIL* (*ShaderMake* `--metalFromDXIL` bundles) works everywhere (see `NRIWrapperMetal.h`)
+-- *iOS*: `-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos|iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64` (a separate build folder per SDK, with the *Xcode* generator *MetalFX* linking follows `CMAKE_OSX_SYSROOT`, static library by default, no *VK*, *WebGPU*, *NVTX* and *NIS*, no *MetalFX* and *Metal Shader Converter* in the simulator)
++- *iOS*: `-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos|iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64` (a separate build folder per SDK, with the *Xcode* generator *MetalFX* linking follows `CMAKE_OSX_SYSROOT`, static library by default, no *VK*, *WebGPU*, *NVTX*, *NIS* and `NRILoader`, no *MetalFX* and *Metal Shader Converter* in the simulator)
+ - static `NRI` provides *metal-cpp* private implementation (`NS/MTL/CA/MTLFX_PRIVATE_IMPLEMENTATION`), set `NRI_METAL_CPP_PRIVATE_IMPLEMENTATION = OFF` if the app compiles it itself
+ - *Metal Shader Converter* is required for building if `NRI_ENABLE_METAL_SHADER_CONVERTER` is on (`/usr/local/lib` on macOS, `/usr/local/lib_iOS` for iOS devices). Apple's *Metal Shader Converter* license permits distributing its dynamic libraries for shader conversion:
+     - shared `NRI` copies `libmetalirconverter.dylib` next to itself and finds it via `@loader_path` or the app `Frameworks` folder, `3-PrepareSDK` puts it into `Lib` (without Apple's license text, which comes with the *Metal Shader Converter* installer)
 @@ -130,6 +131,7 @@ Notes:
  - `NRI_ENABLE_VALIDATION_SUPPORT` - Enable Validation backend (otherwise `enableNRIValidation` is ignored)
  - `NRI_ENABLE_NIS_SDK` - Enable NVIDIA Image Scaling SDK
  - `NRI_ENABLE_IMGUI_EXTENSION` - Enable `NRIImgui` extension
-+- `NRI_ENABLE_LOADER_EXTENSION` - Enable `NRILoader` extension
++- `NRI_ENABLE_LOADER_EXTENSION` - Enable `NRILoader` extension (*D3D12*: `dstorage.dll` and `dstoragecore.dll` must be placed next to the executable)
  - `NRI_STREAMER_THREAD_SAFE` - `NRIStreamer` thread safety (`OFF` is faster)
  - `NRI_ENABLE_D3D11_SUPPORT` - Enable *D3D11* backend
  - `NRI_ENABLE_D3D12_SUPPORT` - Enable *D3D12* backend
+@@ -166,7 +168,7 @@ Supported (instance):
+ - _VK_KHR_get_surface_capabilities2_, _VK_KHR_surface_, _VK_KHR_win32_surface_, _VK_KHR_xlib_surface_, _VK_KHR_wayland_surface_, _VK_KHR_android_surface_, _VK_EXT_metal_surface_, _VK_EXT_swapchain_colorspace_, _VK_EXT_debug_utils_, _VK_EXT_surface_maintenance1_
+ 
+ Supported:
+-- _VK_KHR_external_memory_win32_, _VK_KHR_external_semaphore_win32_, _VK_KHR_external_memory_fd_, _VK_KHR_external_semaphore_fd_, _VK_KHR_copy_commands2_, _VK_KHR_dynamic_rendering_, _VK_KHR_format_feature_flags2_, _VK_KHR_swapchain_, _VK_KHR_present_id2_, _VK_KHR_present_wait2_, _VK_KHR_swapchain_mutable_format_, _VK_KHR_push_descriptor_, _VK_KHR_maintenance4_, _VK_KHR_maintenance5_, _VK_KHR_maintenance6_, _VK_KHR_maintenance7_, _VK_KHR_maintenance8_, _VK_KHR_maintenance9_, _VK_KHR_maintenance10_, _VK_KHR_extended_flags_, _VK_KHR_line_rasterization_, _VK_KHR_vertex_attribute_divisor_, _VK_KHR_fragment_shading_rate_, _VK_KHR_pipeline_library_, _VK_KHR_ray_tracing_pipeline_, _VK_KHR_acceleration_structure_ (depends on _VK_KHR_deferred_host_operations_), _VK_KHR_ray_query_, _VK_KHR_ray_tracing_position_fetch_, _VK_KHR_ray_tracing_maintenance1_, _VK_KHR_fragment_shader_barycentric_, _VK_KHR_shader_clock_, _VK_KHR_compute_shader_derivatives_, _VK_KHR_unified_image_layouts_, _VK_KHR_shader_integer_dot_product_, _VK_KHR_shader_untyped_pointers_, _VK_KHR_sampler_ycbcr_conversion_, _VK_KHR_load_store_op_none_, _VK_KHR_dynamic_rendering_local_read_, _VK_EXT_extended_dynamic_state_, _VK_EXT_calibrated_timestamps_, _VK_KHR_calibrated_timestamps_, _VK_EXT_pipeline_creation_cache_control_, _VK_EXT_pipeline_robustness_, _VK_EXT_host_image_copy_, _VK_EXT_hdr_metadata_, _VK_EXT_load_store_op_none_, _VK_EXT_image_robustness_, _VK_EXT_subgroup_size_control_, _VK_EXT_mutable_descriptor_type_, _VK_EXT_descriptor_heap_, _VK_EXT_swapchain_maintenance1_, _VK_EXT_present_mode_fifo_latest_ready_, _VK_EXT_present_timing_, _VK_EXT_opacity_micromap_, _VK_EXT_ray_tracing_invocation_reorder_, _VK_EXT_sample_locations_, _VK_EXT_conservative_rasterization_, _VK_EXT_mesh_shader_, _VK_EXT_shader_atomic_float_, _VK_EXT_shader_atomic_float2_, _VK_EXT_memory_budget_, _VK_EXT_memory_priority_, _VK_EXT_image_sliced_view_of_3d_, _VK_EXT_custom_border_color_, _VK_EXT_robustness2_, _VK_EXT_fragment_shader_interlock_, _VK_EXT_zero_initialize_device_memory_, _VK_EXT_device_fault_, _VK_KHR_video_queue_, _VK_KHR_video_decode_queue_, _VK_KHR_video_encode_queue_, _VK_KHR_video_decode_h264_, _VK_KHR_video_decode_h265_, _VK_KHR_video_decode_av1_, _VK_KHR_video_encode_h264_, _VK_KHR_video_encode_h265_, _VK_KHR_video_encode_av1_, _VK_KHR_video_maintenance1_, _VK_KHR_video_maintenance2_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
++- _VK_KHR_external_memory_win32_, _VK_KHR_external_semaphore_win32_, _VK_KHR_external_memory_fd_, _VK_KHR_external_semaphore_fd_, _VK_KHR_copy_commands2_, _VK_KHR_dynamic_rendering_, _VK_KHR_format_feature_flags2_, _VK_KHR_swapchain_, _VK_KHR_present_id2_, _VK_KHR_present_wait2_, _VK_KHR_swapchain_mutable_format_, _VK_KHR_push_descriptor_, _VK_KHR_maintenance4_, _VK_KHR_maintenance5_, _VK_KHR_maintenance6_, _VK_KHR_maintenance7_, _VK_KHR_maintenance8_, _VK_KHR_maintenance9_, _VK_KHR_maintenance10_, _VK_KHR_extended_flags_, _VK_KHR_line_rasterization_, _VK_KHR_vertex_attribute_divisor_, _VK_KHR_fragment_shading_rate_, _VK_KHR_pipeline_library_, _VK_KHR_ray_tracing_pipeline_, _VK_KHR_acceleration_structure_ (depends on _VK_KHR_deferred_host_operations_), _VK_KHR_ray_query_, _VK_KHR_ray_tracing_position_fetch_, _VK_KHR_ray_tracing_maintenance1_, _VK_KHR_fragment_shader_barycentric_, _VK_KHR_shader_clock_, _VK_KHR_compute_shader_derivatives_, _VK_KHR_unified_image_layouts_, _VK_KHR_shader_integer_dot_product_, _VK_KHR_shader_untyped_pointers_, _VK_KHR_sampler_ycbcr_conversion_, _VK_KHR_load_store_op_none_, _VK_KHR_dynamic_rendering_local_read_, _VK_EXT_extended_dynamic_state_, _VK_EXT_calibrated_timestamps_, _VK_KHR_calibrated_timestamps_, _VK_EXT_pipeline_creation_cache_control_, _VK_EXT_pipeline_robustness_, _VK_EXT_host_image_copy_, _VK_EXT_hdr_metadata_, _VK_EXT_load_store_op_none_, _VK_EXT_image_robustness_, _VK_EXT_subgroup_size_control_, _VK_EXT_mutable_descriptor_type_, _VK_EXT_descriptor_heap_, _VK_EXT_swapchain_maintenance1_, _VK_EXT_present_mode_fifo_latest_ready_, _VK_EXT_present_timing_, _VK_EXT_opacity_micromap_, _VK_EXT_ray_tracing_invocation_reorder_, _VK_EXT_sample_locations_, _VK_EXT_conservative_rasterization_, _VK_EXT_mesh_shader_, _VK_EXT_shader_atomic_float_, _VK_EXT_shader_atomic_float2_, _VK_EXT_memory_budget_, _VK_EXT_memory_decompression_, _VK_EXT_memory_priority_, _VK_EXT_image_sliced_view_of_3d_, _VK_EXT_custom_border_color_, _VK_EXT_robustness2_, _VK_EXT_fragment_shader_interlock_, _VK_EXT_zero_initialize_device_memory_, _VK_EXT_device_fault_, _VK_KHR_video_queue_, _VK_KHR_video_decode_queue_, _VK_KHR_video_encode_queue_, _VK_KHR_video_decode_h264_, _VK_KHR_video_decode_h265_, _VK_KHR_video_decode_av1_, _VK_KHR_video_encode_h264_, _VK_KHR_video_encode_h265_, _VK_KHR_video_encode_av1_, _VK_KHR_video_maintenance1_, _VK_KHR_video_maintenance2_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
+ 
+ Presentation IDs and waits use _VK_KHR_present_id2_ and _VK_KHR_present_wait2_ exclusively, with support queried for each surface. The original extensions are not used as a fallback.
+ 
 diff --git a/Shaders/Loader.cs.hlsl b/Shaders/Loader.cs.hlsl
 new file mode 100644
 index 00000000..52e993d5
@@ -1298,7 +1408,7 @@ index 818e90d7..af9ea9a4 100644
      m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
      m_Desc.features.lineSmoothing = true;
 diff --git a/Source/D3D11/ImplD3D11.cpp b/Source/D3D11/ImplD3D11.cpp
-index 7b7edbc7..ce18a9a6 100644
+index 7b7edbc7..583490e0 100644
 --- a/Source/D3D11/ImplD3D11.cpp
 +++ b/Source/D3D11/ImplD3D11.cpp
 @@ -23,9 +23,12 @@
@@ -1322,7 +1432,7 @@ index 7b7edbc7..ce18a9a6 100644
  #include "MemoryD3D11.hpp"
  #include "PipelineCacheD3D11.hpp"
  #include "PipelineD3D11.hpp"
-@@ -1110,6 +1114,79 @@ Result DeviceD3D11::FillFunctionTable(ImguiInterface& table) const {
+@@ -1110,6 +1114,84 @@ Result DeviceD3D11::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -1371,6 +1481,10 @@ index 7b7edbc7..ce18a9a6 100644
 +    return ((LoaderImpl&)loader).Update();
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
++    return ((LoaderImpl&)loader).DecompressRequest();
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
 +    return ((LoaderImpl&)loader).GetBatchResult(loaderBatch);
 +}
@@ -1389,6 +1503,7 @@ index 7b7edbc7..ce18a9a6 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -2093,7 +2208,7 @@ index 28648ec0..4a9a7136 100644
          : m_Device(device) {
      }
 diff --git a/Source/D3D12/ImplD3D12.cpp b/Source/D3D12/ImplD3D12.cpp
-index d1d0e162..4137f14f 100644
+index d1d0e162..499a8899 100644
 --- a/Source/D3D12/ImplD3D12.cpp
 +++ b/Source/D3D12/ImplD3D12.cpp
 @@ -28,10 +28,13 @@
@@ -2118,7 +2233,7 @@ index d1d0e162..4137f14f 100644
  #include "MemoryD3D12.hpp"
  #include "MicromapD3D12.hpp"
  #include "PipelineCacheD3D12.hpp"
-@@ -943,6 +947,82 @@ Result DeviceD3D12::FillFunctionTable(ImguiInterface& table) const {
+@@ -943,6 +947,87 @@ Result DeviceD3D12::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -2167,6 +2282,10 @@ index d1d0e162..4137f14f 100644
 +    return ((LoaderD3D12&)loader).Update();
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
++    return ((LoaderD3D12&)loader).DecompressRequest();
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
 +    return ((LoaderD3D12&)loader).GetBatchResult(loaderBatch);
 +}
@@ -2188,6 +2307,7 @@ index d1d0e162..4137f14f 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -2203,10 +2323,10 @@ index d1d0e162..4137f14f 100644
  
 diff --git a/Source/D3D12/LoaderD3D12.h b/Source/D3D12/LoaderD3D12.h
 new file mode 100644
-index 00000000..acbd85eb
+index 00000000..035c8db2
 --- /dev/null
 +++ b/Source/D3D12/LoaderD3D12.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,96 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -2273,13 +2393,13 @@ index 00000000..acbd85eb
 +
 +    void Cancel(uint64_t mask, uint64_t value);
 +    void GetProps(LoaderProps& loaderProps) const;
++    bool DecompressRequest();
 +    Result Update();
 +    Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
 +    Result GetBatchResult(LoaderBatch loaderBatch);
 +    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression) const;
 +
 +private:
-+    void Decompress();
 +    void FillRequest(const LoaderRequestDesc& requestDesc, DSTORAGE_REQUEST& request) const;
 +    Result CompleteRequests();
 +
@@ -2297,6 +2417,7 @@ index 00000000..acbd85eb
 +    uint64_t m_CompletedRequestNum = 0;
 +    LoaderSource m_Source = LoaderSource::FILE;
 +    LoaderDecompressionPath m_DecompressionPath = LoaderDecompressionPath::CPU;
++    bool m_IsManualDecompression = false;
 +};
 +
 +} // namespace nri
@@ -2304,10 +2425,10 @@ index 00000000..acbd85eb
 +#endif
 diff --git a/Source/D3D12/LoaderD3D12.hpp b/Source/D3D12/LoaderD3D12.hpp
 new file mode 100644
-index 00000000..54afa422
+index 00000000..7388ca38
 --- /dev/null
 +++ b/Source/D3D12/LoaderD3D12.hpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,434 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -2329,9 +2450,14 @@ index 00000000..54afa422
 +}
 +
 +// DirectStorage releases its decompression resources if there are no more queues, but doesn't wait for their initialization on the GPU. A decompression request can be completed only after it.
-+// Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader"
-+static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
++// Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader" or "DecompressLoaderRequest"
++static inline void WaitForDecompressionInitialization(DeviceD3D12& device, IDStorageQueue2& loaderQueue) {
 +    if (FAILED(device->GetDeviceRemovedReason()))
++        return;
++
++    // Nothing to wait for without decompression on the GPU. Also the request never completes, if the application has disabled built-in decompression on the CPU too
++    constexpr uint32_t gpuBits = DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED | DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK;
++    if (!(loaderQueue.GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_GDEFLATE) & gpuBits))
 +        return;
 +
 +    constexpr uint32_t SIZE = 4;
@@ -2412,7 +2538,7 @@ index 00000000..54afa422
 +        std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
 +
 +        if (--DirectStorageExt::loaderNum == 0)
-+            WaitForDecompressionInitialization(m_Device);
++            WaitForDecompressionInitialization(m_Device, *m_Queue);
 +
 +        // Released under the lock, because the staging buffer can't be changed if there are queues
 +        m_Queue->Close();
@@ -2428,6 +2554,7 @@ index 00000000..54afa422
 +    IDStorageFactory1* factory = m_Device.GetDirectStorageFactory();
 +
 +    m_Source = loaderDesc.source;
++    m_IsManualDecompression = loaderDesc.enableManualDecompression;
 +    m_Requests.resize(loaderDesc.queuedRequestMaxNum);
 +    m_Batches.resize(loaderDesc.queuedRequestMaxNum);
 +
@@ -2672,28 +2799,43 @@ index 00000000..54afa422
 +    return Result::SUCCESS;
 +}
 +
-+// The queue is process-wide, i.e. requests can belong to other loaders
-+void LoaderD3D12::Decompress() {
++// The queue is process-wide, i.e. requests can belong to other loaders. Can be called by several threads at once and in parallel with other methods. A canceled request also needs a result: DirectStorage doesn't complete it earlier, because the destination can be in use
++NRI_INLINE bool LoaderD3D12::DecompressRequest() {
++    if (!m_CustomDecompressionQueue)
++        return false;
++
 +    DSTORAGE_CUSTOM_DECOMPRESSION_REQUEST request = {};
 +    uint32_t requestNum = 0;
-+    while (SUCCEEDED(m_CustomDecompressionQueue->GetRequests1(DSTORAGE_GET_REQUEST_FLAG_SELECT_CUSTOM, 1, &request, &requestNum)) && requestNum) {
++    {
++        std::lock_guard<std::mutex> lock(DirectStorageExt::customDecompressionMutex);
++
++        HRESULT hr = m_CustomDecompressionQueue->GetRequests1(DSTORAGE_GET_REQUEST_FLAG_SELECT_CUSTOM, 1, &request, &requestNum);
++        if (FAILED(hr) || !requestNum)
++            return false;
++    }
++
++    DSTORAGE_CUSTOM_DECOMPRESSION_RESULT customResult = {};
++    customResult.Id = request.Id;
++
++    if (request.CompressionFormat == LOADER_CUSTOM_GDEFLATE) {
 +        bool isWriteCombined = (request.Flags & DSTORAGE_CUSTOM_DECOMPRESSION_FLAG_DEST_IN_UPLOAD_HEAP) != 0;
 +
-+        DSTORAGE_CUSTOM_DECOMPRESSION_RESULT result = {};
-+        result.Id = request.Id;
++        Result result = m_Decoder.Decompress((uint8_t*)request.SrcBuffer, (uint32_t)request.SrcSize, (uint8_t*)request.DstBuffer, (uint32_t)request.DstSize, isWriteCombined);
++        if (result != Result::SUCCESS)
++            customResult.Result = result == Result::OUT_OF_MEMORY ? E_OUTOFMEMORY : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
++    } else
++        customResult.Result = E_NOTIMPL;
 +
-+        if (request.CompressionFormat != LOADER_CUSTOM_GDEFLATE)
-+            result.Result = E_NOTIMPL;
-+        else if (!m_Decoder.Decompress((uint8_t*)request.SrcBuffer, (uint32_t)request.SrcSize, (uint8_t*)request.DstBuffer, (uint32_t)request.DstSize, isWriteCombined))
-+            result.Result = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
++    m_CustomDecompressionQueue->SetRequestResults(1, &customResult);
 +
-+        m_CustomDecompressionQueue->SetRequestResults(1, &result);
-+    }
++    return true;
 +}
 +
 +NRI_INLINE Result LoaderD3D12::Update() {
-+    if (m_CustomDecompressionQueue)
-+        Decompress();
++    if (!m_IsManualDecompression) {
++        while (DecompressRequest())
++            ;
++    }
 +
 +    return CompleteRequests();
 +}
@@ -2722,7 +2864,7 @@ index 00000000..54afa422
 +
 +#endif
 diff --git a/Source/D3D12/SharedD3D12.h b/Source/D3D12/SharedD3D12.h
-index ba5f761e..9e52a7d5 100644
+index ba5f761e..808bdcaa 100644
 --- a/Source/D3D12/SharedD3D12.h
 +++ b/Source/D3D12/SharedD3D12.h
 @@ -8,6 +8,10 @@
@@ -2736,7 +2878,7 @@ index ba5f761e..9e52a7d5 100644
  #include <mutex>
  
  // Non-Agility diagnostics accept an opaque factory pointer
-@@ -284,4 +288,51 @@ struct PixExt {
+@@ -284,4 +288,52 @@ struct PixExt {
      nri::Library* library;
  };
  
@@ -2774,6 +2916,7 @@ index ba5f761e..9e52a7d5 100644
 +
 +    // Process-wide, because the factory is
 +    inline static std::mutex processMutex;
++    inline static std::mutex customDecompressionMutex; // "GetRequests1" is not documented as threadsafe
 +    inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried, the app must not change it
 +    inline static uint32_t loaderNum = 0;
 +
@@ -2789,7 +2932,7 @@ index ba5f761e..9e52a7d5 100644
 +
  #include "DeviceD3D12.h"
 diff --git a/Source/NONE/ImplNONE.cpp b/Source/NONE/ImplNONE.cpp
-index f0e01a9f..ee8940c7 100644
+index f0e01a9f..cae6e0f1 100644
 --- a/Source/NONE/ImplNONE.cpp
 +++ b/Source/NONE/ImplNONE.cpp
 @@ -186,6 +186,9 @@ struct DeviceNONE final : public DeviceBase {
@@ -2812,7 +2955,7 @@ index f0e01a9f..ee8940c7 100644
  
  private:
      DeviceDesc m_Desc = {};
-@@ -970,6 +976,80 @@ Result DeviceNONE::FillFunctionTable(ImguiInterface& table) const {
+@@ -970,6 +976,85 @@ Result DeviceNONE::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -2863,6 +3006,10 @@ index f0e01a9f..ee8940c7 100644
 +    return Result::SUCCESS;
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader&) {
++    return false;
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader&, LoaderBatch) {
 +    return Result::SUCCESS;
 +}
@@ -2880,6 +3027,7 @@ index f0e01a9f..ee8940c7 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -2910,10 +3058,10 @@ index 83807aa3..48cfe55b 100644
      }
 diff --git a/Source/Shared/LoaderInterface.h b/Source/Shared/LoaderInterface.h
 new file mode 100644
-index 00000000..f0b4e00e
+index 00000000..0a3669ba
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.h
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,488 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -3140,21 +3288,31 @@ index 00000000..f0b4e00e
 +//============================================================================================================================================================================================
 +#pragma region[  Decompression on the host  ]
 +
++struct LoaderDecoderContext {
++    libdeflate_gdeflate_decompressor* gdeflate;
++    uint8_t* tileMemory; // for write-combined memory
++};
++
++// Threadsafe
 +struct LoaderDecoder {
 +    inline LoaderDecoder(Device& device)
 +        : m_Device(device)
-+        , m_TileMemory(((DeviceBase&)device).GetStdAllocator()) {
++        , m_Contexts(((DeviceBase&)device).GetStdAllocator()) {
 +    }
 +
 +    ~LoaderDecoder();
 +
 +    Result Create();
-+    bool Decompress(const uint8_t* src, uint32_t srcSize, uint8_t* dst, uint32_t dstSize, bool isWriteCombined); // "false" - corrupted data
++    Result Decompress(const uint8_t* src, uint32_t srcSize, uint8_t* dst, uint32_t dstSize, bool isWriteCombined); // "FAILURE" - corrupted data
++
++private:
++    void DestroyContext(LoaderDecoderContext& context) const;
++    Result CreateContext(LoaderDecoderContext& context) const;
 +
 +private:
 +    Device& m_Device;
-+    libdeflate_gdeflate_decompressor* m_GDeflate = nullptr;
-+    Vector<uint8_t> m_TileMemory; // for write-combined memory
++    Vector<LoaderDecoderContext> m_Contexts; // not in use
++    Lock m_Lock;
 +};
 +
 +#pragma endregion
@@ -3180,8 +3338,11 @@ index 00000000..f0b4e00e
 +    uint32_t mergedNum;  // number of next requests using "read"
 +    uint64_t stagingOffset;
 +    uint64_t outputOffset; // decompression on the GPU
++    uint8_t* decompressedData;  // manual decompression, "NULL" - unused
++    uint64_t decompressedEnd;   // in the host memory, 0 - unused
 +    uint32_t tileOffset;
 +    uint32_t tileNum;
++    Result decompressionResult; // "NOT_READY" - in progress, protected by "m_Lock"
 +    LoaderRequestState state;
 +    bool isCanceled;
 +};
@@ -3252,6 +3413,7 @@ index 00000000..f0b4e00e
 +
 +    void Cancel(uint64_t mask, uint64_t value);
 +    void GetProps(LoaderProps& loaderProps) const;
++    bool DecompressRequest();
 +    Result Update();
 +    Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
 +    Result GetBatchResult(LoaderBatch loaderBatch);
@@ -3312,9 +3474,14 @@ index 00000000..f0b4e00e
 +
 +private:
 +    void StartReads();
++    void StartManualDecompression();
 +    void CheckRead(LoaderRequest& request, int64_t result);
 +    void CopyOnHost(LoaderRequest& request);
++    void FailDecompression(LoaderRequest& request, Result result);
 +    void FailRequest(LoaderRequest& request, const char* reason, int32_t error = 0);
++    bool AllocateHostMemory();
++    bool CompleteRead(uint64_t requestNum);
++    bool IsWaitFenceReached(const LoaderRequest& request) const;
 +    bool Stage(LoaderRequest& request);
 +    bool ProcessRequest(LoaderRequest& request);
 +
@@ -3326,7 +3493,6 @@ index 00000000..f0b4e00e
 +    Device& m_Device;
 +    const CoreInterface& m_iCore;
 +    Vector<LoaderTileDesc> m_Tiles;                // of the current submission
-+    Vector<uint8_t> m_HostMemory;                  // for "CopyFromHost", allocated on demand
 +    std::array<Descriptor*, 3> m_Descriptors = {}; // "Input", "Output" and "Status"
 +    Buffer* m_StagingBuffer = nullptr;
 +    Buffer* m_InputBuffer = nullptr; // mirrors "m_StagingBuffer"
@@ -3342,12 +3508,15 @@ index 00000000..f0b4e00e
 +    LoaderReadQueue m_ReadQueue;
 +    LoaderDecoder m_Decoder;
 +    LoaderRing m_ReadRing;
++    LoaderRing m_HostRing; // manual decompression
 +    LoaderRing m_StagingRing;
-+    Vector<LoaderRequest> m_Requests;       // ring
-+    Vector<LoaderBatchState> m_Batches;     // ring
-+    Vector<FenceSubmitDesc> m_WaitFences;   // of the current submission
-+    Vector<FenceSubmitDesc> m_SignalFences; // of the current submission
++    Vector<LoaderRequest> m_Requests;                // ring
++    Vector<LoaderRequest*> m_DecompressionRequests;  // ring, protected by "m_Lock"
++    Vector<LoaderBatchState> m_Batches;              // ring
++    Vector<FenceSubmitDesc> m_WaitFences;            // of the current submission
++    Vector<FenceSubmitDesc> m_SignalFences;          // of the current submission
 +    uint8_t* m_ReadBuffer = nullptr;
++    uint8_t* m_HostMemory = nullptr; // for "CopyFromHost" and manual decompression, allocated on demand
 +
 +    Fence* m_Fence = nullptr;
 +    PipelineLayout* m_PipelineLayout = nullptr;
@@ -3358,9 +3527,14 @@ index 00000000..f0b4e00e
 +    // Total number of requests which are...
 +    uint64_t m_SubmittedRequestNum = 0; // ...submitted by the user
 +    uint64_t m_StartedRequestNum = 0;   // ...reading or read
++    uint64_t m_PreparedRequestNum = 0;  // ...read and passed to manual decompression, if needed
 +    uint64_t m_ProcessedRequestNum = 0; // ...ready for "Submit"
 +    uint64_t m_RecordedRequestNum = 0;  // ...submitted to the GPU
 +    uint64_t m_CompletedRequestNum = 0;
++
++    // Manual decompression, protected by "m_Lock"
++    uint64_t m_QueuedDecompressionNum = 0;
++    uint64_t m_StartedDecompressionNum = 0;
 +
 +    uint64_t m_BatchNum = 0;
 +    uint64_t m_RecordedBatchNum = 0;
@@ -3368,6 +3542,7 @@ index 00000000..f0b4e00e
 +    uint64_t m_StagingEnd = 0; // of the current submission
 +    uint64_t m_OutputEnd = 0;  // of the current submission
 +    Result m_Result = Result::SUCCESS; // a failed submission can't be repeated
++    Lock m_Lock;                       // manual decompression
 +};
 +
 +#pragma endregion
@@ -3377,10 +3552,10 @@ index 00000000..f0b4e00e
 +#endif
 diff --git a/Source/Shared/LoaderInterface.hpp b/Source/Shared/LoaderInterface.hpp
 new file mode 100644
-index 00000000..2469f506
+index 00000000..54049790
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.hpp
-@@ -0,0 +1,1308 @@
+@@ -0,0 +1,1483 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -3518,11 +3693,18 @@ index 00000000..2469f506
 +}
 +
 +Result LoaderFileImpl::Create(const char* path) {
++    // Not all file systems support unbuffered reads, some refuse them only while reading
 +#        ifdef O_DIRECT
 +    m_File = open(path, O_RDONLY | O_CLOEXEC | O_DIRECT);
++    if (m_File >= 0) {
++        alignas(LOADER_READ_ALIGNMENT) std::array<uint8_t, LOADER_READ_ALIGNMENT> data;
++        if (pread(m_File, data.data(), data.size(), 0) < 0) {
++            close(m_File);
++            m_File = -1;
++        }
++    }
 +#        endif
 +
-+    // Not all file systems support unbuffered reads
 +    if (m_File < 0)
 +        m_File = open(path, O_RDONLY | O_CLOEXEC);
 +
@@ -3749,43 +3931,81 @@ index 00000000..2469f506
 +}
 +
 +LoaderDecoder::~LoaderDecoder() {
-+    libdeflate_free_gdeflate_decompressor(m_GDeflate);
++    for (LoaderDecoderContext& context : m_Contexts)
++        DestroyContext(context);
 +}
 +
++// The first context is created in advance, others - if several threads decompress at once
 +Result LoaderDecoder::Create() {
-+    m_GDeflate = libdeflate_alloc_gdeflate_decompressor();
-+    if (!m_GDeflate)
-+        return Result::OUT_OF_MEMORY;
++    LoaderDecoderContext context = {};
++    Result result = CreateContext(context);
++    if (result == Result::SUCCESS)
++        m_Contexts.push_back(context);
 +
-+    m_TileMemory.resize(LOADER_TILE_SIZE);
-+
-+    return Result::SUCCESS;
++    return result;
 +}
 +
-+bool LoaderDecoder::Decompress(const uint8_t* src, uint32_t srcSize, uint8_t* dst, uint32_t dstSize, bool isWriteCombined) {
++Result LoaderDecoder::CreateContext(LoaderDecoderContext& context) const {
++    const AllocationCallbacks& allocationCallbacks = ((DeviceBase&)m_Device).GetAllocationCallbacks();
++
++    context.gdeflate = libdeflate_alloc_gdeflate_decompressor();
++    context.tileMemory = (uint8_t*)allocationCallbacks.Allocate(allocationCallbacks.userArg, LOADER_TILE_SIZE, sizeof(uint64_t));
++    if (context.gdeflate && context.tileMemory)
++        return Result::SUCCESS;
++
++    DestroyContext(context);
++
++    return Result::OUT_OF_MEMORY;
++}
++
++void LoaderDecoder::DestroyContext(LoaderDecoderContext& context) const {
++    const AllocationCallbacks& allocationCallbacks = ((DeviceBase&)m_Device).GetAllocationCallbacks();
++
++    libdeflate_free_gdeflate_decompressor(context.gdeflate);
++    if (context.tileMemory)
++        allocationCallbacks.Free(allocationCallbacks.userArg, context.tileMemory);
++}
++
++Result LoaderDecoder::Decompress(const uint8_t* src, uint32_t srcSize, uint8_t* dst, uint32_t dstSize, bool isWriteCombined) {
 +    LoaderTileStream tileStream = {};
 +    if (!tileStream.Create(src, srcSize, dstSize))
-+        return false;
++        return Result::FAILURE;
 +
-+    for (uint32_t i = 0; i < tileStream.tileNum; i++) {
++    LoaderDecoderContext context = {};
++    {
++        ExclusiveScope lock(m_Lock);
++
++        if (!m_Contexts.empty()) {
++            context = m_Contexts.back();
++            m_Contexts.pop_back();
++        }
++    }
++
++    Result result = context.gdeflate ? Result::SUCCESS : CreateContext(context);
++    if (result != Result::SUCCESS)
++        return result;
++
++    for (uint32_t i = 0; i < tileStream.tileNum && result == Result::SUCCESS; i++) {
 +        LoaderTileDesc tileDesc = tileStream.GetTile(i);
 +
 +        // Decompression reads already decompressed data, which is slow in write-combined memory
-+        uint8_t* tileMemory = isWriteCombined ? m_TileMemory.data() : dst + tileDesc.outputOffset;
++        uint8_t* tileMemory = isWriteCombined ? context.tileMemory : dst + tileDesc.outputOffset;
 +        libdeflate_gdeflate_in_page page = {};
 +        page.data = src + tileDesc.inputOffset;
 +        page.nbytes = tileDesc.inputSize;
 +
 +        size_t outputSize = 0;
-+        libdeflate_result result = libdeflate_gdeflate_decompress(m_GDeflate, &page, 1, tileMemory, tileDesc.outputSize, &outputSize);
-+        if (result != LIBDEFLATE_SUCCESS || outputSize != tileDesc.outputSize)
-+            return false;
-+
-+        if (isWriteCombined)
++        libdeflate_result libdeflateResult = libdeflate_gdeflate_decompress(context.gdeflate, &page, 1, tileMemory, tileDesc.outputSize, &outputSize);
++        if (libdeflateResult != LIBDEFLATE_SUCCESS || outputSize != tileDesc.outputSize)
++            result = Result::FAILURE;
++        else if (isWriteCombined)
 +            memcpy(dst + tileDesc.outputOffset, tileMemory, tileDesc.outputSize);
 +    }
 +
-+    return true;
++    ExclusiveScope lock(m_Lock);
++    m_Contexts.push_back(context);
++
++    return result;
 +}
 +
 +bool LoaderRing::Allocate(uint64_t allocationSize, uint64_t& offset) {
@@ -3831,10 +4051,10 @@ index 00000000..2469f506
 +    : m_Device(device)
 +    , m_iCore(NRI)
 +    , m_Tiles(((DeviceBase&)device).GetStdAllocator())
-+    , m_HostMemory(((DeviceBase&)device).GetStdAllocator())
 +    , m_ReadQueue(device)
 +    , m_Decoder(device)
 +    , m_Requests(((DeviceBase&)device).GetStdAllocator())
++    , m_DecompressionRequests(((DeviceBase&)device).GetStdAllocator())
 +    , m_Batches(((DeviceBase&)device).GetStdAllocator())
 +    , m_WaitFences(((DeviceBase&)device).GetStdAllocator())
 +    , m_SignalFences(((DeviceBase&)device).GetStdAllocator()) {
@@ -3866,6 +4086,8 @@ index 00000000..2469f506
 +    const AllocationCallbacks& allocationCallbacks = ((DeviceBase&)m_Device).GetAllocationCallbacks();
 +    if (m_ReadBuffer)
 +        allocationCallbacks.Free(allocationCallbacks.userArg, m_ReadBuffer);
++    if (m_HostMemory)
++        allocationCallbacks.Free(allocationCallbacks.userArg, m_HostMemory);
 +}
 +
 +Result LoaderImpl::Create(const LoaderDesc& loaderDesc) {
@@ -3898,6 +4120,7 @@ index 00000000..2469f506
 +    m_Desc.stagingBufferSize = (uint32_t)size;
 +    m_TileDescOffset = size;
 +    m_StagingRing.size = size;
++    m_HostRing.size = size;
 +
 +    // Requests
 +    m_Requests.resize(loaderDesc.queuedRequestMaxNum);
@@ -3949,9 +4172,24 @@ index 00000000..2469f506
 +    if (m_DecompressionPath != LoaderDecompressionPath::CPU)
 +        m_Tiles.reserve(m_TileMaxNum);
 +
++    if (loaderDesc.enableManualDecompression) {
++        m_DecompressionRequests.resize(loaderDesc.queuedRequestMaxNum);
++        if (m_DecompressionPath == LoaderDecompressionPath::CPU && !AllocateHostMemory())
++            return Result::OUT_OF_MEMORY;
++    }
++
 +    NRI_REPORT_INFO(&deviceBase, "Loader: decompression path is '%s'", GetLoaderDecompressionPathName(m_DecompressionPath));
 +
 +    return Result::SUCCESS;
++}
++
++bool LoaderImpl::AllocateHostMemory() {
++    if (!m_HostMemory) {
++        const AllocationCallbacks& allocationCallbacks = ((DeviceBase&)m_Device).GetAllocationCallbacks();
++        m_HostMemory = (uint8_t*)allocationCallbacks.Allocate(allocationCallbacks.userArg, m_Desc.stagingBufferSize, LOADER_PLACEMENT_ALIGNMENT);
++    }
++
++    return m_HostMemory != nullptr;
 +}
 +
 +Result LoaderImpl::CreateBuffer(MemoryLocation memoryLocation, uint64_t size, BufferUsageBits usage, Buffer*& buffer) {
@@ -4213,18 +4451,19 @@ index 00000000..2469f506
 +    request.state = LoaderRequestState::DONE;
 +}
 +
-+// Returns "false" if the request must be processed later
-+bool LoaderImpl::ProcessRequest(LoaderRequest& request) {
-+    FenceSubmitDesc& waitFence = m_Batches[request.batch % m_Batches.size()].waitFence;
-+    if (waitFence.fence) {
-+        if (m_iCore.GetFenceValue(*waitFence.fence) < waitFence.value)
-+            return false;
++void LoaderImpl::FailDecompression(LoaderRequest& request, Result result) {
++    FailRequest(request, result == Result::OUT_OF_MEMORY ? "out of memory" : "data is corrupted");
++}
 +
-+        // Not blocking, but a memory dependency is also needed
-+        AddLoaderFence(m_WaitFences, waitFence);
-+        waitFence.fence = nullptr;
-+    }
++bool LoaderImpl::IsWaitFenceReached(const LoaderRequest& request) const {
++    const FenceSubmitDesc& waitFence = m_Batches[request.batch % m_Batches.size()].waitFence;
 +
++    return !waitFence.fence || m_iCore.GetFenceValue(*waitFence.fence) >= waitFence.value;
++}
++
++// Returns "false" if the read is not completed
++bool LoaderImpl::CompleteRead(uint64_t requestNum) {
++    LoaderRequest& request = m_Requests[requestNum % m_Requests.size()];
 +    if (request.state == LoaderRequestState::PENDING)
 +        return false;
 +
@@ -4232,17 +4471,105 @@ index 00000000..2469f506
 +        if (!m_ReadQueue.IsCompleted(request.read))
 +            return false;
 +
-+        // Requests are processed in order, i.e. this one is the first using "read"
++        // Reads are completed in order, i.e. this request is the first using "read"
 +        for (uint32_t i = 0; i <= request.mergedNum; i++) {
-+            LoaderRequest& merged = m_Requests[(m_ProcessedRequestNum + i) % m_Requests.size()];
++            LoaderRequest& merged = m_Requests[(requestNum + i) % m_Requests.size()];
 +            merged.state = LoaderRequestState::READY;
 +            CheckRead(merged, request.read.result);
 +        }
 +    }
 +
++    return true;
++}
++
++// Passes requests to "DecompressRequest"
++void LoaderImpl::StartManualDecompression() {
++    for (; m_PreparedRequestNum < m_StartedRequestNum && CompleteRead(m_PreparedRequestNum); m_PreparedRequestNum++) {
++        LoaderRequest& request = m_Requests[m_PreparedRequestNum % m_Requests.size()];
++        const LoaderRequestDesc& requestDesc = request.desc;
++        if (request.state != LoaderRequestState::READY || request.isCanceled || requestDesc.compression == LoaderCompression::NONE)
++            continue;
++
++        if (requestDesc.dstType == LoaderDestination::HOST_MEMORY) {
++            if (!IsWaitFenceReached(request))
++                break;
++
++            request.decompressedData = (uint8_t*)requestDesc.dst.hostMemory.data;
++        } else if (m_DecompressionPath == LoaderDecompressionPath::CPU || !IsStaged(requestDesc)) {
++            if (!AllocateHostMemory()) {
++                FailDecompression(request, Result::OUT_OF_MEMORY);
++                continue;
++            }
++
++            uint64_t offset = 0;
++            if (!m_HostRing.Allocate(Align(requestDesc.decompressedSize, LOADER_PLACEMENT_ALIGNMENT), offset))
++                break;
++
++            request.decompressedData = m_HostMemory + offset;
++            request.decompressedEnd = m_HostRing.head;
++        } else
++            continue;
++
++        ExclusiveScope lock(m_Lock);
++
++        request.decompressionResult = Result::NOT_READY;
++        m_DecompressionRequests[m_QueuedDecompressionNum++ % m_DecompressionRequests.size()] = &request;
++    }
++}
++
++// Can be called by several threads at once and in parallel with other methods
++bool LoaderImpl::DecompressRequest() {
++    LoaderRequest* request = nullptr;
++    {
++        ExclusiveScope lock(m_Lock);
++
++        if (m_StartedDecompressionNum == m_QueuedDecompressionNum)
++            return false;
++
++        request = m_DecompressionRequests[m_StartedDecompressionNum++ % m_DecompressionRequests.size()];
++    }
++
++    Result result = m_Decoder.Decompress(request->data, request->desc.srcSize, request->decompressedData, request->desc.decompressedSize, false);
++
++    ExclusiveScope lock(m_Lock);
++    request->decompressionResult = result;
++
++    return true;
++}
++
++// Returns "false" if the request must be processed later
++bool LoaderImpl::ProcessRequest(LoaderRequest& request) {
++    if (m_Desc.enableManualDecompression && m_ProcessedRequestNum == m_PreparedRequestNum)
++        return false;
++
++    if (!IsWaitFenceReached(request))
++        return false;
++
++    FenceSubmitDesc& waitFence = m_Batches[request.batch % m_Batches.size()].waitFence;
++    if (waitFence.fence) {
++        // Not blocking, but a memory dependency is also needed
++        AddLoaderFence(m_WaitFences, waitFence);
++        waitFence.fence = nullptr;
++    }
++
++    if (!CompleteRead(m_ProcessedRequestNum))
++        return false;
++
 +    if (request.state == LoaderRequestState::READY) {
++        Result decompressionResult = Result::SUCCESS;
++        if (request.decompressedData) {
++            ExclusiveScope lock(m_Lock);
++            decompressionResult = request.decompressionResult;
++        }
++
++        // Memory is in use, even if the request is canceled
++        if (decompressionResult == Result::NOT_READY)
++            return false;
++
 +        if (request.isCanceled)
 +            request.state = LoaderRequestState::DONE;
++        else if (decompressionResult != Result::SUCCESS)
++            FailDecompression(request, decompressionResult);
 +        else if (request.desc.dstType == LoaderDestination::HOST_MEMORY || !IsStaged(request.desc))
 +            CopyOnHost(request);
 +        else if (!Stage(request))
@@ -4251,6 +4578,9 @@ index 00000000..2469f506
 +
 +    if (request.readEnd)
 +        m_ReadRing.Free(request.readEnd);
++
++    if (request.decompressedEnd)
++        m_HostRing.Free(request.decompressedEnd);
 +
 +    return true;
 +}
@@ -4268,25 +4598,28 @@ index 00000000..2469f506
 +// All work is done by the host
 +void LoaderImpl::CopyOnHost(LoaderRequest& request) {
 +    const LoaderRequestDesc& requestDesc = request.desc;
++    const uint8_t* data = request.decompressedData ? request.decompressedData : request.data;
 +    bool isHostMemory = requestDesc.dstType == LoaderDestination::HOST_MEMORY;
-+    if (!isHostMemory && requestDesc.compression != LoaderCompression::NONE)
-+        m_HostMemory.resize(m_Desc.stagingBufferSize);
 +
-+    uint8_t* dst = isHostMemory ? (uint8_t*)requestDesc.dst.hostMemory.data : m_HostMemory.data();
++    if (requestDesc.compression != LoaderCompression::NONE && !request.decompressedData) {
++        Result result = isHostMemory || AllocateHostMemory() ? Result::SUCCESS : Result::OUT_OF_MEMORY;
++        uint8_t* dst = isHostMemory ? (uint8_t*)requestDesc.dst.hostMemory.data : m_HostMemory;
++        if (result == Result::SUCCESS)
++            result = m_Decoder.Decompress(request.data, requestDesc.srcSize, dst, requestDesc.decompressedSize, false);
 +
-+    if (requestDesc.compression != LoaderCompression::NONE) {
-+        if (!m_Decoder.Decompress(request.data, requestDesc.srcSize, dst, requestDesc.decompressedSize, false)) {
-+            FailRequest(request, "data is corrupted");
++        if (result != Result::SUCCESS) {
++            FailDecompression(request, result);
 +
 +            return;
 +        }
 +
-+        if (!isHostMemory)
-+            CopyFromHost(requestDesc, dst);
-+    } else if (isHostMemory)
-+        memcpy(dst, request.data, requestDesc.srcSize);
-+    else
-+        CopyFromHost(requestDesc, request.data);
++        data = dst;
++    }
++
++    if (!isHostMemory)
++        CopyFromHost(requestDesc, data);
++    else if (requestDesc.compression == LoaderCompression::NONE)
++        memcpy(requestDesc.dst.hostMemory.data, data, requestDesc.srcSize);
 +
 +    request.state = LoaderRequestState::DONE;
 +}
@@ -4294,6 +4627,7 @@ index 00000000..2469f506
 +// Moves data to the staging buffer. Returns "false" if there is not enough space
 +bool LoaderImpl::Stage(LoaderRequest& request) {
 +    const LoaderRequestDesc& requestDesc = request.desc;
++    const uint8_t* data = request.decompressedData ? request.decompressedData : request.data;
 +    bool isCompressed = requestDesc.compression != LoaderCompression::NONE;
 +    bool isDecompressedOnHost = isCompressed && m_DecompressionPath == LoaderDecompressionPath::CPU;
 +    bool isDecompressedOnDevice = isCompressed && !isDecompressedOnHost;
@@ -4319,19 +4653,19 @@ index 00000000..2469f506
 +        return true;
 +    }
 +
-+    bool isValid = true;
-+    if (isDecompressedOnHost)
-+        isValid = m_Decoder.Decompress(request.data, requestDesc.srcSize, dst, requestDesc.decompressedSize, true);
++    Result result = Result::SUCCESS;
++    if (isDecompressedOnHost && !request.decompressedData)
++        result = m_Decoder.Decompress(data, requestDesc.srcSize, dst, requestDesc.decompressedSize, true);
 +    else
-+        memcpy(dst, request.data, size);
++        memcpy(dst, data, size);
 +
 +    m_iCore.UnmapBuffer(*m_StagingBuffer);
 +
 +    if (isDecompressedOnDevice) {
 +        LoaderTileStream tileStream = {};
-+        isValid = tileStream.Create(request.data, requestDesc.srcSize, requestDesc.decompressedSize);
-+
-+        if (isValid) {
++        if (!tileStream.Create(data, requestDesc.srcSize, requestDesc.decompressedSize))
++            result = Result::FAILURE;
++        else {
 +            request.outputOffset = m_OutputEnd;
 +            request.tileOffset = (uint32_t)m_Tiles.size();
 +            request.tileNum = tileStream.tileNum;
@@ -4348,10 +4682,10 @@ index 00000000..2469f506
 +        }
 +    }
 +
-+    if (isValid)
++    if (result == Result::SUCCESS)
 +        request.state = LoaderRequestState::COPYING;
 +    else
-+        FailRequest(request, "data is corrupted");
++        FailDecompression(request, result);
 +
 +    return true;
 +}
@@ -4361,6 +4695,9 @@ index 00000000..2469f506
 +        Result result = CompleteSubmissions();
 +        if (result != Result::SUCCESS)
 +            return result;
++
++        if (m_Desc.enableManualDecompression)
++            StartManualDecompression();
 +
 +        if (m_SubmissionNum - m_CompletedSubmissionNum == LOADER_SUBMISSION_MAX_NUM)
 +            break;
@@ -4536,6 +4873,19 @@ index 00000000..2469f506
 +        if ((request.desc.cancellationTag & mask) == value)
 +            request.isCanceled = true;
 +    }
++
++    // Skip manual decompression, if not started
++    ExclusiveScope lock(m_Lock);
++
++    uint64_t queuedDecompressionNum = m_StartedDecompressionNum;
++    for (uint64_t i = m_StartedDecompressionNum; i < m_QueuedDecompressionNum; i++) {
++        LoaderRequest* request = m_DecompressionRequests[i % m_DecompressionRequests.size()];
++        if (request->isCanceled)
++            request->decompressionResult = Result::SUCCESS;
++        else
++            m_DecompressionRequests[queuedDecompressionNum++ % m_DecompressionRequests.size()] = request;
++    }
++    m_QueuedDecompressionNum = queuedDecompressionNum;
 +}
 +
 +void LoaderImpl::Flush() {
@@ -4900,7 +5250,7 @@ index a2334ab8..bf63e255 100644
      VK_FUNC(CreateMicromapEXT);                           // + | +
      VK_FUNC(DestroyMicromapEXT);                          // - | +
 diff --git a/Source/VK/FenceVK.hpp b/Source/VK/FenceVK.hpp
-index 30266758..43ac463c 100644
+index 30266758..188ce524 100644
 --- a/Source/VK/FenceVK.hpp
 +++ b/Source/VK/FenceVK.hpp
 @@ -66,7 +66,8 @@ NRI_INLINE uint64_t FenceVK::GetFenceValue() const {
@@ -4911,11 +5261,11 @@ index 30266758..43ac463c 100644
 +    VkResult vkResult = vk.GetSemaphoreCounterValue((VkDevice)m_Device, m_Handle, &value);
  
 -    return value;
-+    // Device lost: same as in D3D
-+    return vkResult == VK_SUCCESS ? value : uint64_t(-1);
++    // Same as in D3D
++    return vkResult == VK_ERROR_DEVICE_LOST ? uint64_t(-1) : value;
  }
 diff --git a/Source/VK/ImplVK.cpp b/Source/VK/ImplVK.cpp
-index 8ae36ef5..e102c027 100644
+index 8ae36ef5..c0ec2ba5 100644
 --- a/Source/VK/ImplVK.cpp
 +++ b/Source/VK/ImplVK.cpp
 @@ -30,9 +30,12 @@
@@ -4939,7 +5289,7 @@ index 8ae36ef5..e102c027 100644
  #include "MemoryVK.hpp"
  #include "MicromapVK.hpp"
  #include "PipelineCacheVK.hpp"
-@@ -927,6 +931,79 @@ Result DeviceVK::FillFunctionTable(ImguiInterface& table) const {
+@@ -927,6 +931,84 @@ Result DeviceVK::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -4988,6 +5338,10 @@ index 8ae36ef5..e102c027 100644
 +    return ((LoaderImpl&)loader).Update();
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
++    return ((LoaderImpl&)loader).DecompressRequest();
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
 +    return ((LoaderImpl&)loader).GetBatchResult(loaderBatch);
 +}
@@ -5006,6 +5360,7 @@ index 8ae36ef5..e102c027 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -5021,7 +5376,7 @@ index 8ae36ef5..e102c027 100644
  
 diff --git a/Source/VK/LoaderVK.h b/Source/VK/LoaderVK.h
 new file mode 100644
-index 00000000..79d2f9ea
+index 00000000..e05c880e
 --- /dev/null
 +++ b/Source/VK/LoaderVK.h
 @@ -0,0 +1,36 @@
@@ -5040,7 +5395,7 @@ index 00000000..79d2f9ea
 +        , m_Regions(device.GetStdAllocator()) {
 +    }
 +
-+    ~LoaderVK() override;
++    ~LoaderVK();
 +
 +    // DebugNameBase
 +
@@ -5274,7 +5629,7 @@ index 7fc23f6e..ac990e33 100644
      LowLatencyInterface m_iLowLatencyImpl = {};
      WrapperD3D11Interface m_iWrapperD3D11Impl = {};
 diff --git a/Source/Validation/DeviceVal.hpp b/Source/Validation/DeviceVal.hpp
-index 7f5864ee..e1835957 100644
+index 7f5864ee..a30dd6df 100644
 --- a/Source/Validation/DeviceVal.hpp
 +++ b/Source/Validation/DeviceVal.hpp
 @@ -330,6 +330,9 @@ Result DeviceVal::Create() {
@@ -5287,8 +5642,26 @@ index 7f5864ee..e1835957 100644
      m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
      m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
      m_IsExtSupported.sparse = deviceBaseImpl.FillFunctionTable(m_iSparseImpl) == Result::SUCCESS;
+@@ -1834,6 +1837,8 @@ NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocatio
+     texture = nullptr;
+     if (result == Result::SUCCESS)
+         result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, true);
++    if (texture)
++        ((TextureVal*)texture)->SetMemoryLocation(memoryLocation);
+ 
+     return result;
+ }
+@@ -2000,6 +2005,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset
+     texture = nullptr;
+     if (result == Result::SUCCESS)
+         result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, !memory);
++    if (texture && !memory)
++        ((TextureVal*)texture)->SetMemoryLocation((MemoryLocation)offset);
+ 
+     // Update
+     if (texture && memory) {
 diff --git a/Source/Validation/ImplVal.cpp b/Source/Validation/ImplVal.cpp
-index 6f246f35..fc7e836f 100644
+index 6f246f35..f3456fbe 100644
 --- a/Source/Validation/ImplVal.cpp
 +++ b/Source/Validation/ImplVal.cpp
 @@ -34,9 +34,12 @@
@@ -5313,7 +5686,7 @@ index 6f246f35..fc7e836f 100644
  Result CreateDeviceValidation(const DeviceCreationDesc& desc, DeviceBase& impl, DeviceBase*& device) {
      DeviceVal* deviceVal = Allocate<DeviceVal>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks, impl);
      device = nullptr;
-@@ -1632,6 +1637,123 @@ Result DeviceVal::FillFunctionTable(ImguiInterface& table) const {
+@@ -1632,6 +1637,128 @@ Result DeviceVal::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -5403,6 +5776,10 @@ index 6f246f35..fc7e836f 100644
 +    return ((LoaderVal&)loader).Update();
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
++    return ((LoaderVal&)loader).DecompressRequest();
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
 +    return ((LoaderVal&)loader).GetBatchResult(loaderBatch);
 +}
@@ -5424,6 +5801,7 @@ index 6f246f35..fc7e836f 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -5439,10 +5817,10 @@ index 6f246f35..fc7e836f 100644
  
 diff --git a/Source/Validation/LoaderVal.h b/Source/Validation/LoaderVal.h
 new file mode 100644
-index 00000000..6afab039
+index 00000000..a9f0b6c1
 --- /dev/null
 +++ b/Source/Validation/LoaderVal.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -5484,6 +5862,7 @@ index 00000000..6afab039
 +
 +    void Cancel(uint64_t mask, uint64_t value);
 +    void GetProps(LoaderProps& loaderProps) const;
++    bool DecompressRequest();
 +    Result Update();
 +    Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
 +    Result GetBatchResult(LoaderBatch loaderBatch);
@@ -5504,10 +5883,10 @@ index 00000000..6afab039
 +#endif
 diff --git a/Source/Validation/LoaderVal.hpp b/Source/Validation/LoaderVal.hpp
 new file mode 100644
-index 00000000..082c08de
+index 00000000..554721ad
 --- /dev/null
 +++ b/Source/Validation/LoaderVal.hpp
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,215 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -5530,6 +5909,7 @@ index 00000000..082c08de
 +    const TextureVal* textureVal = (TextureVal*)(isMips ? requestDesc.dst.textureMips.texture : requestDesc.dst.textureRegion.texture);
 +    NRI_RETURN_ON_FAILURE(&m_Device, textureVal, Result::INVALID_ARGUMENT, "'requests[%u]': destination texture is NULL", i);
 +    NRI_RETURN_ON_FAILURE(&m_Device, textureVal->IsBoundToMemory(), Result::INVALID_ARGUMENT, "'requests[%u]': destination texture is not bound to memory", i);
++    NRI_RETURN_ON_FAILURE(&m_Device, textureVal->GetMemoryLocation() == MemoryLocation::DEVICE || textureVal->GetMemoryLocation() == MemoryLocation::MAX_NUM, Result::INVALID_ARGUMENT, "'requests[%u]': destination texture must be in 'MemoryLocation::DEVICE'", i);
 +
 +    const TextureDesc& textureDesc = textureVal->GetDesc();
 +    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
@@ -5704,6 +6084,12 @@ index 00000000..082c08de
 +    return m_Device.GetLoaderInterfaceImpl().UpdateLoader(*GetImpl());
 +}
 +
++NRI_INLINE bool LoaderVal::DecompressRequest() {
++    NRI_RETURN_ON_FAILURE(&m_Device, m_Desc.enableManualDecompression, false, "'LoaderDesc::enableManualDecompression' is 'false'");
++
++    return m_Device.GetLoaderInterfaceImpl().DecompressLoaderRequest(*GetImpl());
++}
++
 +NRI_INLINE Result LoaderVal::GetBatchResult(LoaderBatch loaderBatch) {
 +    NRI_RETURN_ON_FAILURE(&m_Device, loaderBatch && loaderBatch <= m_LastBatch, Result::INVALID_ARGUMENT, "'loaderBatch' is not returned by 'SubmitLoaderBatch'");
 +    NRI_RETURN_ON_FAILURE(&m_Device, m_LastBatch - loaderBatch < m_Props.queuedRequestMaxNum, Result::INVALID_ARGUMENT, "'loaderBatch' is too old, only the last %u batches can be used", m_Props.queuedRequestMaxNum);
@@ -5716,6 +6102,45 @@ index 00000000..082c08de
 +}
 +
 +#endif
+diff --git a/Source/Validation/MemoryVal.hpp b/Source/Validation/MemoryVal.hpp
+index 7c853224..5149cf0a 100644
+--- a/Source/Validation/MemoryVal.hpp
++++ b/Source/Validation/MemoryVal.hpp
+@@ -45,6 +45,7 @@ void MemoryVal::Bind(TextureVal& texture) {
+ 
+     m_Textures.push_back(&texture);
+     texture.SetBoundToMemory(this);
++    texture.SetMemoryLocation(m_MemoryLocation);
+ }
+ 
+ void MemoryVal::Bind(AccelerationStructureVal& accelerationStructure) {
+diff --git a/Source/Validation/TextureVal.h b/Source/Validation/TextureVal.h
+index f387c323..ad577fc2 100644
+--- a/Source/Validation/TextureVal.h
++++ b/Source/Validation/TextureVal.h
+@@ -26,6 +26,14 @@ struct TextureVal final : public ObjectVal {
+         m_IsBoundToMemory = true;
+     }
+ 
++    inline void SetMemoryLocation(MemoryLocation memoryLocation) {
++        m_MemoryLocation = memoryLocation;
++    }
++
++    inline MemoryLocation GetMemoryLocation() const {
++        return m_MemoryLocation; // "MAX_NUM" = unknown (wrapped)
++    }
++
+     inline TextureVal(DeviceVal& device, Texture* texture, bool isBoundToMemory)
+         : ObjectVal(device, texture)
+         , m_IsBoundToMemory(isBoundToMemory) {
+@@ -37,6 +45,7 @@ struct TextureVal final : public ObjectVal {
+ private:
+     TextureDesc m_Desc = {}; // .natvis
+     MemoryVal* m_Memory = nullptr;
++    MemoryLocation m_MemoryLocation = MemoryLocation::MAX_NUM;
+     bool m_IsBoundToMemory = false;
+ };
+ 
 diff --git a/Source/WGPU/BufferWGPU.hpp b/Source/WGPU/BufferWGPU.hpp
 index 967577b5..090622d3 100644
 --- a/Source/WGPU/BufferWGPU.hpp
@@ -5734,10 +6159,29 @@ index 967577b5..090622d3 100644
          }
  
 diff --git a/Source/WGPU/DeviceWGPU.h b/Source/WGPU/DeviceWGPU.h
-index d5794900..0d8c3ff7 100644
+index d2300040..0d8c3ff7 100644
 --- a/Source/WGPU/DeviceWGPU.h
 +++ b/Source/WGPU/DeviceWGPU.h
-@@ -86,6 +86,9 @@ struct DeviceWGPU final : public DeviceBase {
+@@ -49,6 +49,10 @@ struct DeviceWGPU final : public DeviceBase {
+         return m_IsTimestampQueryInsidePassesSupported;
+     }
+ 
++    inline WGPUSubmissionIndex GetCompletedSubmissionIndex() const {
++        return m_CompletedSubmissionIndex.load(std::memory_order_acquire);
++    }
++
+     template <typename Implementation, typename Interface, typename... Args>
+     [[nodiscard]] inline Result CreateImplementation(Interface*& entity, Args&&... args) {
+         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);
+@@ -57,6 +61,7 @@ struct DeviceWGPU final : public DeviceBase {
+     DeviceWGPU(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
+     ~DeviceWGPU();
+ 
++    void CompleteSubmission(WGPUSubmissionIndex submissionIndex);
+     void WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size);
+     Result Create(const DeviceCreationDesc& deviceCreationDesc);
+     Result ReadBufferWords(WGPUBuffer buffer, const uint64_t* offsets, uint32_t wordNum, uint8_t* data);
+@@ -81,6 +86,9 @@ struct DeviceWGPU final : public DeviceBase {
  #if NRI_ENABLE_IMGUI_EXTENSION
      Result FillFunctionTable(ImguiInterface& table) const override;
  #endif
@@ -5747,11 +6191,33 @@ index d5794900..0d8c3ff7 100644
  
      // NRI
  
+@@ -106,6 +114,7 @@ private:
+     Vector<HostCopyContextWGPU*> m_HostCopyContexts;
+     DeviceDesc m_Desc = {};
+     CoreInterface m_iCore = {};
++    std::atomic<WGPUSubmissionIndex> m_CompletedSubmissionIndex = 0;
+     Lock m_QueueLock;
+     Lock m_HostCopyContextLock;
+     VKBindingOffsets m_BindingOffsets = {};
 diff --git a/Source/WGPU/DeviceWGPU.hpp b/Source/WGPU/DeviceWGPU.hpp
-index 655eee22..c26cc7f9 100644
+index 85b5acb5..c26cc7f9 100644
 --- a/Source/WGPU/DeviceWGPU.hpp
 +++ b/Source/WGPU/DeviceWGPU.hpp
-@@ -565,6 +565,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
+@@ -166,6 +166,13 @@ DeviceWGPU::~DeviceWGPU() {
+         wgpuInstanceRelease(m_Instance);
+ }
+ 
++void DeviceWGPU::CompleteSubmission(WGPUSubmissionIndex submissionIndex) {
++    // Threads can poll simultaneously
++    WGPUSubmissionIndex completedSubmissionIndex = m_CompletedSubmissionIndex.load(std::memory_order_relaxed);
++    while (completedSubmissionIndex < submissionIndex && !m_CompletedSubmissionIndex.compare_exchange_weak(completedSubmissionIndex, submissionIndex, std::memory_order_release, std::memory_order_relaxed))
++        ;
++}
++
+ void DeviceWGPU::WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size) {
+     ExclusiveScope lock(m_QueueLock);
+ 
+@@ -558,6 +565,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
      m_Desc.features.timestamp = m_IsTimestampQueryInsidePassesSupported;
      m_Desc.features.rectColorClears = true;
      m_Desc.features.rectDepthStencilClears = true;
@@ -5761,8 +6227,28 @@ index 655eee22..c26cc7f9 100644
      m_Desc.features.getMemoryDesc2 = true;
      m_Desc.features.componentSwizzle = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureComponentSwizzle) == WGPU_TRUE;
      m_Desc.features.rootConstantsOffset = true;
+diff --git a/Source/WGPU/FenceWGPU.hpp b/Source/WGPU/FenceWGPU.hpp
+index 257a5252..3e24d5de 100644
+--- a/Source/WGPU/FenceWGPU.hpp
++++ b/Source/WGPU/FenceWGPU.hpp
+@@ -54,10 +54,13 @@ uint64_t FenceWGPU::GetValue() {
+     // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
+     std::lock_guard<std::mutex> lock(m_Mutex);
+ 
++    // The result only says if the queue is empty, i.e. can't be used for a particular submission. "OnSubmittedWorkDone" callbacks are called inside
++    if (!m_Submissions.empty())
++        wgpuDevicePoll(m_Device, WGPU_FALSE, nullptr);
++
+     uint32_t completedNum = 0;
+     for (const FenceSubmissionWGPU& submission : m_Submissions) {
+-        WGPUSubmissionIndex index = submission.index;
+-        if (wgpuDevicePoll(m_Device, WGPU_FALSE, &index) != WGPU_TRUE)
++        if (submission.index > m_Device.GetCompletedSubmissionIndex())
+             break;
+ 
+         m_CompletedValue = std::max(m_CompletedValue, submission.value);
 diff --git a/Source/WGPU/ImplWGPU.cpp b/Source/WGPU/ImplWGPU.cpp
-index 853c59d4..c7daaef2 100644
+index 853c59d4..413711c1 100644
 --- a/Source/WGPU/ImplWGPU.cpp
 +++ b/Source/WGPU/ImplWGPU.cpp
 @@ -27,6 +27,7 @@
@@ -5773,7 +6259,7 @@ index 853c59d4..c7daaef2 100644
  #include "StreamerInterface.h"
  #include "UpscalerInterface.h"
  
-@@ -883,6 +884,79 @@ Result DeviceWGPU::FillFunctionTable(ImguiInterface& table) const {
+@@ -883,6 +884,84 @@ Result DeviceWGPU::FillFunctionTable(ImguiInterface& table) const {
  
  #pragma endregion
  
@@ -5822,6 +6308,10 @@ index 853c59d4..c7daaef2 100644
 +    return ((LoaderImpl&)loader).Update();
 +}
 +
++static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
++    return ((LoaderImpl&)loader).DecompressRequest();
++}
++
 +static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
 +    return ((LoaderImpl&)loader).GetBatchResult(loaderBatch);
 +}
@@ -5840,6 +6330,7 @@ index 853c59d4..c7daaef2 100644
 +    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
 +    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
 +    table.UpdateLoader = ::UpdateLoader;
++    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
 +    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
 +    table.CancelLoaderRequests = ::CancelLoaderRequests;
 +
@@ -5852,6 +6343,30 @@ index 853c59d4..c7daaef2 100644
 +
  //============================================================================================================================================================================================
  #pragma region[  LowLatency  ]
+ 
+diff --git a/Source/WGPU/QueueWGPU.hpp b/Source/WGPU/QueueWGPU.hpp
+index a30fe50e..60ddcbb9 100644
+--- a/Source/WGPU/QueueWGPU.hpp
++++ b/Source/WGPU/QueueWGPU.hpp
+@@ -39,6 +39,19 @@ Result QueueWGPU::Submit(const QueueSubmitDesc& queueSubmitDesc) {
+     ExclusiveScope lock(m_Device.m_QueueLock);
+ 
+     WGPUSubmissionIndex submissionIndex = wgpuQueueSubmitForIndex(m_Device.GetQueue(), queueSubmitDesc.commandBufferNum, commandBuffers);
++
++    if (queueSubmitDesc.signalFenceNum) {
++        WGPUQueueWorkDoneCallbackInfo callbackInfo = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
++        callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
++        callbackInfo.userdata1 = &m_Device;
++        callbackInfo.userdata2 = (void*)(size_t)submissionIndex;
++        callbackInfo.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void* userdata1, void* userdata2) {
++            ((DeviceWGPU*)userdata1)->CompleteSubmission((WGPUSubmissionIndex)(size_t)userdata2);
++        };
++
++        wgpuQueueOnSubmittedWorkDone(m_Device.GetQueue(), callbackInfo);
++    }
++
+     for (uint32_t i = 0; i < queueSubmitDesc.signalFenceNum; i++)
+         ((FenceWGPU*)queueSubmitDesc.signalFences[i].fence)->Signal(queueSubmitDesc.signalFences[i].value, submissionIndex);
  
 diff --git a/nri.natvis b/nri.natvis
 index 3fa1ed16..91ea6a61 100644

@@ -5,9 +5,9 @@ public enum Result : sbyte
 {
     /// <summary>All bad, but optionally require an action ("callbackInterface.AbortExecution" is not triggered) a potentially recoverable 3rd party SDK failure; details are reported</summary>
     EXT_ERROR = -5,
-    /// <summary>VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry</summary>
+    /// <summary>VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry. "NRILoader": a batch is pending or doesn't fit</summary>
     NOT_READY = -4,
-    /// <summary>may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent"</summary>
+    /// <summary>may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent", "UpdateLoader", "GetLoaderBatchResult"</summary>
     DEVICE_LOST = -3,
     /// <summary>D3D12: shader cache is stale, VK/WGPU: swap chain is out of date (can occur without "features.resizableSwapChain")</summary>
     OUT_OF_DATE = -2,

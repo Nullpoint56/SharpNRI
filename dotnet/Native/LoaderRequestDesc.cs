@@ -31,7 +31,7 @@ public unsafe partial struct LoaderRequestDesc
     [NativeTypeName("nri::LoaderDestination")]
     public LoaderDestination dstType;
 
-    [NativeTypeName("__AnonymousRecord_NRILoader_L143_C5")]
+    [NativeTypeName("__AnonymousRecord_NRILoader_L147_C5")]
     public _dst_e__Union dst;
 
     /// <summary>Cancellation see "CancelLoaderRequests"</summary>

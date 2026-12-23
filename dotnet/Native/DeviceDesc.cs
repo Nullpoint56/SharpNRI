@@ -19,55 +19,55 @@ public partial struct DeviceDesc
     [NativeTypeName("uint16_t")]
     public ushort shaderModel;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2012_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2013_C5")]
     public _viewport_e__Struct viewport;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2019_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2020_C5")]
     public _dimensions_e__Struct dimensions;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2030_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2031_C5")]
     public _precision_e__Struct precision;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2038_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2039_C5")]
     public _memory_e__Struct memory;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2052_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2053_C5")]
     public _memoryAlignment_e__Struct memoryAlignment;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2067_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2068_C5")]
     public _pipelineLayout_e__Struct pipelineLayout;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2075_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2076_C5")]
     public _descriptorSet_e__Struct descriptorSet;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2092_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2093_C5")]
     public _descriptorHeap_e__Struct descriptorHeap;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2101_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2102_C5")]
     public _shaderStage_e__Struct shaderStage;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2204_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2205_C5")]
     public _accelerationStructure_e__Struct accelerationStructure;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2214_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2215_C5")]
     public _wave_e__Struct wave;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2223_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2224_C5")]
     public _resolve_e__Struct resolve;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2231_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2232_C5")]
     public _other_e__Struct other;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2249_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2250_C5")]
     public _tiers_e__Struct tiers;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2305_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2306_C5")]
     public _features_e__Struct features;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2394_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2395_C5")]
     public _shaderFeatures_e__Struct shaderFeatures;
 
-    [NativeTypeName("__AnonymousRecord_NRIDescs_L2442_C5")]
+    [NativeTypeName("__AnonymousRecord_NRIDescs_L2443_C5")]
     public _videoFeatures_e__Struct videoFeatures;
 
     public partial struct _viewport_e__Struct
@@ -216,7 +216,7 @@ public partial struct DeviceDesc
         [NativeTypeName("uint32_t")]
         public uint storageTextureMaxNum;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2082_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2083_C9")]
         public _updateAfterSet_e__Struct updateAfterSet;
 
         public partial struct _updateAfterSet_e__Struct
@@ -276,34 +276,34 @@ public partial struct DeviceDesc
         [NativeTypeName("uint32_t")]
         public uint resourceMaxNum;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2110_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2111_C9")]
         public _updateAfterSet_e__Struct updateAfterSet;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2120_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2121_C9")]
         public _vertex_e__Struct vertex;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2128_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2129_C9")]
         public _tesselationControl_e__Struct tesselationControl;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2138_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2139_C9")]
         public _tesselationEvaluation_e__Struct tesselationEvaluation;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2144_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2145_C9")]
         public _geometry_e__Struct geometry;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2153_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2154_C9")]
         public _fragment_e__Struct fragment;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2163_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2164_C9")]
         public _compute_e__Struct compute;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2171_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2172_C9")]
         public _task_e__Struct task;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2181_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2182_C9")]
         public _mesh_e__Struct mesh;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2193_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2194_C9")]
         public _rayTracing_e__Struct rayTracing;
 
         public partial struct _updateAfterSet_e__Struct
@@ -921,10 +921,10 @@ public partial struct DeviceDesc
 
     public partial struct _videoFeatures_e__Struct
     {
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2443_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2444_C9")]
         public _decode_e__Struct decode;
 
-        [NativeTypeName("__AnonymousRecord_NRIDescs_L2449_C9")]
+        [NativeTypeName("__AnonymousRecord_NRIDescs_L2450_C9")]
         public _encode_e__Struct encode;
 
         public partial struct _decode_e__Struct

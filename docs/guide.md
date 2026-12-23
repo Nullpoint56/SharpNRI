@@ -729,8 +729,16 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
 
 - **`UpdateLoader` is what makes progress.** NRI has no threads: finished reads are decompressed on the
   CPU (where that is the path) and submitted to the GPU only inside this call. Waiting for a signal fence
-  on the host in the thread that should call it is a deadlock. A thread of its own is fine, synchronized
-  with other uses of `Queue`.
+  on the host in the thread that should call it is a deadlock.
+- **CPU decompression off the calling thread.** It is slow, and `UpdateLoader` does all that is ready:
+  64 MB kept one call busy for 0.3 s (Ryzen 7 9700X). `EnableManualDecompression` leaves it to
+  `DecompressLoaderRequest`, which decompresses one request on the calling thread and answers `false` when nothing
+  is left; with six threads calling it the same 64 MB took 0.05 to 0.07 s, `UpdateLoader` 4 ms at most. Call it
+  after `UpdateLoader` from as many threads as you like, or with a time limit of your own on
+  the same one. Without those calls the batch never completes. On D3D12 it matters only with
+  `LoaderDecompression.CPU`: otherwise DirectStorage's threads do what the GPU does not.
+- **Reading starts at once**, also for a batch whose `waitFence` is not signaled: only the writes wait. Submit
+  before the sparse binding, not after it (figures: `docs/agents/oddities.md`, Extensions).
 - **Threads.** NRI creates none, on any backend. On D3D12 DirectStorage has its own: "DirectStorage
   Submit 0" and "DirectStorage Worker" (at the highest priority), and with `LoaderDecompression.CPU` its
   "CPU Decompression Thread"s (up to 5 on an 8-core CPU). They start with the first loader or opened file, not
@@ -744,6 +752,10 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   DirectStorage's choice on D3D12), then a shader, then the CPU; `CPU` never uses the GPU.
   When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
   Host memory destinations are always decompressed on the CPU.
+  A capture tool can hide the driver's path: under RenderDoc it is `GPU_SHADER` on a card that otherwise
+  answers `GPU_DRIVER`, so load times of a captured run are not the application's.
+- **An open file can't be replaced or deleted on Windows**, on both backends (`File.Move` over it: access denied). A
+  tool that rewrites a pack beside a running application writes a file with a new name.
 - **Compressed data must be valid.** Checking it is the application's part, with a checksum of its own
   when it packs the data: GDEFLATE has none. Some damage is noticed and fails its own request
   (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an error message), as a truncated file does; other
@@ -758,7 +770,7 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   A batch signals 64 fences at most.
 - **Throughput from files.** A request needs about two `UpdateLoader` calls, one after its read and one
   after the GPU, so once per frame the number in flight is the limit: ask for as many as fit (4032 for
-  64 KB sparse tiles), call `UpdateLoader` again after submitting, or give the loader a thread of its own.
+  64 KB sparse tiles), or call `UpdateLoader` again after submitting.
   Off D3D12, requests that follow each other in one batch and in the file share a read (up to 1 MB):
   submit them in file order, and pack what is loaded together side by side. For sustained streaming set
   `StagingBufferSize` to 128 MB or more. Measured figures: `docs/agents/oddities.md`, Extensions.

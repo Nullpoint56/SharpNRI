@@ -325,6 +325,7 @@ public unsafe partial struct CoreInterface
     [NativeTypeName("void (*)(Fence &, uint64_t) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Fence*, ulong, void> Wait;
 
+    /// <summary>D3D11, D3D12, VK: "UINT64_MAX" if the device is lost</summary>
     [NativeTypeName("uint64_t (*)(Fence &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Fence*, ulong> GetFenceValue;
 

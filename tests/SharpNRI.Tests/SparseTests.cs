@@ -494,6 +494,37 @@ public sealed class SparseTests
     }
 
     /// <summary>
+    /// A 514 x 258 BC1 mip ends 2 texels into its last blocks (512 x 256 tiles): the tile in its corner is
+    /// bound by its real size, 2 x 2, the only one Vulkan takes, and holds the block uploaded there.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_tile_at_a_mip_edge_inside_a_block_is_bound_by_its_real_size(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        var sparse = RequireSparse(device, 1);
+        var support = device.GetFormatSupport(Format.BC1_RGBA_UNORM);
+        Assert.SkipWhen((support & FormatSupportBits.SPARSE) == 0, $"{backend}: BC1_RGBA_UNORM without FormatSupportBits.SPARSE ({support})");
+
+        using var texture = sparse.CreateSparseTexture(Sparse2D(514, 258, 1, 1) with { format = Format.BC1_RGBA_UNORM });
+        var desc = sparse.GetTextureSparseDesc(texture);
+        Assert.SkipWhen((desc.tileWidth, desc.tileHeight) == (128, 64), $"{backend}: the driver's sparse granularity of BC1 is 128 x 64, a 64 KiB tile in blocks instead of texels (lavapipe)");
+        Assert.Equal((512, 256, 1), ((int)desc.tileWidth, (int)desc.tileHeight, (int)desc.standardMipNum));
+
+        using var memory = device.AllocateMemory(new AllocateMemoryDesc { size = Tile, type = sparse.GetSparseTextureMemoryDesc(texture).type });
+        using var fence = device.CreateFence();
+        var corner = new TextureRegionDesc { x = 512, y = 256, width = 2, height = 2, depth = 1 };
+        sparse.BindSparseMemory(device.GetQueue(QueueType.GRAPHICS), [], [new NriSparseTextureMemoryBinding(texture, corner, memory)], signals: [new NriFenceSubmit(fence, 1)]);
+
+        var block = Pattern(41, 8); // one BC1 block, as many bytes as 2 x 1 RGBA8 texels
+        ulong value = 1;
+        Assert.Equal(block, UploadThenRead(device, fence, ref value, texture, corner, corner, block, 2, 1, 1));
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
     /// Tier 3 with <c>FormatSupportBits.SPARSE_3D</c>: a 64 x 64 x 64 RGBA8 3D texture has 32 x 32 x 16
     /// tiles (64 KiB); one tile bound to memory holds the 32 x 32 x 16 block uploaded there.
     /// </summary>

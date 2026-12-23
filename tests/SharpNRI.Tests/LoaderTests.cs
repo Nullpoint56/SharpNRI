@@ -703,6 +703,74 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         return null!;
     }
 
+    /// <summary>
+    /// With EnableManualDecompression, UpdateLoader decompresses nothing: a batch that needs the CPU stays
+    /// pending until other threads take its requests, beside the updates, and then holds the right bytes.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Manual_decompression_runs_only_on_the_threads_that_ask_for_it(Backend backend)
+    {
+        const int copies = 24;
+        var messages = new List<NriMessage>();
+        using var device = CreateDevice(backend, messages);
+        var extension = device.Loader;
+        using var loader = extension.CreateLoader(new NriLoaderDesc
+        {
+            Queue = device.GetQueue(QueueType.GRAPHICS), Decompression = LoaderDecompression.CPU, QueuedRequestMaxNum = 2 * copies, EnableManualDecompression = true,
+        });
+        var size = LoaderData.Buffer.Length;
+        var stride = (size + 255) & ~255;
+        using var data = new Source(LoaderSource.FILE, extension);
+        var block = data.Add(LoaderData.Compressed("buffer"), oddOffset: true);
+        data.Complete();
+        using var buffer = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = (ulong)(stride * copies), usage = BufferUsageBits.SHADER_RESOURCE });
+        using var host = new HostMemory(stride * copies);
+        var requests = new List<NriLoaderRequest>();
+        for (var i = 0; i < copies; i++)
+        {
+            requests.Add(data.Request(block, NriLoaderDestination.Buffer(buffer, (ulong)(i * stride), (uint)size), size));
+            requests.Add(data.Request(block, NriLoaderDestination.HostMemory(host.Address + i * stride, (uint)size), size));
+        }
+        Assert.True(extension.TrySubmitLoaderBatch(loader, CollectionsMarshal.AsSpan(requests), out var batch));
+
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 200; Thread.Sleep(1)) extension.UpdateLoader(loader);
+        Assert.Equal(Result.NOT_READY, extension.GetLoaderBatchResult(loader, batch));
+
+        var stop = false;
+        var decompressed = 0;
+        var threads = Enumerable.Range(0, 3).Select(_ => new Thread(() =>
+        {
+            while (!Volatile.Read(ref stop))
+                if (extension.DecompressLoaderRequest(loader)) Interlocked.Increment(ref decompressed);
+                else Thread.Yield();
+        })).ToArray();
+        foreach (var thread in threads) thread.Start();
+        Result result;
+        try
+        {
+            result = Complete(loader, batch);
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            foreach (var thread in threads) thread.Join();
+        }
+        Assert.Equal(Result.SUCCESS, result);
+        Assert.Equal(2 * copies, decompressed);
+
+        using var readback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = buffer.Desc.size });
+        Run(device, cmd => cmd.CopyBuffer(readback, 0, buffer, 0, buffer.Desc.size));
+        var bytes = readback.Map();
+        for (var i = 0; i < copies; i++)
+        {
+            Assert.True(bytes.Slice(i * stride, size).SequenceEqual(LoaderData.Buffer), $"buffer, copy {i}");
+            Assert.True(host.Bytes.Slice(i * stride, size).SequenceEqual(LoaderData.Buffer), $"host memory, copy {i}");
+        }
+        readback.Unmap();
+        AssertNoErrors(messages);
+    }
+
     /// <summary>Updates the loader until the batch is complete.</summary>
     private static Result Complete(NriLoader loader, ulong batch)
     {

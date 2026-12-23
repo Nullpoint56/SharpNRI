@@ -8,13 +8,14 @@
 // NRI's usage contract, from the header:
 //  - create a loader, open files, submit requests in batches;
 //  - call UpdateLoader regularly while batches are pending: NRI has no threads, so finished reads are
-//    decompressed on the CPU and submitted to the GPU only there. Waiting on the host for a batch's
-//    signal fence on the thread that has to call UpdateLoader is a deadlock;
+//    decompressed on the CPU and submitted to the GPU only there (CPU decompression can be moved to the
+//    application's threads: EnableManualDecompression, DecompressLoaderRequest). Waiting on the host for
+//    a batch's signal fence on the thread that has to call UpdateLoader is a deadlock;
 //  - fences are signaled even if requests failed: check GetLoaderBatchResult before using the data;
 //  - the loader records no barriers: textures must be in { NONE, GENERAL, ALL } until the batch
 //    completes, buffers must not be in use.
-// Calls with the same loader need external synchronization; different loaders are independent. Files
-// can be opened, closed and used by any loader on any thread.
+// Calls with the same loader need external synchronization, except DecompressLoaderRequest; different
+// loaders are independent. Files can be opened, closed and used by any loader on any thread.
 //
 // A loader and a file are NriObjects counted against the device like any other. Requests are small
 // readonly structs turned into the native array the loader keeps for them, so submitting and polling
@@ -60,6 +61,13 @@ public readonly record struct NriLoaderDesc
     /// D3D12 has one for every loader in the process, which changes only while there are none.
     /// </summary>
     public uint StagingBufferSize { get; init; }
+
+    /// <summary>
+    /// CPU decompression happens only in <see cref="NriLoaderExtension.DecompressLoaderRequest"/>, on
+    /// whichever threads call it, and not in <see cref="NriLoaderExtension.UpdateLoader"/>. Needs up to
+    /// <see cref="StagingBufferSize"/> bytes of host memory more. Without effect on what the GPU decompresses.
+    /// </summary>
+    public bool EnableManualDecompression { get; init; }
 }
 
 /// <summary>Where a request writes: one of the factories, by <see cref="LoaderDestination"/>.</summary>
@@ -290,6 +298,7 @@ public sealed unsafe class NriLoaderExtension
             decompression = desc.Decompression,
             queuedRequestMaxNum = desc.QueuedRequestMaxNum,
             stagingBufferSize = desc.StagingBufferSize,
+            enableManualDecompression = (byte)(desc.EnableManualDecompression ? 1 : 0),
         };
         Loader* handle = null;
         NriException.Check(_table.CreateLoader(Device.Raw, &native, &handle), "CreateLoader");
@@ -334,7 +343,7 @@ public sealed unsafe class NriLoaderExtension
     /// <param name="loader">The loader.</param>
     /// <param name="requests">At least one, at most <c>queuedRequestMaxNum</c>.</param>
     /// <param name="batch">For <see cref="GetLoaderBatchResult"/>; never 0 on success.</param>
-    /// <param name="waitFence">Destinations are not written before it reaches its value (stages are ignored): the GPU's last use of what is overwritten, or a sparse binding.</param>
+    /// <param name="waitFence">Destinations are not written before it reaches its value (stages are ignored): the GPU's last use of what is overwritten, or a sparse binding. Reading starts at once.</param>
     /// <param name="signalFences">Signaled when this and every earlier batch of the loader completed, also when requests failed (stages are ignored); 64 at most.</param>
     public bool TrySubmitLoaderBatch(NriLoader loader, ReadOnlySpan<NriLoaderRequest> requests, out ulong batch, NriFenceSubmit? waitFence = null, ReadOnlySpan<NriFenceSubmit> signalFences = default)
     {
@@ -372,10 +381,18 @@ public sealed unsafe class NriLoaderExtension
 
     /// <summary>
     /// Moves pending batches forward without waiting; call it regularly (once a frame) while any is pending.
-    /// With CPU decompression it does that work and can take a while: a thread of its own, synchronized with
-    /// the loader's other calls and with <see cref="NriLoaderDesc.Queue"/>, keeps it out of the frame.
+    /// With CPU decompression it does that work and can take a while;
+    /// <see cref="NriLoaderDesc.EnableManualDecompression"/> moves it to <see cref="DecompressLoaderRequest"/>.
     /// </summary>
     public void UpdateLoader(NriLoader loader) => NriException.Check(_table.UpdateLoader(loader.Raw), "UpdateLoader");
+
+    /// <summary>
+    /// Decompresses the loader's next request on the CPU, on the calling thread; <c>false</c> when there is
+    /// nothing to do at the moment. For a loader with <see cref="NriLoaderDesc.EnableManualDecompression"/>,
+    /// whose batches do not complete without it: call it after <see cref="UpdateLoader"/> while any is pending.
+    /// Thread safe, from any number of threads at once and beside the loader's other calls, except its disposal.
+    /// </summary>
+    public bool DecompressLoaderRequest(NriLoader loader) => _table.DecompressLoaderRequest(loader.Raw) != 0;
 
     /// <summary>
     /// <c>NOT_READY</c>: pending. <c>SUCCESS</c>: completed. <c>EXT_ERROR</c>: completed, but requests failed

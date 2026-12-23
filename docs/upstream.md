@@ -183,8 +183,8 @@ dedicated allocations, so they need a capability check first.
 | 0058 D3D12, D3D11: integer render targets cleared with the clear value's bits read as floats (0 instead of the integers) | bug | patched on `next` 2026-12-12 (reported downstream); filed 2026-12-12 as [PR #342](https://github.com/NVIDIA-RTX/NRI/pull/342) from the fork (`d3d-integer-render-target-clears`, d06af154 on main b42df217), Codex: no findings; measured on main 9880826b, section below; merged 2026-12-15 as 2775223e, the maintainer simplified the conversion and documented the 2^24 limit (a070d81d); dropped from `next` 2026-12-15 (main 4c4e3590) |
 | 0059 `TilingInterface`: tiled resources (D3D12 reserved, Vulkan sparse) | proposal (the maintainer's own request) | patched on `next` 2026-12-13 (requested downstream for streaming); answers #26, open since 2024-01, in the shape the maintainer reviewed there (draft PR #28 by another contributor, D3D12 only, closed unmerged 2026-02); filed 2026-12-14 as [PR #343](https://github.com/NVIDIA-RTX/NRI/pull/343) from the fork (`tiling-interface`, 59807d36 on main b42df217); section below; merged 2026-12-15 as 4c4e3590, then renamed by the maintainer to sparse resources (`NRISparse.h`, `SparseInterface`, `QueueBindSparseMemory`, `SPARSE` bits, `tiers.sparseResources`; `offset` to `memoryOffset` in the bind-memory descs) and reworded (406549c3, e48a3bdd); dropped from `next` 2026-12-15 (main 4c4e3590) |
 | 0060 Vulkan: every sparse binding gets its own bind info; NVIDIA charges 50-100 µs per bind info, so many small bindings of one resource are slow on Vulkan only (D3D12 and D3D11 group them) | performance | patched on `next` 2026-12-20 (found chasing a downstream request to cap calls at 512 tiles, which did not reproduce: oddities, Memory and resources); our code from #343; filed 2026-12-20 as [PR #344](https://github.com/NVIDIA-RTX/NRI/pull/344) from the fork (`vk-sparse-bind-infos`, d104b326 on main d96edbe4), Codex: no findings; merged 2026-12-21 as filed (53775673); dropped on `next` at 520ffb5f; section below |
-| 0061 `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into resources (DirectStorage-like loading on every backend) | proposal (answers the maintainer's [#86](https://github.com/NVIDIA-RTX/NRI/issues/86)) | an outline posted on #86 2026-12-22, no answer yet; built 2026-12-23 on the fork's local branch `loader-interface` (main 520ffb5f; not pushed, no pull request); patched on `next` 2026-12-23; section below |
-| 0062 D3D12, D3D11, WGPU: copies of block-compressed regions ending at a mip edge inside a block fail with the only size Vulkan accepts (2x1); `WHOLE_SIZE` works | bug | patched on `next` 2026-12-23 (reported downstream); fork branch `mip-edge-block-copies` (ce54c61f on main 520ffb5f, not pushed); not filed; section below |
+| 0061 `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into resources (DirectStorage-like loading on every backend) | proposal (answers the maintainer's [#86](https://github.com/NVIDIA-RTX/NRI/issues/86)) | an outline posted on #86 2026-12-22, no answer yet; built 2026-12-23 on the fork (`nri-loader` on main 520ffb5f); patched on `next` 2026-12-23; section below |
+| 0062 D3D12, D3D11, WGPU: copies of block-compressed regions ending at a mip edge inside a block fail with the only size Vulkan accepts (2x1); `WHOLE_SIZE` works | bug | patched on `next` 2026-12-23 (reported downstream); fork branch `mip-edge-block-copies` (on main 520ffb5f); not filed; section below |
 | WGPU: conversion helpers without internal linkage collide with Vulkan's in ELF and Mach-O builds with both backends (`SharedWGPU.h`: `GetLoadOp`, `GetBlendFactor`, `GetCullMode`, `GetShaderStageFlags`; the return type is not in the mangled name, so the linker takes WebGPU's for Vulkan where the call is not inlined) | bug | found 2026-12-23 while testing 0061 on Linux; reproduced on unmodified main 520ffb5f (Ubuntu, clang, lavapipe): in a Debug build with both backends `LoadOp::CLEAR` does not clear on Vulkan (0x00000000 read back), correct without WebGPU and in Release; fixed on `loader-interface` (4ff609c2); not on `next` (WebGPU is not built here); not filed |
 | WGPU: `GetFenceValue` never advances by polling: `wgpuDevicePoll`'s result says whether the queue is empty, not whether a submission is complete | bug | found 2026-12-23 with 0061; reproduced on unmodified main 520ffb5f (lavapipe): still 0 after 2 s of polling a 1 MB copy, 1 after `Wait`; fixed on `loader-interface` (96034926, `wgpuQueueOnSubmittedWorkDone`); not on `next`; not filed |
 | VK: `GetFenceValue` drops `vkGetSemaphoreCounterValue`'s result: on a lost device a poll sees 0 or the old value and never ends, while D3D11 and D3D12 answer `UINT64_MAX` | bug | found 2026-12-23 with 0061 (injected failure, no real device loss); fixed on `loader-interface` and in 0061 (`FenceVK.hpp`); not filed |
@@ -1285,31 +1285,77 @@ The header note now covers every backend.
 Main 9d6ccfdb, RTX 4070 SUPER, validation off, until the signal fence: 4096 scattered single-tile
 bindings of one buffer take 429 ms before, 11.3 ms after (D3D12: 11.3 ms).
 
-## 0062 — copies of block-compressed regions at a mip edge
+## 0062 — regions of compressed formats at a mip edge
 
-Not filed. Draft:
+Not filed yet. Fork branch `mip-edge-block-copies` (one commit on main 520ffb5f). Reviewed 2026-12-23 by the NRI-standard reviewer
+and `/code-review high`: planar formats excluded (their block size is 2), the sparse binding check of Validation and the
+header line added, a D3D11 upload inside a mip that ends at its edge tested. Text:
 
-**D3D12, D3D11, WGPU: fixed copies of block-compressed regions ending at a mip edge**
+**D3D12, D3D11, WGPU: fixed regions of compressed formats ending at a mip edge**
 
-A region can end at the mip edge inside a block (a 2x1 mip, or the last 2 texels of a 10 texels wide one). VK accepts
-only this size, D3D and WGPU need the entire last block, which `GetDimension` does for `WHOLE_SIZE` only. So an
-explicit size works on VK, but `CmdReadbackTextureToBuffer` and `CmdCopyTexture` fail the command buffer on D3D12,
-the data of `CmdUploadBufferToTexture` does not arrive on D3D11, and WGPU aborts the process.
+Regions of compressed formats can end at a mip edge inside a block (e.g. a 2x1 mip). VK needs the exact size, D3D and WGPU need the entire last block, which worked only for `WHOLE_SIZE`. With an explicit size:
 
-`GetRegionDimension` now resolves region sizes in all three: a region ending at the mip edge gets the entire last
-block, other sizes are unchanged.
+- D3D12: `CmdReadbackTextureToBuffer` and `CmdCopyTexture` fail the command buffer
+- D3D11: data of `CmdUploadBufferToTexture` doesn't arrive
+- WGPU: "wgpu-native" panics
+- Validation: `QueueBindSparseMemory` refuses valid tiles on D3D
 
-Tested with 20x12 BC1 and 8x4 BC7 textures on D3D11, D3D12, VK and WGPU.
+`GetRegionDimension` resolves region sizes in all of them now, other regions are unchanged. Tested on D3D11, D3D12, VK and WGPU (RTX 4070 SUPER).
+
+Lines on 520ffb5f: `CommandBufferD3D12.hpp:1649` (copy), `:1703` (readback), `CommandBufferD3D11.hpp:588` (copy), `:610` (upload),
+`CommandBufferWGPU.hpp:241`, `QueueVal.hpp:153`.
+
+Seen in the same reviews, older, read in the code and **not measured**: D3D12 rounds the base size of a compressed texture
+up before creation, NRI computes mip sizes from the unrounded one (BC1, width 19, mip 2: native 5 texels, NRI 4: the last block
+column is never written); D3D11's full-mip uploads pass `D3D11_COPY_DISCARD`, which allows dropping the whole resource, and partial ones
+`NO_OVERWRITE`; D3D11 copies of depth-stencil and multisampled textures always pass a box, which must be NULL there; `WHOLE_SIZE`
+with an offset goes past the mip in copies, but means the rest of it in sparse bindings; D3D11's query fence (no
+`ID3D11Device5`) returns the submitted value as completed.
 
 ## 0061 — `NRILoader.h` (proposal)
 
-Not filed. Built against main 520ffb5f from the outline posted on #86. What the pull request text has to
-say, in NRI's terms:
+Not filed yet. Fork branch `nri-loader` on main 520ffb5f: three fixes it relies on, then the loader as one commit. Reviewed
+again 2026-12-23 (NRI-standard reviewer on the last changes, `/code-review high` on the whole): no blocker. Taken: a hang of
+`DestroyLoader` on D3D12 if the application has disabled both of DirectStorage's built-in decompressions, unbuffered reads refused
+by a Linux file system only while reading, VK fence value `UINT64_MAX` only for a lost device, texture memory location in Validation,
+`NOT IOS`, header and README lines. Not taken: bounds checks in NVIDIA's decoder (valid data is the application's part), the wait
+of two devices (DirectStorage keeps its resources while any queue lives; 40 pairs without a message), 1D textures on D3D11
+(accepted by the debug layer). `DecompressLoaderRequest` and `enableManualDecompression` came last (asked downstream) and had
+both reviews of their own: no blocker; taken: the rule for `DestroyLoader`, `OUT_OF_MEMORY` instead of a crash, canceled requests
+skipped, the D3D12 notes. Text:
+
+**"NRILoader": loading optionally compressed data from files or host memory into resources**
+
+DirectStorage functionality for all GAPIs (#86): batches of requests load data from files or host memory, uncompressed or GDEFLATE, into buffers, textures, sparse tiles or host memory. D3D12 uses DirectStorage, other GAPIs do the same without it, using the same files.
+
+- off by default (`NRI_ENABLE_LOADER_EXTENSION`)
+- no threads in NRI: `UpdateLoader` advances loading, CPU decompression can be moved to threads of the app (`DecompressLoaderRequest`)
+- the app requests GPU or CPU decompression, the fallback order is driver, shader, CPU, `GetLoaderDecompressionPath` returns the real one
+
+| | D3D12 | VK | WGPU | D3D11 | METAL |
+|---|---|---|---|---|---|
+| Files and host memory | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Decompression: driver | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Decompression: shader | ✓ | ✓ | ✓ | ✓ (textures need tiled resources) | ✗ |
+| Decompression: CPU | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Sparse tiles | ✓ | ✓ | ✗ | ✓ | ✗ |
+
+Dependencies, fetched only if enabled: DirectStorage 1.4 (2 DLLs next to the executable) and `NVIDIA/libdeflate` (static).
+
+Found on the way (RTX 4070 SUPER, 621.47):
+- `vkCmdDecompressMemoryEXT` is 5-6x slower than `vkCmdDecompressMemoryIndirectCountEXT`, the latter is used
+- a barrier from `COPY` to `MEMORY_DECOMPRESSION` doesn't wait for copies => device lost, `ALL_COMMANDS` is used
+- `NVIDIA/libdeflate` doesn't check for the end of the input, i.e. compressed data must be valid
+
+The first 3 commits are fixes needed by the loader.
+
+What the text is based on:
 
 - One interface on every backend that can carry it: requests from a file or host memory, uncompressed or
   GDEFLATE, into a buffer, a texture region, texture mips, sparse tiles or host memory; batches with a
   wait fence and signal fences; cancellation by tag.
-- No threads: `UpdateLoader` is the only place where NRI does work.
+- No threads: NRI works in `UpdateLoader` and, for a loader with `enableManualDecompression`, in `DecompressLoaderRequest`,
+  which threads of the application call.
 - The desired decompression is a request, `GetLoaderDecompressionPath` the answer, a fall back from GPU to
   CPU a warning. The staging buffer size likewise (`GetLoaderProps`).
 - Support:

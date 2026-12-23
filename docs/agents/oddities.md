@@ -626,7 +626,9 @@ Measured by `MultisampleTests`, `TextureCopyTests` and `QueryTests`.
   failed: D3D12's readback and texture copy ("[873] ... pSrcBox are not aligned properly", `Close` returns
   `E_INVALIDARG`), D3D11 (the upload does not arrive, without a message unless the debug layer is on; no readback), WebGPU (panic, the process ends).
   D3D12's upload took it. Reported downstream 2026-12-23
-  (`A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block`).
+  (`A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block`). NRI's validation refused the exact size of such a tile in
+  `QueueBindSparseMemory` on D3D ("must end at a tile or at the edge of the mip";
+  `A_tile_at_a_mip_edge_inside_a_block_is_bound_by_its_real_size`).
 - **Host-memory texture copies check the span (binding)**: unchecked, an 8x8 RGBA8
   `ReadbackTextureToHostMemory` into 16 bytes wrote 240 past them. `NriQueue.CheckHostCopySpan`
   requires (depth - 1) x slice pitch + (rows - 1) x row pitch + one row of blocks.
@@ -855,6 +857,9 @@ Measured by `DebugAidTests`.
   runners and flakes, item 1).
 - **One queue family**: GRAPHICS and COPY are both family 0, so no barrier is an ownership transfer;
   the two concurrent-image tests skip naming it.
+- **The sparse granularity of compressed formats is in blocks**, not texels: 128 x 64 for BC1, whose 64 KiB
+  tile is 512 x 256 texels (Mesa 25.2.8, 2026-12-23). NRI passes it on as `TextureSparseDesc`, so tiles of BC textures
+  can't be addressed there; `A_tile_at_a_mip_edge_inside_a_block_is_bound_by_its_real_size` skips naming it.
 - `GALLIUM_OVERRIDE_CPU_CAPS=avx` or `sse4.1` kills lavapipe with an illegal instruction before any
   test runs.
 - **Lavapipe on Windows jumps to a garbage address for a disabled logic op.** NRI creates a pipeline without a logic op with `logicOpEnable =
@@ -1396,7 +1401,29 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     `UpdateLoader`, so a wait beside such a loader never ends, on another device too (test
     `A_loader_is_destroyed_beside_a_busy_one`). Left open: two devices whose loaders both go within
     those milliseconds. An application's own requests that wait for its custom decompression block the
-    wait the same way.
+    wait the same way. With both built-in decompressions disabled (`DStorageSetConfiguration`) the
+    4-byte request never completes: measured as a hang of `DestroyLoader`, the patch asks `GetCompressionSupport` first.
+  - *CPU decompression in the application's threads* (asked downstream, 2026-12-23). `UpdateLoader` decompresses everything that is
+    ready: 1024 requests of 64 KB from a file into a buffer (1.5:1, NRI fork f7495a5d, Release, Ryzen 7 9700X, RTX 4070
+    SUPER, `LoaderDecompression::CPU`, 4 loads each) kept one call for 310 to 316 ms on D3D12 and Vulkan.
+    `DecompressLoaderRequest` takes one request per call, on any thread:
+
+    | | D3D12 | VK | D3D11 |
+    |---|---|---|---|
+    | In `UpdateLoader`: whole load / longest call, ms | 314-322 / 314 | 314-333 / 314 | |
+    | 1 thread of the application | 324-332 / 2 | 282-301 / 3 | |
+    | 6 threads | 60-68 / 4 | 52-67 / 4 | 52-67 / 11 |
+
+    Off D3D12 it doesn't wait for `waitFence` either (except into host memory): 6 to 7 ms from the fence to the end
+    on Vulkan with 6 threads, decompressed before. On D3D12 it is DirectStorage's custom decompression
+    queue, one for the process: two loaders with `LoaderDecompression::CPU` take each other's requests. Measured without NRI (1.4.0):
+    a request canceled while the application decompresses it, or before, completes only with `SetRequestResults` (0x800703E3), and
+    a request for host memory is not handed out before its fence is reached, so no memory is written early or after
+    the batch's end.
+  - *Reads and `waitFence`.* Only writes wait. The same 64 MB submitted 400 ms before the fence, against a fence
+    signaled before (fork at 0a58ca93, Release, RTX 4070 SUPER), from the fence to the end: uncompressed about 3 ms instead
+    of 10 on D3D12, 11 to 12 instead of 43 to 51 on Vulkan; GDEFLATE in the driver 12.5 to 16 instead of 19 to 31 on Vulkan,
+    no clear difference on D3D12 (9 to 15, 13 to 14).
   - *Limits.* `queuedRequestMaxNum` up to 4032, 64 signal fences per batch, a staging buffer up to 1 GiB:
     a batch must fit DirectStorage's queue (8192 entries, two per request), or `Submit` waits forever for a
     batch whose fence is not signaled yet.

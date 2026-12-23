@@ -39,7 +39,7 @@ public sealed class ExtensionAllocationTests
         using var sparseTexture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
         using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, type = device.Sparse.GetSparseBufferMemoryDesc(sparseBuffer).type });
         using var tileFence = device.CreateFence();
-        using var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = queue, Source = LoaderSource.HOST_MEMORY });
+        using var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = queue, Source = LoaderSource.HOST_MEMORY, EnableManualDecompression = true });
         var hostData = GC.AllocateArray<byte>(256, pinned: true);
         var hostAddress = System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(hostData, 0);
         var requests = new NriLoaderRequest[5];
@@ -102,6 +102,7 @@ public sealed class ExtensionAllocationTests
             requests[4] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Compression = LoaderCompression.GDEFLATE, DecompressedSize = (uint)NriApi.SPARSE_TILE_SIZE, Dst = NriLoaderDestination.SparseTextureTiles(sparseTexture, new TextureRegionDesc { width = 128, height = 128, depth = 1 }) };
             if (!device.Loader.TrySubmitLoaderBatch(loader, requests, out var loaderBatch, tileFences[0], tileFences)) throw new InvalidOperationException("the batch was not accepted");
             device.Loader.UpdateLoader(loader);
+            _ = device.Loader.DecompressLoaderRequest(loader);
             _ = device.Loader.GetLoaderBatchResult(loader, loaderBatch);
             device.Loader.CancelLoaderRequests(loader, 1, 1);
             _ = device.Loader.GetLoaderProps(loader).stagingBufferSize + (ulong)device.Loader.GetLoaderDecompressionPath(loader, LoaderCompression.GDEFLATE);

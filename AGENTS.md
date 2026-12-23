@@ -156,8 +156,8 @@ NRI shape facts behind this: flat `nri*` exports plus function-pointer table str
 free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v192 surface (without
 the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
-(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 520ffb5f with patch 0061 (on `next`): 262 function
-pointers, the v192 set plus `LoaderInterface` (11), `GetShaderBindingTableLayout`, `WriteShaderBindingTable`, `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
+(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 520ffb5f with patch 0061 (on `next`): 263 function
+pointers, the v192 set plus `LoaderInterface` (12), `GetShaderBindingTableLayout`, `WriteShaderBindingTable`, `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
 `GetDisplayRefreshInfo` and `SparseInterface` (6), with `LegacyInterface` (14) holding what left
 `CoreInterface` (6), `RayTracingInterface` (6) and `HelperInterface` (2); 22 flat exports
 (`nriSetD3D12AgilitySdkPath`, `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`).
@@ -416,7 +416,7 @@ in git log and `docs/upstream.md`.
 | Patch | Kind | What | Test |
 |---|---|---|---|
 | 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with driver, shader or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
-| 0062 | bug fix | copies of block-compressed regions ending at a mip edge inside a block, on D3D12 (and D3D11, WebGPU, not built here) (oddities: Multisampling, copies and queries) | `TextureCopyTests.A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block` |
+| 0062 | bug fix | copies and sparse bindings of block-compressed regions ending at a mip edge inside a block, on D3D12 (and D3D11, WebGPU, not built here) (oddities: Multisampling, copies and queries) | `TextureCopyTests.A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block`, `SparseTests.A_tile_at_a_mip_edge_inside_a_block_is_bound_by_its_real_size` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

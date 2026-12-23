@@ -2,7 +2,7 @@ namespace SharpNRI.Native;
 
 public unsafe partial struct LoaderDesc
 {
-    /// <summary>executes copies and decompression, must be "GRAPHICS" or "COMPUTE" (required, but ignored by D3D12)</summary>
+    /// <summary>executes copies and decompression, must be "GRAPHICS" or "COMPUTE" (D3D12: ignored, can be NULL)</summary>
     [NativeTypeName("nri::Queue *")]
     public Queue* queue;
 
@@ -24,4 +24,8 @@ public unsafe partial struct LoaderDesc
     /// <summary>desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders and no open files ("WARNING" is reported otherwise)</summary>
     [NativeTypeName("uint32_t")]
     public uint stagingBufferSize;
+
+    /// <summary>decompress on the CPU in "DecompressLoaderRequest" instead of "UpdateLoader" (needs up to "stagingBufferSize" bytes of host memory). D3D12: used only for "LoaderDecompression::CPU", should be the same for all such loaders in the process</summary>
+    [NativeTypeName("bool")]
+    public byte enableManualDecompression;
 }
