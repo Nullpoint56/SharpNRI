@@ -41,6 +41,7 @@ integer-versioned, breaks between versions and promises no ABI. .NET 11 / C# 14,
 | `testing/` | `SharpNRI.Testing` (`NriTestDevice`) |
 | `native/` | packaging project for `SharpNRI.Native.Upscalers` |
 | `agility/` | packaging project for `SharpNRI.AgilitySDK` (build targets only; Native packages) |
+| `directstorage/` | packaging project for `SharpNRI.DirectStorage` (build targets only; Native packages) |
 | `tests/SharpNRI.Tests/` | the suite; `TestDevice.cs` is the thin xunit wrapper over `NriTestDevice` |
 | `tools/` | `build-native.ps1`, `generate-native.ps1`, `compile-test-shaders.ps1`, `ci/`, `cmake/`, `coverage.ps1` + `coverage/` (Coverage), `upscalers.ps1` (Upscalers and vendor runtimes), `consume/` (Native packages) |
 | `runtimes*/`, `_build/`, `_tools/` | build output, git-ignored |
@@ -64,12 +65,14 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
-  one library cannot do both). `next` pins NRI main 9d6ccfdb (2026-12-17; its header says `NRI_VERSION` 193, but v193 is not tagged, so
-  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patch 0060 (Patches) and binds main's API since v192: present
+  one library cannot do both). `next` pins NRI main 520ffb5f (2026-12-21; its header says `NRI_VERSION` 193, but v193 is not tagged, so
+  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patch 0061 (Patches) and binds main's API since v192: present
   timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
   `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
   (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper
-  interfaces; `NriLegacyExtension`), `nriGetSupportedDepthFormat` and `nriAccumulateDescriptorPoolDesc`.
+  interfaces; `NriLegacyExtension`), `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`, shader
+  records with the shader binding table helpers, per-device D3D12 settings with experimental features and
+  Vulkan synchronization validation.
   NRI main pins the Agility SDK 1.621.0 itself, which `next` had built
   through `AgilitySdkOverridesNri` since 2026-12-07 for microsoft/DirectX-Specs #291's fix; the GPU-based
   validation hang with ray tracing pipelines it was meant for remains on 1.621 (oddities: D3D12 and the
@@ -153,8 +156,8 @@ NRI shape facts behind this: flat `nri*` exports plus function-pointer table str
 free-threaded, `Destroy*` / `Cmd*` externally synchronized; nothing implicit. v192 surface (without
 the D3D11/Metal/WebGPU wrappers): 13 tables with 234 functions plus the two caller-filled structs
 (`CallbackInterface`, `AllocationCallbacks`: 5), 239 function pointers; 19 flat exports; 95 enums
-(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 9d6ccfdb (on `next`, v193): 249 function
-pointers, the v192 set plus `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
+(58 `NriEnum` + 37 `NriBits`); 4 bitfields, all in `TopLevelInstance`. Main 520ffb5f with patch 0061 (on `next`): 262 function
+pointers, the v192 set plus `LoaderInterface` (11), `GetShaderBindingTableLayout`, `WriteShaderBindingTable`, `GetSwapChainNativeObject`, `CreateSwapChainVK`, `CreateSwapChainD3D12`,
 `GetDisplayRefreshInfo` and `SparseInterface` (6), with `LegacyInterface` (14) holding what left
 `CoreInterface` (6), `RayTracingInterface` (6) and `HelperInterface` (2); 22 flat exports
 (`nriSetD3D12AgilitySdkPath`, `nriGetSupportedDepthFormat`, `nriAccumulateDescriptorPoolDesc`).
@@ -362,7 +365,7 @@ Needs the Xcode command-line tools, CMake 3.30+, Ninja, pwsh 7 and the .NET 11 S
 - `SHARPNRI_TEST_CHILD=<name>` makes the test executable run one scenario from a
   `[ModuleInitializer]` and exit before xunit starts. Tests that may crash, poison the process or
   need a process-global setting run that way (`swapchain-resize`, `stencil-only-clear`,
-  `d3d12-device-lost`, `d3d12-gbv-on` / `-off`, `test-adapters`, ...).
+  `d3d12-device-lost`, `loader-under-dotnet`, `test-adapters`, ...).
 - One test, bypassing `dotnet test`: `tests/SharpNRI.Tests/bin/Release/net11.0/SharpNRI.Tests
   -method "SharpNRI.Tests.RayTracingTests.A_ray_query_hits_the_triangle_in_a_built_TLAS"`.
 - Tests wait for GPU results with `GpuWork.Wait` / `GpuWork.Run`, never `NriFence.Wait` (CI runners
@@ -383,7 +386,7 @@ for after the release.
 2. **`pwsh tools/check-docs.ps1` is clean.** It fails on a release version in `README.md`,
    `docs/nuget/README.md` or `docs/guide.md`, on a patch named in a user-facing page, `patches/README.md`
    or code that is not in `patches/`, and on `THIRD-PARTY-NOTICES.md` versions other than the pinned
-   NRI's `CMakeLists.txt` and `AgilitySdkVersion`.
+   NRI's `CMakeLists.txt`, `AgilitySdkVersion` and `DirectStorageVersion`.
 3. **Read what the script cannot judge**, against the pinned NRI and the patch set:
    - those three pages describe the latest release without naming it: install by `dotnet add package
      ... --prerelease` and the NuGet badge, versions as "`N.x` is NRI vN", the Agility version as
@@ -406,13 +409,13 @@ for after the release.
 
 ## Patches
 
-None on master. On `next`, against NRI main 9d6ccfdb, each with its test (red without it, measured) and
+None on master. On `next`, against NRI main 520ffb5f, each with its test (red without it, measured) and
 its report text and filing state in `docs/upstream.md`. Patches of earlier releases (up to 192.0.0-beta.2) are
 in git log and `docs/upstream.md`.
 
 | Patch | Kind | What | Test |
 |---|---|---|---|
-| 0060 | performance | Vulkan: consecutive sparse bindings of one resource share one bind info, as D3D12 and D3D11 already group them into one native call; NVIDIA's Vulkan driver costs 50-100 µs per bind info (4096 scattered tiles 429 -> 11.3 ms; oddities: Memory and resources) | `SparseTests.More_than_512_buffer_tiles_in_one_call_land_where_each_binding_says`, `More_than_512_texture_tiles_in_one_call_land_where_each_binding_says`, `Packed_mips_of_two_layers_bound_in_one_call_each_hold_their_texel` (green without it too: a cost change, measured, not a wrong result) |
+| 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with driver, shader or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a
@@ -472,7 +475,7 @@ in git log and `docs/upstream.md`.
   `Directory.Build.targets`). `191.0.0-beta.4` sorts above `1.0.0-beta.3`; the 1.0.0 versions stay
   published. The 0.x alphas and their tags were deleted with the rename from PrismNRI to SharpNRI.
   All in `Directory.Build.props`: `SharpNRIVersion` is the release (tag `v<it>`; `SharpNRI`,
-  `SharpNRI.Testing`, `SharpNRI.Native.Upscalers`, `SharpNRI.AgilitySDK`), `SharpNRIDescsVersion` is
+  `SharpNRI.Testing`, `SharpNRI.Native.Upscalers`, `SharpNRI.AgilitySDK`, `SharpNRI.DirectStorage`), `SharpNRIDescsVersion` is
   `SharpNRI.Descs`'s own (from 191.0.0-beta.1), moved only when the descs change. In lockstep, every SharpNRI release forced a release of
   every downstream binding pinning the descs exactly, also when the descs had not changed (beta.2's
   fixes were all in the binding). The pin downstream is still exact per NRI version, by design: enum
@@ -489,6 +492,7 @@ in git log and `docs/upstream.md`.
   swap vendor DLLs. The Agility runtime reaches applications through `SharpNRI.AgilitySDK`, which
   ships none of Microsoft's files and makes the application restore Microsoft's package (Native
   packages); a consumer had to wire that by hand and found a wrong version only at run time.
+  DirectStorage's runtime (the Loader extension on D3D12) comes the same way, through `SharpNRI.DirectStorage`.
 - **Oracles, not self-description**:
 
   | Claim | Oracle |

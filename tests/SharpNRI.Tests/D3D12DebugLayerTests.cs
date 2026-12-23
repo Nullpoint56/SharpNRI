@@ -1,23 +1,15 @@
-// The D3D12 debug layer's two device-creation switches, patches 0018 and 0019.
+// The D3D12 debug layer's two device-creation switches.
 //
-// Break on error (0018): NRI calls ID3D12InfoQueue::SetBreakOnSeverity(ERROR and CORRUPTION) on
-// every device created with enableGraphicsAPIValidation; with the Agility SDK it also registers
-// an info-queue message callback that reports every debug-layer error as an NRI ERROR message.
-// With the break on and no debugger, the first debug-layer error is a DebugBreak inside the NRI
-// call. The binding asks for the break only with BreakOnError and a debugger attached, so here
-// the error arrives as a message.
+// Break on error: NRI calls ID3D12InfoQueue::SetBreakOnSeverity(ERROR and CORRUPTION) on every device
+// created with enableGraphicsAPIValidation; with the Agility SDK it also registers an info-queue
+// message callback that reports every debug-layer error as an NRI ERROR message. With the break on
+// and no debugger, the first debug-layer error is a DebugBreak inside the NRI call. The binding asks
+// for the break only with BreakOnError and a debugger attached, so here the error arrives as a message.
 //
-// GPU-based validation (0019): ID3D12Debug1::SetEnableGPUBasedValidation before the device is
-// created. Process-global and never switched off again, so each case runs in a child process
-// (this test executable started again with SHARPNRI_TEST_CHILD set; the module initializer below
-// runs the case and exits before xunit starts): every D3D12 device created later in the test
-// process would otherwise run under GPU-based validation.
+// GPU-based validation: NRI creates each device through its own ID3D12DeviceFactory on the Agility SDK,
+// so this and the debug layer itself are per device, and devices with different settings live side by side.
 
-using System.Diagnostics;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using SharpNRI.Native;
-using SharpNRI.Testing;
 using Xunit;
 using static SharpNRI.Tests.GpuWork;
 using V12 = Vortice.Direct3D12;
@@ -25,11 +17,8 @@ using V12Debug = Vortice.Direct3D12.Debug;
 
 namespace SharpNRI.Tests;
 
-public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
+public sealed class D3D12DebugLayerTests
 {
-    private const string ChildVariable = "SHARPNRI_TEST_CHILD";
-    private const string GbvOn = "d3d12-gbv-on";
-    private const string GbvOff = "d3d12-gbv-off";
     private const int ThreadCount = 64; // [numthreads(64, 1, 1)] in GpuValidation.hlsl
 
     /// <summary>Why the device has no debug layer (no ID3D12InfoQueue), or null when it has one.</summary>
@@ -79,34 +68,94 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// GPU-based validation is on when asked for (patch 0019): a PARTIALLY_BOUND descriptor table
-    /// range of two storage buffers with only slot 0 written, and a dispatch that writes through
-    /// both (Shaders/GpuValidation.hlsl). PARTIALLY_BOUND makes the range DESCRIPTORS_VOLATILE, so
-    /// the debug layer's CPU-side checks leave it alone (on a static range they report the
-    /// never-written slot at SetComputeRootDescriptorTable, [646], and at Dispatch, [1023], with or
-    /// without GPU-based validation); only GPU-based validation, which instruments the shader, sees
-    /// the access through slot 1 when the work executes: "[938] GPU-BASED VALIDATION: Dispatch,
-    /// Uninitialized descriptor accessed: ... Descriptor Heap Index FromTableStart: [1]" (NVIDIA and
-    /// WARP, Agility 1.619). The positive control is the same
-    /// work in a second child with the option off: no error. Each runs in its own process because
-    /// the setting is process-global.
+    /// GPU-based validation is on when asked for, on that device alone: a PARTIALLY_BOUND descriptor table
+    /// range of two storage buffers with only slot 0 written, and a dispatch that writes through both
+    /// (Shaders/GpuValidation.hlsl). PARTIALLY_BOUND makes the range DESCRIPTORS_VOLATILE, so the debug
+    /// layer's CPU-side checks leave it alone (on a static range they report the never-written slot at
+    /// SetComputeRootDescriptorTable, [646], and at Dispatch, [1023], with or without GPU-based
+    /// validation); only GPU-based validation, which instruments the shader, sees the access through slot 1
+    /// when the work executes: "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor accessed: ...
+    /// Descriptor Heap Index FromTableStart: [1]" (NVIDIA and WARP). The same work on a second device
+    /// without it, created while the first lives, reports nothing, and the first still reports afterwards:
+    /// neither setting reached the other device, and neither device was removed.
     /// </summary>
     [Fact]
-    public void GPU_based_validation_reports_a_never_written_descriptor_and_only_when_asked_for()
+    public void GPU_based_validation_reports_a_never_written_descriptor_on_the_device_that_asked_for_it()
     {
         TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
+        var onMessages = new List<NriMessage>();
+        var offMessages = new List<NriMessage>();
+        using var on = CreateDevice(onMessages, gpuBasedValidation: true);
+        var noDebugLayer = NoDebugLayer(on);
+        Assert.SkipWhen(noDebugLayer is not null, noDebugLayer ?? "");
+        Assert.SkipWhen(on.Desc.tiers.resourceBinding == 0, "tiers.resourceBinding is 0: no PARTIALLY_BOUND descriptor ranges, which keep the never-written descriptor away from the debug layer's CPU-side checks");
+        using var off = CreateDevice(offMessages, gpuBasedValidation: false);
 
-        var on = RunChild(GbvOn);
-        var off = RunChild(GbvOff);
-        var skip = on.Concat(off).FirstOrDefault(l => l.StartsWith("SKIP ", StringComparison.Ordinal));
-        Assert.SkipWhen(skip is not null, skip?[5..] ?? "");
+        AssertReported(AccessNeverWrittenDescriptor(on, onMessages));
+        Assert.DoesNotContain(AccessNeverWrittenDescriptor(off, offMessages), m => m.IsError);
+        AssertReported(AccessNeverWrittenDescriptor(on, onMessages));
 
-        foreach (var line in on.Concat(off).Where(l => l.StartsWith("RESULT ", StringComparison.Ordinal))) Record(line);
-        var onErrors = on.Where(l => l.StartsWith("ERROR ", StringComparison.Ordinal)).ToList();
-        var offErrors = off.Where(l => l.StartsWith("ERROR ", StringComparison.Ordinal)).ToList();
-        Assert.True(offErrors.Count == 0, "GPU-based validation off, yet: " + string.Join(" | ", offErrors));
-        Assert.True(onErrors.Count > 0, "GPU-based validation on and no error for the access through the never-written descriptor");
-        Assert.All(onErrors, l => Assert.Contains("[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor accessed", l, StringComparison.Ordinal));
+        static void AssertReported(List<NriMessage> messages)
+        {
+            var errors = messages.Where(m => m.IsError).ToList();
+            Assert.True(errors.Count > 0, "GPU-based validation on and no error for the access through the never-written descriptor");
+            Assert.All(errors, m => Assert.Contains("[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor accessed", m.Text, StringComparison.Ordinal));
+        }
+    }
+
+    private static NriDevice CreateDevice(List<NriMessage> messages, bool gpuBasedValidation)
+    {
+        var device = NriDevice.Create(new NriDeviceOptions
+        {
+            GraphicsApi = GraphicsAPI.D3D12,
+            Adapter = TestDevice.AdapterFor(GraphicsAPI.D3D12),
+            EnableNriValidation = true,
+            EnableGraphicsApiValidation = true,
+            EnableD3D12GpuBasedValidation = gpuBasedValidation,
+            MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
+        });
+        lock (messages) Assert.DoesNotContain(messages, m => m.IsError);
+        return device;
+    }
+
+    /// <summary>One dispatch through the range; what NRI and the debug layer said about it.</summary>
+    private static List<NriMessage> AccessNeverWrittenDescriptor(NriDevice device, List<NriMessage> messages)
+    {
+        const ulong size = ThreadCount * sizeof(uint);
+        using var layout = device.CreatePipelineLayout(new NriPipelineLayoutDesc
+        {
+            DescriptorSets =
+            [
+                new NriDescriptorSetDesc(0,
+                [
+                    new DescriptorRangeDesc { baseRegisterIndex = 0, descriptorNum = 2, descriptorType = DescriptorType.STORAGE_STRUCTURED_BUFFER, shaderStages = StageBits.COMPUTE_SHADER, flags = DescriptorRangeBits.PARTIALLY_BOUND },
+                ]),
+            ],
+            ShaderStages = StageBits.COMPUTE_SHADER,
+        });
+        using var pipeline = device.CreateComputePipeline(new NriComputePipelineDesc
+        {
+            PipelineLayout = layout,
+            Shader = new NriShaderDesc(StageBits.COMPUTE_SHADER, PipelineTests.Bytecode(device, "GpuValidation.cs"), "main"),
+        });
+        using var pool = device.CreateDescriptorPool(new DescriptorPoolDesc { descriptorSetMaxNum = 1, storageStructuredBufferMaxNum = 2 });
+        using var buffer = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = size, structureStride = sizeof(uint), usage = BufferUsageBits.SHADER_RESOURCE_STORAGE });
+        using var view = buffer.CreateView(BufferView.STORAGE_STRUCTURED_BUFFER, structureStride: sizeof(uint));
+        var set = pool.AllocateDescriptorSet(layout, 0);
+        set.Update(0, 0, view); // slot 1 is never written
+
+        int start;
+        lock (messages) start = messages.Count;
+        Run(device, cmd =>
+        {
+            cmd.Barrier(new NriBufferBarrier(buffer, Nothing, ComputeStorage));
+            cmd.SetPipelineLayout(BindPoint.COMPUTE, layout);
+            cmd.SetPipeline(pipeline);
+            cmd.SetDescriptorSet(0, set, BindPoint.COMPUTE);
+            cmd.Dispatch(1);
+        }, pool);
+        device.WaitIdle();
+        lock (messages) return messages.Skip(start).ToList();
     }
 
     // ---------------------------------------------------------------- what the debug layer refuses in barriers and recording
@@ -331,122 +380,5 @@ public sealed class D3D12DebugLayerTests(ITestOutputHelper output)
             return;
         }
         Assert.Contains(provoked, m => m.IsError && m.Text.Contains("[540]", StringComparison.Ordinal));
-    }
-
-    private string[] RunChild(string name)
-    {
-        var self = Environment.ProcessPath!;
-        var start = new ProcessStartInfo(self) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        if (Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            start.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location); // "dotnet SharpNRI.Tests.dll"
-        start.Environment[ChildVariable] = name;
-
-        using var child = Process.Start(start)!;
-        var stderr = child.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stdout = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        if (!child.WaitForExit(GpuTimeout))
-        {
-            child.Kill(entireProcessTree: true);
-            Assert.Fail($"the {name} child did not finish within {GpuTimeout}");
-        }
-        child.WaitForExit();
-        var lines = stdout.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var line in lines) output.WriteLine($"{name}: {line}");
-        if (stderr.Result.Length != 0) output.WriteLine($"{name} stderr: {stderr.Result}");
-        Assert.True(child.ExitCode == 0, $"the {name} child exited with {child.ExitCode}: " + string.Join(" | ", lines.Where(l => l.StartsWith("FAIL ", StringComparison.Ordinal))));
-        return lines;
-    }
-
-    [ModuleInitializer]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2255", Justification = "the child mode must run before xunit's entry point")]
-    internal static void RunChildIfAsked()
-    {
-        var name = Environment.GetEnvironmentVariable(ChildVariable);
-        if (name is not (GbvOn or GbvOff)) return;
-        int code;
-        try
-        {
-            code = Child(name == GbvOn);
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine("FAIL " + e.ToString().ReplaceLineEndings(" / "));
-            code = 1;
-        }
-        Console.Out.Flush();
-        Environment.Exit(code);
-    }
-
-    private static int Child(bool gpuBasedValidation)
-    {
-        var messages = new List<NriMessage>();
-        var adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12);
-        using var device = NriDevice.Create(new NriDeviceOptions
-        {
-            GraphicsApi = GraphicsAPI.D3D12,
-            Adapter = adapter,
-            EnableNriValidation = true,
-            EnableGraphicsApiValidation = true,
-            EnableD3D12GpuBasedValidation = gpuBasedValidation,
-            MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
-        });
-        if (NoDebugLayer(device) is { } reason)
-        {
-            Console.WriteLine("SKIP " + reason);
-            return 0;
-        }
-        if (device.Desc.tiers.resourceBinding == 0)
-        {
-            Console.WriteLine("SKIP tiers.resourceBinding is 0: no PARTIALLY_BOUND descriptor ranges, which keep the never-written descriptor away from the debug layer's CPU-side checks");
-            return 0;
-        }
-
-        const ulong size = ThreadCount * sizeof(uint);
-        using var layout = device.CreatePipelineLayout(new NriPipelineLayoutDesc
-        {
-            DescriptorSets =
-            [
-                new NriDescriptorSetDesc(0,
-                [
-                    new DescriptorRangeDesc { baseRegisterIndex = 0, descriptorNum = 2, descriptorType = DescriptorType.STORAGE_STRUCTURED_BUFFER, shaderStages = StageBits.COMPUTE_SHADER, flags = DescriptorRangeBits.PARTIALLY_BOUND },
-                ]),
-            ],
-            ShaderStages = StageBits.COMPUTE_SHADER,
-        });
-        using var pipeline = device.CreateComputePipeline(new NriComputePipelineDesc
-        {
-            PipelineLayout = layout,
-            Shader = new NriShaderDesc(StageBits.COMPUTE_SHADER, PipelineTests.Bytecode(device, "GpuValidation.cs"), "main"),
-        });
-        using var pool = device.CreateDescriptorPool(new DescriptorPoolDesc { descriptorSetMaxNum = 1, storageStructuredBufferMaxNum = 2 });
-        using var buffer = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = size, structureStride = sizeof(uint), usage = BufferUsageBits.SHADER_RESOURCE_STORAGE });
-        using var view = buffer.CreateView(BufferView.STORAGE_STRUCTURED_BUFFER, structureStride: sizeof(uint));
-        var set = pool.AllocateDescriptorSet(layout, 0);
-        set.Update(0, 0, view); // slot 1 is never written
-
-        int created;
-        lock (messages) created = messages.Count;
-        var clock = Stopwatch.StartNew();
-        Run(device, cmd =>
-        {
-            cmd.Barrier(new NriBufferBarrier(buffer, Nothing, ComputeStorage));
-            cmd.SetPipelineLayout(BindPoint.COMPUTE, layout);
-            cmd.SetPipeline(pipeline);
-            cmd.SetDescriptorSet(0, set, BindPoint.COMPUTE);
-            cmd.Dispatch(1);
-        }, pool);
-        device.WaitIdle();
-
-        List<NriMessage> before, after;
-        lock (messages)
-        {
-            before = messages.Take(created).ToList();
-            after = messages.Skip(created).ToList();
-        }
-        foreach (var m in before.Where(m => m.IsError)) Console.WriteLine($"FAIL during creation: {m}");
-        foreach (var m in after) Console.WriteLine($"{(m.IsError ? "ERROR " : "MESSAGE ")}{m}");
-        Console.WriteLine($"RESULT GPU-based validation {(gpuBasedValidation ? "on" : "off")}, '{adapter?.Name}': " +
-            $"one dispatch through a range of 2 with slot 0 written, {clock.ElapsedMilliseconds} ms, {after.Count(m => m.IsError)} error message(s)");
-        return before.Any(m => m.IsError) ? 1 : 0;
     }
 }

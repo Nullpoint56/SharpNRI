@@ -16,6 +16,9 @@ namespace SharpNRI;
 /// </param>
 public readonly record struct NriQueueFamily(QueueType Type, uint Count = 1, float[]? Priorities = null);
 
+/// <summary>One D3D12 experimental feature: its GUID (<c>d3d12.h</c>, for example <c>D3D12GPUUploadHeapsOnUnsupportedOS</c>) and the configuration structure it takes, if any.</summary>
+public readonly record struct NriD3D12ExperimentalFeature(Guid Feature, ReadOnlyMemory<byte> Configuration = default);
+
 /// <summary>Options for <see cref="NriDevice.Create"/>. Property names follow <c>DeviceCreationDesc</c>.</summary>
 public sealed class NriDeviceOptions
 {
@@ -31,7 +34,7 @@ public sealed class NriDeviceOptions
 
     public Robustness Robustness { get; init; }
 
-    /// <summary>D3D12: process-global; the first device created decides for the process.</summary>
+    /// <summary>What a lost device can tell (<see cref="NriDevice.ReportDeviceLostInfo"/>). D3D12: DRED, this device's own setting on the Agility SDK; see <see cref="EnableGraphicsApiValidation"/>.</summary>
     public DeviceLostInfoLevel DeviceLostInfoLevel { get; init; }
 
     /// <summary>
@@ -72,6 +75,16 @@ public sealed class NriDeviceOptions
     public uint D3DZeroBufferSize { get; init; }
 
     /// <summary>
+    /// D3D12: experimental features to enable before the device is created
+    /// (<c>ID3D12DeviceFactory::EnableExperimentalFeatures</c>, <c>d3d12ExperimentalFeatures</c>). Needs the
+    /// Agility SDK, and usually Windows' Developer Mode. Never dropped silently: when they cannot be
+    /// enabled, creation throws <see cref="NriUnsupportedException"/>. A call to
+    /// <c>D3D12EnableExperimentalFeatures</c> by the application does not reach a device NRI creates on
+    /// the Agility SDK; this option does.
+    /// </summary>
+    public IReadOnlyList<NriD3D12ExperimentalFeature> D3D12ExperimentalFeatures { get; init; } = [];
+
+    /// <summary>
     /// D3D12: the directory holding the Agility SDK's <c>D3D12Core.dll</c>. Null means the
     /// <c>AgilitySDK</c> directory beside the SharpNRI assembly when it exists (the native package
     /// stages it there), otherwise the inbox runtime. An empty string forces the inbox runtime.
@@ -109,11 +122,19 @@ public sealed class NriDeviceOptions
     public bool EnableNriValidation { get; init; }
 
     /// <summary>
-    /// The backend's validation: Vulkan validation layers or the D3D12 debug layer. D3D12:
-    /// process-global, and asking for it while another D3D12 device without it is alive removes that
-    /// device (<c>DXGI_ERROR_DEVICE_RESET</c>).
+    /// The backend's validation: Vulkan validation layers or the D3D12 debug layer. D3D12: on the Agility
+    /// SDK each device is independent and has its own setting. Where NRI cannot create such a device (the
+    /// inbox runtime of an older Windows) it is one setting per process, which NRI says in a warning: asking
+    /// for it while a D3D12 device without it is alive then removes that device
+    /// (<c>DXGI_ERROR_DEVICE_RESET</c>).
     /// </summary>
     public bool EnableGraphicsApiValidation { get; init; }
+
+    /// <summary>
+    /// Vulkan: the validation layer's synchronization checks too (<c>SYNC-HAZARD-*</c>), which find missing
+    /// barriers. Slower. Needs <see cref="EnableGraphicsApiValidation"/>; ignored without it.
+    /// </summary>
+    public bool EnableVkSynchronizationValidation { get; init; }
 
     /// <summary>D3D12 only, slow, and needs <c>NV_ALLOW_RAYTRACING_VALIDATION=1</c> in the environment.</summary>
     public bool EnableD3D12RayTracingValidation { get; init; }
@@ -121,10 +142,9 @@ public sealed class NriDeviceOptions
     /// <summary>
     /// D3D12: GPU-based validation (<c>ID3D12Debug1::SetEnableGPUBasedValidation</c>),
     /// which checks descriptors and resource states while shaders execute. Slow. Needs
-    /// <see cref="EnableGraphicsApiValidation"/>; ignored without it. Process-global like the debug
-    /// layer and never switched off again: every D3D12 device created later in the process runs
-    /// with it, whatever its own options say. Asking for it while another D3D12 device is alive removes
-    /// that device (<c>DXGI_ERROR_DEVICE_RESET</c>): keep one validation setting per process.
+    /// <see cref="EnableGraphicsApiValidation"/>; ignored without it. This device's own setting on the
+    /// Agility SDK; elsewhere it is process-global like the debug layer (see there), and every D3D12
+    /// device created later runs with it.
     /// </summary>
     public bool EnableD3D12GpuBasedValidation { get; init; }
 

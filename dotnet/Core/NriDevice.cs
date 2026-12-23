@@ -56,6 +56,7 @@ public sealed unsafe partial class NriDevice : NriObject
         ArgumentNullException.ThrowIfNull(options);
         var agilitySdkPath = ResolveAgilitySdkPath(options); // may refuse: before anything needs disposing
         RequireDebugLayer(options, agilitySdkPath);
+        if (options.GraphicsApi == GraphicsAPI.D3D12) DirectStorageLibrary.LoadBesideTheApplication();
 
         var recorder = new ErrorRecorder(options.MessageHandler);
         var messages = new MessageBridge(recorder.Handle, options.BreakOnError);
@@ -86,6 +87,22 @@ public sealed unsafe partial class NriDevice : NriObject
 
             AdapterDesc adapterDesc = options.Adapter?.Desc ?? default;
 
+            // The configuration structures one after the other, as D3D12 takes them; both arrays absent when no feature has one
+            var experimental = options.D3D12ExperimentalFeatures;
+            var features = new Guid[experimental.Count];
+            var configurationSizes = new uint[experimental.Count];
+            var configurations = new List<byte>();
+            for (var i = 0; i < features.Length; i++)
+            {
+                features[i] = experimental[i].Feature;
+                configurationSizes[i] = (uint)experimental[i].Configuration.Length;
+                configurations.AddRange(experimental[i].Configuration.Span);
+            }
+            var configurationData = configurations.ToArray();
+
+            fixed (Guid* featurePtr = features)
+            fixed (byte* configurationPtr = configurationData)
+            fixed (uint* configurationSizePtr = configurationSizes)
             fixed (QueueFamilyDesc* familyPtr = familyDescs)
             {
                 var desc = new DeviceCreationDesc
@@ -98,6 +115,13 @@ public sealed unsafe partial class NriDevice : NriObject
                     allocationCallbacks = allocator?.Native ?? default,
                     queueFamilies = families.Count == 0 ? null : familyPtr,
                     queueFamilyNum = (uint)families.Count,
+                    d3d12ExperimentalFeatures = new D3D12ExperimentalFeaturesDesc
+                    {
+                        features = featurePtr,
+                        featureNum = (uint)features.Length,
+                        configurationData = configurationPtr,
+                        configurationSizes = configurationData.Length == 0 ? null : configurationSizePtr,
+                    },
                     d3dShaderExtRegister = options.D3DShaderExtRegister,
                     d3dZeroBufferSize = options.D3DZeroBufferSize,
                     d3d12AgilitySdkPath = agilityPath,
@@ -114,6 +138,7 @@ public sealed unsafe partial class NriDevice : NriObject
                     enableGraphicsAPIValidation = Bool(options.EnableGraphicsApiValidation),
                     enableD3D12RayTracingValidation = Bool(options.EnableD3D12RayTracingValidation),
                     enableD3D12GpuBasedValidation = Bool(options.EnableD3D12GpuBasedValidation),
+                    enableVKSynchronizationValidation = Bool(options.EnableVkSynchronizationValidation),
                     enableMemoryZeroInitialization = Bool(options.EnableMemoryZeroInitialization),
                     disableVKRayTracing = Bool(options.DisableVkRayTracing),
                     disableD3D12EnhancedBarriers = Bool(options.DisableD3D12EnhancedBarriers),
@@ -125,6 +150,10 @@ public sealed unsafe partial class NriDevice : NriObject
                 Result result;
                 try { result = NriApi.nriCreateDevice(&desc, &handle); }
                 catch (DllNotFoundException e) { throw NativeLibraryHint.Explain(e); } // the first call into NRI
+                if (result == Result.UNSUPPORTED && features.Length != 0)
+                {
+                    throw new NriUnsupportedException("nriCreateDevice", $"not with D3D12ExperimentalFeatures {string.Join(", ", features)}: usually the runtime refused them (Developer Mode off, no Agility SDK, or not a feature of this one); NRI's warning names the code");
+                }
                 if (result != Result.SUCCESS || handle is null)
                 {
                     throw new NriException(result, "nriCreateDevice", recorder.LastError);

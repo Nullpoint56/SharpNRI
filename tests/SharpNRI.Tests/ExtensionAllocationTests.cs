@@ -1,9 +1,9 @@
 // The extensions' per-frame paths allocate nothing on the managed heap, measured the way
 // AllocationTests measures the core recording path: on NONE (which does nothing per call, so any
 // managed allocation in the loop is the binding's), after a warm-up, over many iterations.
-// Covered: MeshShader draws, Sparse binds and queries, DescriptorHeap writes and binding, Streamer uploads (single and
-// multi-chunk), Upscaler dispatch, Imgui copy and draw, Video decode with a neutral H.264 picture
-// desc (marshalled through the per-thread scratch arena), and a low-latency submit.
+// Covered: MeshShader draws, Sparse binds and queries, Loader batches, DescriptorHeap writes and binding,
+// Streamer uploads (single and multi-chunk), Upscaler dispatch, Imgui copy and draw, Video decode with a
+// neutral H.264 picture desc (marshalled through the per-thread scratch arena), and a low-latency submit.
 
 using SharpNRI.Native;
 using Xunit;
@@ -39,6 +39,10 @@ public sealed class ExtensionAllocationTests
         using var sparseTexture = device.Sparse.CreateSparseTexture(new TextureDesc { type = TextureType.TEXTURE_2D, usage = TextureUsageBits.SHADER_RESOURCE, format = Format.RGBA8_UNORM, width = 256, height = 256 });
         using var tileMemory = device.AllocateMemory(new AllocateMemoryDesc { size = 2 * NriApi.SPARSE_TILE_SIZE, type = device.Sparse.GetSparseBufferMemoryDesc(sparseBuffer).type });
         using var tileFence = device.CreateFence();
+        using var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = queue, Source = LoaderSource.HOST_MEMORY });
+        var hostData = GC.AllocateArray<byte>(256, pinned: true);
+        var hostAddress = System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(hostData, 0);
+        var requests = new NriLoaderRequest[5];
 
         // Everything passed by span or memory is built once, here.
         NriWriteResourceDescriptorsDesc[] resourceWrites = [new(view, 0), new(view, 1)];
@@ -89,6 +93,18 @@ public sealed class ExtensionAllocationTests
             _ = device.Sparse.GetSparseBufferMemoryDesc(frameSparseBuffer).size + device.Sparse.GetSparseTextureMemoryDesc(frameSparseTexture).size;
             frameSparseTexture.Dispose();
             frameSparseBuffer.Dispose();
+
+            // A streaming frame names new destinations every time, so the requests are built here
+            requests[0] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Dst = NriLoaderDestination.Buffer(buffer, 0, 256) };
+            requests[1] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Dst = NriLoaderDestination.HostMemory(hostAddress, 256) };
+            requests[2] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Compression = LoaderCompression.GDEFLATE, DecompressedSize = 784, Dst = NriLoaderDestination.TextureRegion(texture, new TextureRegionDesc { width = 4, height = 4, depth = 1 }) };
+            requests[3] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Compression = LoaderCompression.GDEFLATE, DecompressedSize = 784, Dst = NriLoaderDestination.TextureMips(texture) };
+            requests[4] = new NriLoaderRequest { SrcData = hostAddress, SrcSize = 256, Compression = LoaderCompression.GDEFLATE, DecompressedSize = (uint)NriApi.SPARSE_TILE_SIZE, Dst = NriLoaderDestination.SparseTextureTiles(sparseTexture, new TextureRegionDesc { width = 128, height = 128, depth = 1 }) };
+            if (!device.Loader.TrySubmitLoaderBatch(loader, requests, out var loaderBatch, tileFences[0], tileFences)) throw new InvalidOperationException("the batch was not accepted");
+            device.Loader.UpdateLoader(loader);
+            _ = device.Loader.GetLoaderBatchResult(loader, loaderBatch);
+            device.Loader.CancelLoaderRequests(loader, 1, 1);
+            _ = device.Loader.GetLoaderProps(loader).stagingBufferSize + (ulong)device.Loader.GetLoaderDecompressionPath(loader, LoaderCompression.GDEFLATE);
         }
 
         Frame(); // warm-up: JIT, static constructors, the scratch arena's first chunk, the ArrayPool bucket
@@ -140,12 +156,16 @@ public sealed class ExtensionAllocationTests
             PipelineLayout = layout,
             Shaders = [new NriShaderDesc(StageBits.RAYGEN_SHADER, new byte[4], "rayGen")], // NONE accepts any bytecode
             ShaderGroups = [new ShaderGroupDesc()],
+            ShaderRecord = new ShaderRecordDesc { size = 4 },
         });
 
         // Everything passed by span or memory is built once, here.
         var texels = new byte[64];
         var host = new byte[16];
         var identifiers = new byte[64];
+        uint[] shaderGroups = [0];
+        var recordData = new byte[4];
+        var shaderTable = new byte[1024];
         var annexB = new byte[256];
         var parameterSets = new NriVideoAnnexBParameterSetsDesc { Codec = VideoCodec.H264, H264Sps = VideoExtensionTests.Sps(), H264Pps = new VideoH264PictureParameterSetDesc() };
         var encode = new NriVideoEncodeDesc
@@ -201,6 +221,9 @@ public sealed class ExtensionAllocationTests
             rt.CopyAccelerationStructure(cmd, blas, blas, CopyMode.CLONE);
             rt.CopyMicromap(cmd, micromap, micromap, CopyMode.CLONE);
             rt.WriteShaderGroupIdentifiers(pipeline, 0, 1, 32, identifiers);
+            var bindingTable = new NriShaderBindingTable { RecordDataSize = 4, Raygen = new NriShaderTable(shaderGroups, recordData), Miss = new NriShaderTable(shaderGroups, recordData) };
+            sink += rt.GetShaderBindingTableLayout(bindingTable).size;
+            rt.WriteShaderBindingTable(pipeline, bindingTable, shaderTable);
             rt.DispatchRays(cmd, rays);
             device.RayTracing.DispatchRaysIndirect(cmd, buffer, 0);
             sink += (ulong)NriBottomLevelGeometry.FromAabbs(new NriBottomLevelAabbs(buffer, 0, 1, 32)).Type + (ulong)NriBottomLevelGeometry.FromTriangles(triangles).Type;

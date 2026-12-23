@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>D3D12: process-global settings affect all subsequently created D3D12 devices; later NRI device creation does not disable them</summary>
+/// <summary>D3D12: with AgilitySDK support, creation prefers "independent devices", which affects validation, GBV, DRED, experimental features and AgilitySDK selection. On failure, NRI allows singleton reuse, then falls back to global configuration; requested settings may not be honored</summary>
 public unsafe partial struct DeviceCreationDesc
 {
     [NativeTypeName("nri::GraphicsAPI")]
@@ -9,7 +9,6 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("nri::Robustness")]
     public Robustness robustness;
 
-    /// <summary>D3D12: process-global</summary>
     [NativeTypeName("nri::DeviceLostInfoLevel")]
     public DeviceLostInfoLevel deviceLostInfoLevel;
 
@@ -30,7 +29,11 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("uint32_t")]
     public uint queueFamilyNum;
 
-    /// <summary>D3D specific vendor specific shader extensions (default is "NRI_SHADER_EXT_REGISTER", space is always "0")</summary>
+    /// <summary>D3D specific (independent D3D12 devices do not enable AMD shader extensions) AgilitySDK only; requests cannot be silently dropped</summary>
+    [NativeTypeName("nri::D3D12ExperimentalFeaturesDesc")]
+    public D3D12ExperimentalFeaturesDesc d3d12ExperimentalFeatures;
+
+    /// <summary>vendor specific shader extensions (default is "NRI_SHADER_EXT_REGISTER", space is always "0")</summary>
     [NativeTypeName("uint32_t")]
     public uint d3dShaderExtRegister;
 
@@ -38,7 +41,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("uint32_t")]
     public uint d3dZeroBufferSize;
 
-    /// <summary>Directory holding "D3D12Core.dll" of the Agility SDK NRI was built against: - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins) - process-global: NULL keeps the current SDK selection, including a previously supplied custom path - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive - ignored on failure (with a warning) or if Agility support is disabled</summary>
+    /// <summary>AgilitySDK directory override; "NULL" keeps the current runtime selection</summary>
     [NativeTypeName("const char *")]
     public sbyte* d3d12AgilitySdkPath;
 
@@ -50,7 +53,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("nri::VKExtensions")]
     public VKExtensions vkExtensions;
 
-    /// <summary>appended to "VkInstanceCreateInfo::pNext" after NRI's "VkDebugUtilsMessengerCreateInfoEXT" and "VkValidationFeaturesEXT" (i.e. "VkLayerSettingsCreateInfoEXT")</summary>
+    /// <summary>appended to "VkInstanceCreateInfo::pNext"</summary>
     [NativeTypeName("const void *")]
     public void* vkInstanceCreateInfoNext;
 
@@ -58,7 +61,7 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("bool")]
     public byte enableNRIValidation;
 
-    /// <summary>GAPI-provided validation layer (D3D12: process-global; METAL: ignored, set "MTL_DEBUG_LAYER=1" instead)</summary>
+    /// <summary>GAPI-provided validation layer (METAL: ignored, set "MTL_DEBUG_LAYER=1" instead)</summary>
     [NativeTypeName("bool")]
     public byte enableGraphicsAPIValidation;
 
@@ -70,9 +73,13 @@ public unsafe partial struct DeviceCreationDesc
     [NativeTypeName("bool")]
     public byte enableD3D12RayTracingValidation;
 
-    /// <summary>D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, requires "enableGraphicsAPIValidation")</summary>
+    /// <summary>D3D12: very slow GPU-based validation (expects "enableGraphicsAPIValidation")</summary>
     [NativeTypeName("bool")]
     public byte enableD3D12GpuBasedValidation;
+
+    /// <summary>VK: check GPU synchronization hazards (expects "enableGraphicsAPIValidation")</summary>
+    [NativeTypeName("bool")]
+    public byte enableVKSynchronizationValidation;
 
     /// <summary>VK: memory is not cleared by default; page clears are fast</summary>
     [NativeTypeName("bool")]

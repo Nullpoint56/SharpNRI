@@ -6,3 +6,4 @@ patches/*.patch -text
 *.spv binary
 *.dxil binary
 *.png binary
+*.gdeflate binary

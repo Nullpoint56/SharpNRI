@@ -75,13 +75,18 @@ foreach (var api in NriTestDevice.GpuBackends)
         Summary(api.ToString(), device);
 
         // D3D12 on Windows: the Agility SDK copied from Microsoft.Direct3D.D3D12 (SharpNRI.Consume.csproj)
-        // must be the runtime NRI loaded, as docs/guide.md promises.
-        bool agilityOk = true;
+        // must be the runtime NRI loaded, as docs/guide.md promises, and DirectStorage's DLLs, copied
+        // from Microsoft.Direct3D.DirectStorage, must give the Loader extension.
+        bool agilityOk = true, payloadOk = true;
         if (api == GraphicsAPI.D3D12)
         {
-            var used = fixture.Messages.Select(m => m.Text).FirstOrDefault(t => t.Contains("Using Agility SDK", StringComparison.Ordinal));
-            Console.WriteLine(used is null ? "D3D12: FAILED no \"Using Agility SDK\" message" : $"D3D12: {used}");
-            agilityOk = used is not null;
+            var agilityDirectory = Path.Combine(AppContext.BaseDirectory, "AgilitySDK");
+            var cores = Process.GetCurrentProcess().Modules.Cast<ProcessModule>()
+                .Where(m => m.ModuleName.Equals("D3D12Core.dll", StringComparison.OrdinalIgnoreCase)).Select(m => m.FileName).ToList();
+            agilityOk = cores.Any(f => Path.GetDirectoryName(f)!.Equals(agilityDirectory, StringComparison.OrdinalIgnoreCase));
+            Console.WriteLine($"D3D12: {(agilityOk ? "" : "FAILED not on the Agility SDK: ")}{string.Join(", ", cores)}");
+            payloadOk = device.TryLoader is not null;
+            Console.WriteLine($"D3D12: {(payloadOk ? "Loader extension present" : "FAILED no Loader extension (DirectStorage)")}");
         }
 
         // Which NRI library the build put beside the application: the Upscalers one has NIS compiled in.
@@ -90,7 +95,7 @@ foreach (var api in NriTestDevice.GpuBackends)
         if (nis != expectUpscalers)
         {
             Console.WriteLine($"{api}: FAILED the loaded NRI library is {(nis ? "the Upscalers one" : "the Base one")}");
-            agilityOk = false;
+            payloadOk = false;
         }
 
         using (var buffer = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = 256 }))
@@ -101,8 +106,8 @@ foreach (var api in NriTestDevice.GpuBackends)
 
         var errors = fixture.Errors.ToList();
         foreach (var e in errors) Console.WriteLine($"{api}: validation error: {e}");
-        if (errors.Count == 0 && device.LiveObjects == 0 && agilityOk) gpuOk.Add(api);
-        else Console.WriteLine($"{api}: FAILED ({errors.Count} validation errors, {device.LiveObjects} live objects{(agilityOk ? "" : ", no Agility SDK")})");
+        if (errors.Count == 0 && device.LiveObjects == 0 && agilityOk && payloadOk) gpuOk.Add(api);
+        else Console.WriteLine($"{api}: FAILED ({errors.Count} validation errors, {device.LiveObjects} live objects{(agilityOk ? "" : ", no Agility SDK")}{(payloadOk ? "" : ", missing payload")})");
     }
     catch (Exception e)
     {

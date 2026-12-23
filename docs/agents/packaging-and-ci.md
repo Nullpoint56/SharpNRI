@@ -13,9 +13,12 @@ Staged by `tools/build-native.ps1`, each variant in its own CMake tree `_build/<
 | `SharpNRI.Native.Upscalers` | `runtimes-upscalers/<rid>/native/` | `NRI.dll` (3.4 MB), AGS, licences; 20 files, 3.8 MB | NIS, FFX, XeSS ON, NGX OFF; `libxess.dll` delay-loaded too |
 | (Agility, tests only, never packed) | `runtimes-agility/<rid>/native/AgilitySDK/` | `D3D12Core.dll`, `d3d12SDKLayers.dll`, licence; 3 files, 10.2 MB | staged by either variant on Windows; applications take `SharpNRI.AgilitySDK` (below) |
 | `SharpNRI.AgilitySDK` (targets only) | `agility/buildTransitive/` | no binary: `SharpNRI.AgilitySDK.targets` + a props written at pack time | depends on `Microsoft.Direct3D.D3D12` `[$(AgilitySdkVersion)]` |
+| (DirectStorage, tests only, never packed) | `runtimes-directstorage/<rid>/native/` | `dstorage.dll`, `dstoragecore.dll`, licence; 3 files, 2.9 MB | staged by either variant on Windows; applications take `SharpNRI.DirectStorage` (below) |
+| `SharpNRI.DirectStorage` (targets only) | `directstorage/buildTransitive/` | no binary: `SharpNRI.DirectStorage.targets` | depends on `Microsoft.Direct3D.DirectStorage` `$(DirectStorageVersion)` or later |
 | (`-WithDlss`, never published; local feed only: `pack-local.ps1 -WithDlss`) | `runtimes-upscalers-dlss/<rid>/native/` | 21 files, 3.2 MB; NGX static, imports `ADVAPI32.dll` too | NGX ON from `FETCHCONTENT_SOURCE_DIR_NGX` |
 
-- Both NRI builds: Vulkan, D3D12, NONE, NRI validation, ImGui, NVAPI (static), AGS, debug names,
+- Both NRI builds: Vulkan, D3D12, NONE, NRI validation, ImGui, the Loader extension (Windows RIDs and
+  linux-x64, where ShaderMake finds a DXC), NVAPI (static), AGS, debug names,
   compiled against the Agility headers (`NRI_ENABLE_AGILITY_SDK_SUPPORT=ON`), Agility runtime not
   inside; D3D11, Metal, WebGPU passed OFF. osx-arm64: Base only, `libNRI.dylib` (about 1.07 MB; 8
   files, 1.2 MB), Vulkan + NONE; not in the packages: a release attaches it as a zip when a macOS
@@ -53,6 +56,13 @@ Staged by `tools/build-native.ps1`, each variant in its own CMake tree `_build/<
   file (`NriUnsupportedException` naming `SharpNRIAgilityDebugLayer`, before NRI is called;
   `AgilityPathTests`); the inbox runtime's layer is the system's and is not checked. Microsoft's own targets are in `build/native`, which SDK-style .NET projects
   never import. No Microsoft file in the package: the licence point under Decisions stands.
+- **`SharpNRI.DirectStorage`** (`directstorage/`): the same shape for the Loader extension on D3D12.
+  `DirectStorageVersion` (Directory.Build.props; `build-native.ps1` refuses a value other than the one
+  NRI's `CMakeLists.txt` fetches) is a minimum, not an exact version: the runtime is reached through COM
+  interfaces. The targets copy `native/bin/<x64|ARM64>/dstorage.dll` and `dstoragecore.dll` beside the
+  application, where NRI's `LoadLibrary` by name and the binding's preload look (oddities: Extensions);
+  `SHARPNRI020` when Microsoft's package is not in the restore, `SHARPNRI021` when it has no such files.
+  Without the package nothing fails: `TryLoader` is null on D3D12.
 - Base and Upscalers both put `NRI.dll` at the same package path, and NuGet's choice between two
   packages' same-named assets is not to be relied on (beta.2: without `ExcludeAssets="native"` on
   `SharpNRI` the Base library won and the upscalers silently did nothing, reported downstream). From
@@ -87,7 +97,8 @@ Staged by `tools/build-native.ps1`, each variant in its own CMake tree `_build/<
   `-p:SharpNRIDevPayload=upscalers` / `upscalers-dlss`, that variant and its vendor runtimes, local
   only and never packed: Upscalers and vendor runtimes) beside `ProjectReference`
   consumers, plus `runtimes-agility/<rid>/native` when staged (`-p:SharpNRIDevAgility=false` turns
-  it off), so tests run D3D12 on Agility. Without a staged library for the RID the build fails with
+  it off) and `runtimes-directstorage/<rid>/native` (`-p:SharpNRIDevDirectStorage=false`), so tests run
+  D3D12 on Agility and with the Loader. Without a staged library for the RID the build fails with
   `SHARPNRI001` naming the `build-native.ps1` command (else the failure is a
   `DllNotFoundException` at device creation); `-p:SharpNRIRequireNative=false` skips the check.
 - **Consumption smoke test** (`tools/consume`, not in the solution): `PackageReference`s to
@@ -95,7 +106,8 @@ Staged by `tools/build-native.ps1`, each variant in its own CMake tree `_build/<
   (default `nupkg/`), restored into `tools/consume/obj/packages` so the global cache never stands
   in. Prints the loaded NRI path and creates NONE and each available GPU backend's validated device
   with a buffer and a fence; exit 0 only when NONE and one GPU backend worked; on Windows it also
-  takes `SharpNRI.AgilitySDK` as the guide says (debug layer on) and requires `Using Agility SDK`. The
+  takes `SharpNRI.AgilitySDK` as the guide says (debug layer on) and requires the `D3D12Core.dll` of that
+  directory in the process, and `SharpNRI.DirectStorage`, requiring the Loader extension. The
   release `consume` job runs it on windows and ubuntu, portable and `-r <rid>`, and on Windows builds
   it once more with `-p:SharpNRIAgilityOverride=1.619.6` (an explicit older `Microsoft.Direct3D.D3D12`),
   which must fail with `SHARPNRI011`. After editing the targets, build with `-nodeReuse:false`: a
@@ -297,7 +309,8 @@ minutes and a Windows minute about two. That shapes the runs:
   token for a one-hour key, which nuget.org grants because the owner's policy names this
   repository, `release.yml` and the `nuget` environment, **and lists the package IDs it may push**:
   a new package needs adding to the policy before its first release (1.0.0-beta.3: SharpNRI.AgilitySDK
-  was refused with 403, the policy listed the other four). No key is stored. Each package is pushed on
+  was refused with 403, the policy listed the other four; `SharpNRI.DirectStorage`, packed since
+  2026-12-23 on `next` only, is not on it yet). No key is stored. Each package is pushed on
   its own and every refusal is named at the end, so one refusal leaves the
   others published (at beta.3 it left SharpNRI.Native.Upscalers unpushed). A push that failed after
   the GitHub release is retried by starting release.yml on master with `nuget_from_release` = its tag:

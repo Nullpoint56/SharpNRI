@@ -471,21 +471,24 @@ public sealed class DeviceTests
     // ---------------------------------------------------------------- Agility SDK and Vulkan ray tracing
 
     /// <summary>
-    /// An explicit Agility SDK directory without a trailing separator gets one before NRI sees it:
-    /// NRI's report "Using Agility SDK v1.N from '...'" (patch 0001) names the directory with the
-    /// separator, and a path that already has one is passed as it is. The directory is the staged SDK
-    /// the other D3D12 tests use, so the process-wide SDK does not change.
+    /// An explicit Agility SDK directory works with and without a trailing separator, which D3D12 needs
+    /// and the binding adds: the device runs on the D3D12Core.dll in that directory, a copy of the staged
+    /// SDK, and not on the one the rest of the suite uses.
     /// </summary>
     [Fact]
-    public void An_explicit_Agility_SDK_path_gets_a_trailing_separator()
+    public void An_explicit_Agility_SDK_path_works_with_and_without_a_trailing_separator()
     {
         TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
         var staged = NriDevice.DefaultAgilitySdkPath;
         Assert.SkipWhen(staged is null, "no Agility SDK staged beside the assembly");
-        var bare = staged!.TrimEnd(Path.DirectorySeparatorChar);
-        Assert.False(bare.EndsWith(Path.DirectorySeparatorChar));
+        // Not a temporary directory of the test's: a loaded D3D12Core.dll cannot be deleted
+        var bare = Path.Combine(AppContext.BaseDirectory, "AgilitySDK-copy");
+        Directory.CreateDirectory(bare);
+        foreach (var file in new[] { "D3D12Core.dll", "d3d12SDKLayers.dll" })
+            if (!File.Exists(Path.Combine(bare, file)) || File.GetLastWriteTimeUtc(Path.Combine(bare, file)) != File.GetLastWriteTimeUtc(Path.Combine(staged!, file)))
+                File.Copy(Path.Combine(staged!, file), Path.Combine(bare, file), overwrite: true);
 
-        string Report(string path)
+        string Runtime(string path)
         {
             var messages = new List<NriMessage>();
             using var device = NriDevice.Create(new NriDeviceOptions
@@ -498,14 +501,12 @@ public sealed class DeviceTests
                 MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
             });
             Assert.DoesNotContain(messages, m => m.IsError);
-            return Assert.Single(messages, m => m.Text.Contains("Using Agility SDK v1.", StringComparison.Ordinal)).Text;
+            return D3D12Runtime.DirectoryOf(device);
         }
 
-        var fromBare = Report(bare);
-        var fromStaged = Report(staged);
-        Record("bare: " + fromBare);
-        Assert.EndsWith($"from '{staged}'", fromBare, StringComparison.Ordinal);
-        Assert.EndsWith($"from '{staged}'", fromStaged, StringComparison.Ordinal);
+        Assert.Equal(bare, Runtime(bare), ignoreCase: true);
+        Assert.Equal(bare, Runtime(bare + Path.DirectorySeparatorChar), ignoreCase: true);
+        Assert.Equal(staged!.TrimEnd(Path.DirectorySeparatorChar), Runtime(staged!), ignoreCase: true);
     }
 
     /// <summary>

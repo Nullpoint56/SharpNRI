@@ -30,6 +30,7 @@ var queue = device.GetQueue(QueueType.GRAPHICS);
 | `SharpNRI.Testing` | a validated headless device per backend, for your own GPU tests |
 | `SharpNRI.Native.Upscalers` | NRI built with NIS, FSR and XeSS, replacing the library in `SharpNRI`: reference it, nothing else |
 | `SharpNRI.AgilitySDK` | build targets that copy Microsoft's D3D12 Agility SDK runtime at NRI's version into `AgilitySDK\` and fail the build on another version; your restore takes Microsoft's package |
+| `SharpNRI.DirectStorage` | build targets that copy Microsoft's DirectStorage runtime beside the application, which the Loader extension needs on D3D12; your restore takes Microsoft's package |
 
 No package ships a vendor upscaler runtime or a Microsoft file.
 [The guide](https://github.com/Nullpoint56/SharpNRI/blob/master/docs/guide.md) covers how an

@@ -179,6 +179,15 @@
              Visible="false" />
   </ItemGroup>
 
+  <!-- DirectStorage likewise (runtimes-directstorage/<rid>/native), for NRI's loader on D3D12. -p:SharpNRIDevDirectStorage=false leaves it out. -->
+  <ItemGroup Condition="'$(SharpNRIDevDirectStorage)' != 'false'">
+    <Content Include="$(MSBuildThisFileDirectory)..\runtimes-directstorage\$(SharpNRIRid)\native\**\*"
+             CopyToOutputDirectory="PreserveNewest"
+             Link="%(RecursiveDir)%(Filename)%(Extension)"
+             Pack="false"
+             Visible="false" />
+  </ItemGroup>
+
   <!--
     The native library is built, never committed (AGENTS.md: Native packages). Without it a build
     from source succeeds and the first device creation fails with a DllNotFoundException in the

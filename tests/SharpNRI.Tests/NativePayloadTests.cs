@@ -6,8 +6,9 @@
 //   Base       runtimes/<rid>/native             -> SharpNRI
 //   Upscalers  runtimes-upscalers/<rid>/native   -> SharpNRI.Native.Upscalers
 //   Agility    runtimes-agility/<rid>/native     -> no package: the repository's tests only
+//   DirectStorage  runtimes-directstorage/<rid>/native -> no package: the repository's tests only
 //
-// Base is the default and is always expected; the other two skip with the command that stages them.
+// Base is the default and is always expected; the others skip with the command that stages them.
 // No vendor upscaler runtime (nvngx_*, amd_fidelityfx_*, libxess) is in any of them: the application
 // ships those. The -WithDlss build stages into runtimes-upscalers-dlss/ and has no contract here.
 
@@ -49,20 +50,20 @@ public sealed class NativePayloadTests
         "licenses/D3D12MemoryAllocator/LICENSE.txt",
         "licenses/D3D12MemoryAllocator/NOTICES.txt",
         "licenses/DirectX-AgilitySDK/LICENSE-CODE.txt",
+        "licenses/DirectStorage/LICENSE-CODE.txt",
+        ShaderMake,
         "licenses/NVAPI/License.txt",
         "licenses/AMD-AGS/LICENSE.txt",
     ];
 
-    private static readonly string[] NisLicenses =
-    [
-        "licenses/NVIDIA-Image-Scaling/LICENSE.txt",
-        "licenses/ShaderMake/LICENSE.txt",
-    ];
+    // Compiles the loader's decompression shader (Base) and NIS (Upscalers)
+    private const string ShaderMake = "licenses/ShaderMake/LICENSE.txt";
+    private const string Nis = "licenses/NVIDIA-Image-Scaling/LICENSE.txt";
 
     private static readonly Dictionary<string, string[]> Base = new()
     {
         ["win-x64"] = WindowsBase,
-        ["linux-x64"] = ["libNRI.so", .. CommonLicenses],
+        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake],
         ["osx-arm64"] = ["libNRI.dylib", .. CommonLicenses],
     };
 
@@ -71,13 +72,13 @@ public sealed class NativePayloadTests
         ["win-x64"] =
         [
             .. WindowsBase,
-            .. NisLicenses,
+            Nis,
             "licenses/AMD-FSR-SDK/license.md",
             "licenses/AMD-FSR-SDK/3rdpartynotice.md",
             "licenses/Intel-XeSS/LICENSE.txt",
             "licenses/Intel-XeSS/third-party-programs.txt",
         ],
-        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, .. NisLicenses],
+        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake, Nis],
     };
 
     private static readonly Dictionary<string, string[]> Agility = new()
@@ -87,6 +88,16 @@ public sealed class NativePayloadTests
             "AgilitySDK/D3D12Core.dll",
             "AgilitySDK/d3d12SDKLayers.dll",
             "AgilitySDK/LICENSE.txt",
+        ],
+    };
+
+    private static readonly Dictionary<string, string[]> DirectStorage = new()
+    {
+        ["win-x64"] =
+        [
+            "dstorage.dll",
+            "dstoragecore.dll",
+            "licenses/DirectStorage/LICENSE.txt",
         ],
     };
 
@@ -114,6 +125,12 @@ public sealed class NativePayloadTests
     {
         public AgilityFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null, [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1)
             : base(sourceFilePath, sourceLineNumber) => Skip = SkipReason(Agility, "runtimes-agility", "");
+    }
+
+    private sealed class DirectStorageFactAttribute : FactAttribute
+    {
+        public DirectStorageFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null, [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1)
+            : base(sourceFilePath, sourceLineNumber) => Skip = SkipReason(DirectStorage, "runtimes-directstorage", "");
     }
 
     private static void AssertExactly(string dir, string[] expected)
@@ -181,6 +198,9 @@ public sealed class NativePayloadTests
 
     [AgilityFact]
     public void Agility_is_exactly_the_contract() => AssertExactly(Dir("runtimes-agility"), Agility[Rid]);
+
+    [DirectStorageFact]
+    public void DirectStorage_is_exactly_the_contract() => AssertExactly(Dir("runtimes-directstorage"), DirectStorage[Rid]);
 
     // What each NRI.dll loads with it: the system, nothing else. The C and C++ runtime are linked
     // statically (build-native.ps1, CMAKE_MSVC_RUNTIME_LIBRARY), so neither the VC++ redistributable

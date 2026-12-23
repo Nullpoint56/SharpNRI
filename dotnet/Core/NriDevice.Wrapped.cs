@@ -216,6 +216,7 @@ public sealed unsafe partial class NriDevice
     public static NriDevice CreateFromD3D12(NriD3D12DeviceOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        DirectStorageLibrary.LoadBesideTheApplication();
 
         var recorder = new ErrorRecorder(options.MessageHandler);
         var messages = new MessageBridge(recorder.Handle, options.BreakOnError);

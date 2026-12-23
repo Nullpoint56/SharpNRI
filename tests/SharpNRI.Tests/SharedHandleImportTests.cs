@@ -14,7 +14,7 @@
 // API in. The importer starts from that layout.
 //
 // Every second device runs with its API's debug layer where that is cheap (D3D11 debug device,
-// the D3D12 debug layer NRI already enabled process-wide, the Khronos validation layer on the second
+// the D3D12 debug layer enabled for the second device, the Khronos validation layer on the second
 // Vulkan instance) and any error it reports fails the test, like NRI's own messages do.
 
 using System.Runtime.CompilerServices;
@@ -122,9 +122,11 @@ public sealed unsafe class SharedHandleImportTests(ITestOutputHelper output)
         using var device = TestDevice.Create(GraphicsAPI.D3D12, messages);
         using var fence = device.CreateSharedFence(0);
 
-        // The debug layer is process-wide and NRI enabled it before creating its device (validation is
-        // on in every TestDevice); enabling it again now would remove the live device. The second
-        // device inherits it, which the info queue proves.
+        // NRI's device has the debug layer to itself (an independent device), so the second one gets it
+        // from the process-wide switch, which does not touch NRI's; the info queue proves it is there.
+        var debugResult = V12.D3D12.D3D12GetDebugInterface(out V12Debug.ID3D12Debug? debug);
+        Assert.True(debugResult.Success, $"D3D12GetDebugInterface: {debugResult}");
+        using (debug) debug!.EnableDebugLayer();
         using var adapter = DxgiAdapterFor(GraphicsAPI.D3D12);
         var hr = V12.D3D12.D3D12CreateDevice(adapter, VD3D.FeatureLevel.Level_11_0, out V12.ID3D12Device? second);
         Assert.True(hr.Success, $"D3D12CreateDevice on '{adapter.Description1.Description}': {hr}");

@@ -11,7 +11,7 @@
       in patches/ (a patch upstream took is NRI's behaviour now, described without the number);
       AGENTS.md and docs/agents/, docs/upstream.md, docs/releases/ and the tests keep that history on purpose;
     - THIRD-PARTY-NOTICES.md lists another version of a component than the pinned NRI's
-      CMakeLists.txt fetches, or another Agility SDK than Directory.Build.props.
+      CMakeLists.txt fetches, or another Agility SDK or DirectStorage than Directory.Build.props.
 
     What it cannot judge stays the release checklist's: whether each statement is still true.
 
@@ -61,6 +61,11 @@ foreach ($m in [regex]::Matches($cmake, 'URL "https://github\.com/([^/]+/[^/]+)/
 $agility = ([xml](Read-Text 'Directory.Build.props')).Project.PropertyGroup.AgilitySdkVersion | Where-Object { $_ } | Select-Object -First 1
 if ($notices -notmatch "Microsoft\.Direct3D\.D3D12/$([regex]::Escape($agility))\) headers \| $([regex]::Escape($agility)) \|") {
     $findings.Add("THIRD-PARTY-NOTICES.md: the Agility SDK headers row is not at AgilitySdkVersion $agility")
+}
+
+$directStorage = ([xml](Read-Text 'Directory.Build.props')).Project.PropertyGroup.DirectStorageVersion | Where-Object { $_ } | Select-Object -First 1
+if ($notices -notmatch "Microsoft\.Direct3D\.DirectStorage/$([regex]::Escape($directStorage))\) headers \| $([regex]::Escape($directStorage)) \|") {
+    $findings.Add("THIRD-PARTY-NOTICES.md: the DirectStorage headers row is not at DirectStorageVersion $directStorage")
 }
 
 if ($findings.Count -gt 0) {

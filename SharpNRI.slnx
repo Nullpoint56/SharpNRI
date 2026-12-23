@@ -16,6 +16,7 @@
   <Folder Name="/native/">
     <Project Path="native/SharpNRI.Native.Upscalers.csproj" />
     <Project Path="agility/SharpNRI.AgilitySDK.csproj" />
+    <Project Path="directstorage/SharpNRI.DirectStorage.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SharpNRI.Tests/SharpNRI.Tests.csproj" />

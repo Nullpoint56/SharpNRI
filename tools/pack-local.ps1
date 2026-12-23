@@ -84,7 +84,7 @@ if (-not $NoTest) {
 
 $out = Join-Path ([IO.Path]::GetTempPath()) "sharpnri-pack-$([guid]::NewGuid().ToString('N'))"
 try {
-    foreach ($project in 'descs/SharpNRI.Descs.csproj', 'dotnet/SharpNRI.csproj', 'testing/SharpNRI.Testing.csproj', 'agility/SharpNRI.AgilitySDK.csproj') {
+    foreach ($project in 'descs/SharpNRI.Descs.csproj', 'dotnet/SharpNRI.csproj', 'testing/SharpNRI.Testing.csproj', 'agility/SharpNRI.AgilitySDK.csproj', 'directstorage/SharpNRI.DirectStorage.csproj') {
         Invoke-Step "pack $project" { dotnet pack (Join-Path $root $project) -c Release @props "-p:PackageOutputPath=$out" -v quiet --nologo }
     }
     if ($payload) {

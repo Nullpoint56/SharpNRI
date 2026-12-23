@@ -121,6 +121,7 @@ public sealed class AllocationCoverageTests
         ["NriUpscalerExtension.IsRuntimeInstalled"] = "a capability query, asked before creation",
         ["NriUpscalerExtension.IsUpscalerSupported"] = "a capability query, asked before creation",
         ["NriUpscalerExtension.GetUpscalerProps"] = "the upscaler's fixed properties, read once after creation",
+        ["NriLoaderExtension.OpenLoaderFile"] = "once per file, at load; its path is marshalled to UTF-8 and the file is an object",
         ["NriVideoExtension.GetVideoCapabilities"] = "a capability query, asked before creation",
         ["NriVideoExtension.GetVideoAV1Capabilities"] = "a capability query, asked before creation",
         ["NriSwapChainExtension.GetDisplayDesc"] = "the display's fixed properties, read on creation or a move",

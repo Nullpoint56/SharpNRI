@@ -13,7 +13,8 @@
 #>
 param(
     [Parameter(Mandatory)] [string]$Manifest,
-    [string]$AgilitySdk   # the Microsoft.Direct3D.D3D12 version NRI is built against (Directory.Build.props: AgilitySdkVersion)
+    [string]$AgilitySdk,   # the Microsoft.Direct3D.D3D12 version NRI is built against (Directory.Build.props: AgilitySdkVersion)
+    [string]$DirectStorage # the Microsoft.Direct3D.DirectStorage version NRI is built against (Directory.Build.props: DirectStorageVersion)
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,7 @@ if (-not $m.sdks) { throw "$Manifest lists no upscaler SDK" }
 "## Bound libraries"
 "- NRI: [v$($m.nri)]($($m.nriUrl))"
 if ($AgilitySdk) { "- Agility SDK: [$AgilitySdk](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/$AgilitySdk) (restored by the application through SharpNRI.AgilitySDK)" }
+if ($DirectStorage) { "- DirectStorage: [$DirectStorage](https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/$DirectStorage) (restored by the application through SharpNRI.DirectStorage)" }
 foreach ($s in $m.sdks) {
     $files = @($s.runtimes | ForEach-Object { "``$($_.file)`` $($_.version)" })
     $detail = if ($files.Count) { $files -join ", " } else { $s.note }

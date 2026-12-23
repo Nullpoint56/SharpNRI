@@ -50,6 +50,7 @@ files, for a local folder feed.
 | `SharpNRI.Testing` | a validated headless device per backend, for your own GPU tests |
 | `SharpNRI.Native.Upscalers` | NRI built with its upscalers (NIS, FSR, XeSS), replacing the library in `SharpNRI`: reference it, nothing else |
 | `SharpNRI.AgilitySDK` | build targets that copy Microsoft's D3D12 Agility SDK runtime at NRI's version into `AgilitySDK\` and fail the build on another version; your restore takes Microsoft's package |
+| `SharpNRI.DirectStorage` | build targets that copy Microsoft's DirectStorage runtime beside the application, which the Loader extension needs on D3D12; your restore takes Microsoft's package |
 
 No package ships a vendor upscaler runtime or a Microsoft file; the guide's
 [Packages and install](docs/guide.md#packages-and-install) shows how an application adds them.
@@ -67,8 +68,8 @@ No package ships a vendor upscaler runtime or a Microsoft file; the guide's
 ## What is bound
 
 All of NRI's Core interface, the device creation and helper interfaces, and the DescriptorHeap,
-Imgui, LowLatency, MeshShader, RayTracing, Streamer, SwapChain, Upscaler, Video, WrapperD3D12 and
-WrapperVK extensions. [docs/coverage.md](docs/coverage.md) lists the bound surface and the test
+Imgui, Legacy, Loader, LowLatency, MeshShader, RayTracing, Sparse, Streamer, SwapChain, Upscaler, Video,
+WrapperD3D12 and WrapperVK extensions. [docs/coverage.md](docs/coverage.md) lists the bound surface and the test
 coverage at the commit it was measured on. [docs/upscalers.md](docs/upscalers.md) has what the
 upscaler tests measured on a local payload with the vendor runtimes (NIS, FSR, XeSS, DLSS super
 resolution and ray reconstruction on Vulkan and D3D12): render resolutions, accuracy and GPU time

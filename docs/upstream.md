@@ -182,7 +182,10 @@ dedicated allocations, so they need a capability check first.
 | 0057 `SplitBarrierInterface`: split barriers (D3D12 `SYNC_SPLIT`, Vulkan events) | proposal | patched on `next` 2026-12-07 (requested downstream); never discussed upstream (no issue, PR or commit); not filed; no gain measured: synthetic here (both APIs) and a real frame downstream (Sponza, D3D12, 11 splits per frame, 964-966 vs 964-965 frames per 5 s), RTX 4070 SUPER; section below; re-cut 2026-12-15 on main 4c4e3590: its D3D12 global and buffer barrier hunks re-applied to the barrier code as reworked for #339, the rest beside the sparse interface; re-cut again 2026-12-17 on main 9d6ccfdb (v193), whose refactoring moved the barrier, device and validation code it touches: nine hunks ported by hand to the moved code, the rest applied; dropped from `next` 2026-12-21 (owner), never filed: the gain it can give is there without it, by moving the whole barrier into a barrier call between producer and consumer, and Vulkan events gave none (measured, oddities: Barriers) |
 | 0058 D3D12, D3D11: integer render targets cleared with the clear value's bits read as floats (0 instead of the integers) | bug | patched on `next` 2026-12-12 (reported downstream); filed 2026-12-12 as [PR #342](https://github.com/NVIDIA-RTX/NRI/pull/342) from the fork (`d3d-integer-render-target-clears`, d06af154 on main b42df217), Codex: no findings; measured on main 9880826b, section below; merged 2026-12-15 as 2775223e, the maintainer simplified the conversion and documented the 2^24 limit (a070d81d); dropped from `next` 2026-12-15 (main 4c4e3590) |
 | 0059 `TilingInterface`: tiled resources (D3D12 reserved, Vulkan sparse) | proposal (the maintainer's own request) | patched on `next` 2026-12-13 (requested downstream for streaming); answers #26, open since 2024-01, in the shape the maintainer reviewed there (draft PR #28 by another contributor, D3D12 only, closed unmerged 2026-02); filed 2026-12-14 as [PR #343](https://github.com/NVIDIA-RTX/NRI/pull/343) from the fork (`tiling-interface`, 59807d36 on main b42df217); section below; merged 2026-12-15 as 4c4e3590, then renamed by the maintainer to sparse resources (`NRISparse.h`, `SparseInterface`, `QueueBindSparseMemory`, `SPARSE` bits, `tiers.sparseResources`; `offset` to `memoryOffset` in the bind-memory descs) and reworded (406549c3, e48a3bdd); dropped from `next` 2026-12-15 (main 4c4e3590) |
-| 0060 Vulkan: every sparse binding gets its own bind info; NVIDIA charges 50-100 µs per bind info, so many small bindings of one resource are slow on Vulkan only (D3D12 and D3D11 group them) | performance | patched on `next` 2026-12-20 (found chasing a downstream request to cap calls at 512 tiles, which did not reproduce: oddities, Memory and resources); our code from #343; filed 2026-12-20 as [PR #344](https://github.com/NVIDIA-RTX/NRI/pull/344) from the fork (`vk-sparse-bind-infos`, d104b326 on main d96edbe4), Codex: no findings; section below |
+| 0060 Vulkan: every sparse binding gets its own bind info; NVIDIA charges 50-100 µs per bind info, so many small bindings of one resource are slow on Vulkan only (D3D12 and D3D11 group them) | performance | patched on `next` 2026-12-20 (found chasing a downstream request to cap calls at 512 tiles, which did not reproduce: oddities, Memory and resources); our code from #343; filed 2026-12-20 as [PR #344](https://github.com/NVIDIA-RTX/NRI/pull/344) from the fork (`vk-sparse-bind-infos`, d104b326 on main d96edbe4), Codex: no findings; merged 2026-12-21 as filed (53775673); dropped on `next` at 520ffb5f; section below |
+| 0061 `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into resources (DirectStorage-like loading on every backend) | proposal (answers the maintainer's [#86](https://github.com/NVIDIA-RTX/NRI/issues/86)) | an outline posted on #86 2026-12-22, no answer yet; built 2026-12-23 on the fork's local branch `loader-interface` (main 520ffb5f; not pushed, no pull request); patched on `next` 2026-12-23; section below |
+| WGPU: conversion helpers without internal linkage collide with Vulkan's in ELF and Mach-O builds with both backends (`SharedWGPU.h`: the linker keeps one, Vulkan formats go wrong) | bug | found 2026-12-23 while testing 0061 on Linux; fixed on `loader-interface` (4ff609c2); not on `next` (WebGPU is not built here); not filed: reproduce on unmodified main first |
+| WGPU: `GetFenceValue` never advances by polling: `wgpuDevicePoll`'s result says whether the queue is empty, not whether a submission is complete | bug | found 2026-12-23 with 0061; fixed on `loader-interface` (96034926, `wgpuQueueOnSubmittedWorkDone`); not on `next`; not filed |
 | A third-party failure's own code (FFX, XeSS, NGX result) reaches the caller only in the message text: `EXT_ERROR` says that a vendor call failed, not which code it returned | proposal | not patched, not filed; held for later (owner, 2026-11-12). A caller deciding by vendor code (for example "runtime missing" against "driver too old") must parse `NriExternalException.Message`. Shape to propose then: the code beside the report, e.g. an optional out value or a query for the last vendor result |
 | NVIDIA Vulkan AV1 encode into a bitstream without `HOST_VISIBLE` writes nothing | driver bug | not NRI's (NRI does not choose the memory); the test puts the bitstream in `HOST_READBACK`; drafted, deferred to 2027-01-07, re-measured on the then-current driver first (AGENTS.md: Extensions) |
 
@@ -1181,7 +1184,8 @@ Drafted 2026-12-07 against main 9880826b; not filed. `DeviceD3D12.hpp:524-529` c
 `SetEnableGPUBasedValidation(true)` only; the setting is process-global. Fix: pass the request either
 way whenever API validation is on. Measurement in the patch header.
 
-Outcome (2026-12-20): dropped from `next`. The maintainer keeps GPU-based validation a startup choice;
+Outcome (2026-12-21): the maintainer implemented the per-device route himself (b44e83e7, b1490389), so
+GPU-based validation is a setting of the device. Before that (2026-12-20): dropped from `next`. The maintainer keeps GPU-based validation a startup choice;
 a native probe (`docs/agents/oddities.md`, D3D12 and the Agility SDK) found the global switches reset
 live devices both ways, per-device GPU-validation settings shared by the one native device per adapter,
 and one `ID3D12DeviceFactory` per device fully device-scoped. The downstream need (scene tests slowed
@@ -1277,3 +1281,31 @@ The header note now covers every backend.
 
 Main 9d6ccfdb, RTX 4070 SUPER, validation off, until the signal fence: 4096 scattered single-tile
 bindings of one buffer take 429 ms before, 11.3 ms after (D3D12: 11.3 ms).
+
+## 0061 — `NRILoader.h` (proposal)
+
+Not filed. Built against main 520ffb5f from the outline posted on #86. What the pull request text has to
+say, in NRI's terms:
+
+- One interface on every backend that can carry it: requests from a file or host memory, uncompressed or
+  GDEFLATE, into a buffer, a texture region, texture mips, sparse tiles or host memory; batches with a
+  wait fence and signal fences; cancellation by tag.
+- No threads: `UpdateLoader` is the only place where NRI does work.
+- The desired decompression is a request, `GetLoaderDecompressionPath` the answer, a fall back from GPU to
+  CPU a warning. The staging buffer size likewise (`GetLoaderProps`).
+- Support:
+
+| | D3D12 | VK | WGPU | D3D11 | Metal | NONE |
+|---|---|---|---|---|---|---|
+| Files, host memory | DirectStorage | OS reads | OS reads | OS reads | ✗ | no-op |
+| Decompression in the driver | ✓ (DirectStorage's choice) | ✓ `VK_EXT_memory_decompression` | ✗ | ✗ | ✗ | ✗ |
+| Decompression in a shader | ✓ (DirectStorage's) | ✓ | ✓ | ✗ (planned) | ✗ | ✗ |
+| Decompression on the CPU | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| Sparse tiles | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
+
+- New dependency: `Microsoft.Direct3D.DirectStorage` 1.4.0 (headers; the two DLLs are copied beside the
+  build output and loaded by name). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
+- Open for the maintainer: the name, whether the shader path belongs in NRI, Zstd.
+- CPU decoder: NRI's own, bounds checked; `libdeflate`'s GDEFLATE fork reads out of bounds on corrupted input.
+
+Measurements and driver findings: `docs/agents/oddities.md` (Extensions, Loader).

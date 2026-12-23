@@ -49,7 +49,8 @@
     SharpNRI.AgilitySDK package, which brings Microsoft.Direct3D.D3D12 at NRI's version and copies
     its runtime into AgilitySDK/ beside the application, where SharpNRI looks by default; the debug
     layer too (SharpNRIAgilityDebugLayer, default in Debug only), because NriTestDevice validates.
-    Program.cs fails when a D3D12 device does not report the Agility SDK.
+    Program.cs fails when a D3D12 device does not run on it. DirectStorage likewise, through
+    SharpNRI.DirectStorage: Program.cs fails when a D3D12 device has no Loader extension.
     -p:SharpNRIAgilityOverride=<version> adds an explicit Microsoft.Direct3D.D3D12 reference of
     another version, which the package must refuse at build time (release.yml, consume).
   -->
@@ -58,6 +59,7 @@
   </PropertyGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
     <PackageReference Include="SharpNRI.AgilitySDK" Version="$(SharpNRIPackageVersion)" />
+    <PackageReference Include="SharpNRI.DirectStorage" Version="$(SharpNRIPackageVersion)" />
     <PackageReference Include="Microsoft.Direct3D.D3D12" Version="$(SharpNRIAgilityOverride)" Condition="'$(SharpNRIAgilityOverride)' != ''" NoWarn="NU1608;NU1605" />
   </ItemGroup>
 

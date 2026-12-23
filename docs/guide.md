@@ -32,11 +32,13 @@ each release's notes list what changed).
 | `SharpNRI.Testing` | `SharpNRI.Testing` | tests |
 | `SharpNRI.Native.Upscalers` | NRI with NIS, FSR, XeSS | upscaler extension |
 | `SharpNRI.AgilitySDK` | build targets only: the Agility SDK runtime from Microsoft's package | D3D12 on the Agility SDK (below) |
+| `SharpNRI.DirectStorage` | build targets only: the DirectStorage runtime from Microsoft's package | the [Loader](#loader) extension on D3D12 |
 
 ```
 dotnet add package SharpNRI --prerelease
 dotnet add package SharpNRI.Native.Upscalers --prerelease   # instead of the Base library
 dotnet add package SharpNRI.AgilitySDK --prerelease         # Windows, D3D12
+dotnet add package SharpNRI.DirectStorage --prerelease      # Windows, D3D12, Loader
 ```
 
 - Take every SharpNRI package at the same version, the latest release's (NuGet.org, or the
@@ -54,7 +56,7 @@ dotnet add package SharpNRI.AgilitySDK --prerelease         # Windows, D3D12
 - **Versions.** Every package has the NRI version as its major: `N.x` is built for NRI vN (the
   1.0.0 betas were NRI v191). Within one NRI version the second number
   moves with a breaking change of the binding, the third with a fix. `SharpNRI`, `SharpNRI.Testing`,
-  `SharpNRI.Native.Upscalers` and `SharpNRI.AgilitySDK` carry the release version; `SharpNRI.Descs` moves
+  `SharpNRI.Native.Upscalers`, `SharpNRI.AgilitySDK` and `SharpNRI.DirectStorage` carry the release version; `SharpNRI.Descs` moves
   only when the descs change: a binding-only release keeps it, so a library built on `SharpNRI.Descs`
   alone needs no new release. Pin one major
   (`[N.0.0-beta.1, N+1.0.0)`): NRI breaks between versions, and the enum constants are compiled into
@@ -85,7 +87,7 @@ dotnet add package SharpNRI.AgilitySDK --prerelease         # Windows, D3D12
   you built against. What is loaded is read at run time: `Nri.BindingVersion` and `Nri.DescsVersion`
   (the package versions), `Nri.BindingNriVersion` and `Nri.DescsNriVersion`, and the native library's
   `NriDevice.NriVersion`. L0's types carry NRI's header comments as XML docs.
-- Base: Vulkan, D3D12, NONE, NRI validation, ImGui, NVAPI, AGS, debug names; no upscaler SDK.
+- Base: Vulkan, D3D12, NONE, NRI validation, ImGui, Loader (Windows, linux-x64), NVAPI, AGS, debug names; no upscaler SDK.
   `IsUpscalerSupported` answers nothing there.
 - osx-arm64: not in the packages. Each release gets `SharpNRI-native-base-osx-arm64-<tag>.zip`
   (`libNRI.dylib`, Base only; Vulkan and NONE) once a macOS runner has built it; put its files
@@ -146,8 +148,11 @@ dotnet add package SharpNRI.AgilitySDK --prerelease
   sets) instead of a silent fall back to the inbox runtime; `D3D12AgilitySdkPath = ""` still asks for
   the inbox runtime on purpose.
 - Shipping the runtime makes its Microsoft Software License Terms yours (`THIRD-PARTY-NOTICES.md`).
-- The release's `consume` job builds with this package and fails unless NRI reports
-  `Using Agility SDK v1.<version>`, and checks that another version fails the build.
+- The release's `consume` job builds with this package and fails unless the D3D12 device runs on the
+  runtime in `AgilitySDK/`, and checks that another version fails the build.
+- To see which runtime a process has: the `D3D12Core.dll` in its module list, by path. NRI logs only
+  `Using ID3D12Device<n>` (16 with the 1.621 SDK, 14 on the inbox runtime measured).
+
 ## Device creation
 
 ```csharp
@@ -172,12 +177,14 @@ ref readonly DeviceDesc caps = ref device.Desc;
 | `QueueFamilies` | empty means one graphics queue. Request every family up front: NRI trims the device's queue counts to what was created, so `Video` is `UNSUPPORTED` unless `VIDEO_DECODE` / `VIDEO_ENCODE` were requested |
 | `MessageHandler` | receives NRI and validation-layer messages. A throwing handler loses that one message. An `NriException` (and `NriDeviceLostException`, `NriUnsupportedException`, `NriExternalException`) carries the last error text reported on its own thread since the binding last checked a result there: the failing call's own, or that of a refused `Cmd*` before it (those return nothing, so nothing checks them); never another thread's, and none when nothing was reported; `device.LastError` holds the device's last error text, from any thread. A Khronos layer message arrives as `[id] text`, without the layer's name for it |
 | `BreakOnError` | breaks only when a debugger is attached; otherwise errors never terminate the process. Also decides the D3D12 debug layer's own break (`SetBreakOnSeverity` for ERROR and CORRUPTION), evaluated at device creation: on only with `BreakOnError` and a debugger attached then. Otherwise a D3D12 debug-layer error arrives as an error message, `[id] text` |
-| `EnableD3D12GpuBasedValidation` | D3D12 GPU-based validation: checks descriptors and resource states while shaders run. Slow; needs `EnableGraphicsApiValidation`. Process-global and never switched off: every D3D12 device created later in the process has it. Asking for it, or for `EnableGraphicsApiValidation`, while another D3D12 device is alive removes that device (`DXGI_ERROR_DEVICE_RESET`; D3D12 has one native device per adapter, the host application's included): keep one validation setting per process, a separate run with GPU-based validation or a child process for a GPU-validation check |
+| `EnableD3D12GpuBasedValidation` | D3D12 GPU-based validation: checks descriptors and resource states while shaders run. Slow; needs `EnableGraphicsApiValidation`. This device's own setting (see "D3D12 devices are independent" below) |
+| `EnableVkSynchronizationValidation` | Vulkan: the validation layer's synchronization checks (a missing barrier is an error, `[id] ... WRITE_AFTER_WRITE hazard detected`). Slower; needs `EnableGraphicsApiValidation`. This device's own setting |
+| `D3D12ExperimentalFeatures` | D3D12 experimental features, each a GUID of `d3d12.h` with its optional configuration structure, enabled for this device. When the runtime refuses one (Developer Mode off, or not one of its features: a retail Agility SDK refuses `D3D12ExperimentalShaderModels`), creation throws `NriUnsupportedException` naming them |
 | `Allocator` | `INriAllocator` for NRI's own host allocations; `NriCountingAllocator` counts them. It must not fail: a null (a throwing allocator returns one) fails an NRI object's creation with `OUT_OF_MEMORY`, but NRI's containers allocate through it too and crash on one, device creation's first allocation among them |
 | `ForwardAllocatorToThirdParty` | also routes VMA / D3D12MA host allocations; off by default (chatty) |
-| `D3D12AgilitySdkPath` | null: the `AgilitySDK` directory beside the assembly when present (`NriDevice.DefaultAgilitySdkPath`), else inbox. `""`: force inbox |
+| `D3D12AgilitySdkPath` | null: the `AgilitySDK` directory beside the assembly when present (`NriDevice.DefaultAgilitySdkPath`), else the process's runtime. `""`: the process's runtime, which is the inbox one unless something selected another |
 | `VkBindingOffsets` | see [Descriptors and layouts](#descriptors-and-layouts) |
-| `VkInstanceCreateInfoNext` | Vulkan: a pointer to your own `pNext` chain, which NRI appends to `VkInstanceCreateInfo` after its `VkDebugUtilsMessengerCreateInfoEXT` and (with `EnableGraphicsApiValidation`) `VkValidationFeaturesEXT`; do not repeat those two. The use is `VkLayerSettingsCreateInfoEXT`: validation-layer settings (`validate_best_practices`, `validate_sync`, ...) for this device's instance only, where `VK_KHRONOS_VALIDATION_*` environment variables apply to the whole process and, set from .NET at run time, are not seen by native code on Linux or macOS. Your memory; it must stay valid until `Create` returns. Not on `CreateFromVulkan` (the instance is yours) |
+| `VkInstanceCreateInfoNext` | Vulkan: a pointer to your own `pNext` chain, which NRI appends to `VkInstanceCreateInfo` after its `VkDebugUtilsMessengerCreateInfoEXT` and (with `EnableGraphicsApiValidation`) `VkValidationFeaturesEXT`; do not repeat those two. The use is `VkLayerSettingsCreateInfoEXT`: validation-layer settings (`validate_best_practices`, ...) for this device's instance only, where `VK_KHRONOS_VALIDATION_*` environment variables apply to the whole process and, set from .NET at run time, are not seen by native code on Linux or macOS. Your memory; it must stay valid until `Create` returns. Not on `CreateFromVulkan` (the instance is yours) |
 | `Robustness`, `DeviceLostInfoLevel`, `EnableD3D12RayTracingValidation`, `EnableD3D12GpuBasedValidation` | only on `NriDevice.Create`, not on the wrapped routes (a wrapped D3D12 device has the debug layer its creator gave it, and NRI sets no break on it) |
 
 Caveats:
@@ -185,17 +192,23 @@ Caveats:
 - **Agility from a managed host.** NRI's documented route (`D3D12SDKVersion` exported from the
   executable) never works under `dotnet`, `testhost` or an apphost; without
   `D3D12AgilitySdkPath` the inbox runtime runs and NRI warns
-  `CheckFeatureSupport(options22) failed, result = 0x80070057`. With a path NRI loads the SDK through
-  `ID3D12SDKConfiguration1::CreateDeviceFactory` + `ApplyToGlobalState` (NRI's
-  `d3d12AgilitySdkPath`); success logs `Using Agility SDK v1.<version> from '...'`.
-- **Agility is process-wide.** Once applied, the inbox runtime is not reachable again in that
-  process, and switching to another runtime fails while devices remain.
-- **Enumerating selects the runtime too.** `NriAdapter.Enumerate` runs D3D12 probes when the D3D12
+  `CheckFeatureSupport(options22) failed, result = 0x80070057`. With a path NRI creates the device
+  through `ID3D12SDKConfiguration1::CreateDeviceFactory` for that path (NRI's `d3d12AgilitySdkPath`).
+- **D3D12 devices are independent.** NRI creates each through a device factory of its own, so the runtime,
+  the debug layer, GPU-based validation, `DeviceLostInfoLevel` and experimental features are per device:
+  devices with different settings live side by side, and none of them reaches a device of the host
+  application. Three consequences: process-wide calls of yours (`D3D12GetDebugInterface`,
+  `D3D12EnableExperimentalFeatures`) do not reach NRI's device, tools that hook `D3D12CreateDevice`
+  (RenderDoc) do not see it, and on AMD such a device has no AGS shader extensions. Where Windows cannot
+  create one (no `ID3D12DeviceFactory`), NRI warns ("falling back to process-global configuration" or
+  "allowing singleton fallback") and the settings are the process's: then asking for validation while
+  another D3D12 device is alive removes that device (`DXGI_ERROR_DEVICE_RESET`).
+- **Enumerating selects the process's runtime.** `NriAdapter.Enumerate` runs D3D12 probes when the D3D12
   pass runs; it first applies the Agility SDK `NriDevice.Create` would use (the `AgilitySDK`
-  directory beside the application, or the path given to `Enumerate(graphicsApis, d3d12AgilitySdkPath)`),
-  so the process loads one D3D12 runtime, the SDK's. A device created with no adapter does the same
-  inside NRI. For a device on the inbox runtime after an enumeration, pass `""` to the enumeration
-  as well: once the SDK is applied the inbox runtime is unreachable.
+  directory beside the application, or the path given to `Enumerate(graphicsApis, d3d12AgilitySdkPath)`)
+  to the process, so that it loads one D3D12 runtime, the SDK's. A device created with no adapter does the
+  same inside NRI. For a device on the inbox runtime after an enumeration, pass `""` to the enumeration
+  as well: a device with `""` takes the runtime the process has.
 - **Agility through your own device:** create the `ID3D12Device` from your own device factory and
   pass it to `NriDevice.CreateFromD3D12`. Works, but loses `Robustness`, `DeviceLostInfoLevel`, D3D12
   ray tracing validation and debug-layer message filtering.
@@ -622,6 +635,7 @@ Acquired once per device on first use. `device.TryX` is null when the backend la
 | `RayTracing`, `MeshShader`, `DescriptorHeap`, `Streamer`, `SwapChain`, `LowLatency`, `Upscaler`, `Imgui`, `Video` | yes | per device | per device |
 | `Legacy` (Vulkan-style create, bind, grouped allocation) | yes | yes | yes |
 | `Sparse` | yes | `tiers.sparseResources != 0` | `tiers.sparseResources != 0` |
+| `Loader` | yes | yes | with DirectStorage's DLLs beside the application |
 | `WrapperVK` | no | yes | no |
 | `WrapperD3D12` | no | no | yes |
 
@@ -660,6 +674,19 @@ if (device.TryRayTracing is { } rt)
   that was the intermittent CI "ray query miss", not a lavapipe traversal bug.
 - **Ray tracing pipelines**: shader group identifier 32 B, SBT alignment 64 (NVIDIA VK, D3D12, WARP).
   `DispatchRays` and `DispatchRaysIndirect` give the same result as a ray query.
+- **Shader binding tables**: name the groups each table holds and NRI lays them out and writes them:
+
+  ```csharp
+  var sbt = new NriShaderBindingTable { Raygen = new([0]), Miss = new([1]), Hit = new([2, 2], recordData), RecordDataSize = 20 };
+  var layout = rt.GetShaderBindingTableLayout(sbt);           // offsets, sizes and strides; reads only the counts
+  rt.WriteShaderBindingTable(pipeline, sbt, upload.Map());    // identifiers and record data
+  ```
+
+  With `NriRayTracingPipelineDesc.ShaderRecord` (register, space, size) each record carries constants,
+  read in HLSL through `NRI_SHADER_RECORD`: `size` a multiple of 4, at most
+  `shaderStage.rayTracing.shaderRecordMaxSize` (NVIDIA: 4064 on Vulkan, 512 on D3D12), and
+  `RecordDataSize` equal to it. The same group may stand in several records with different data. A table
+  starts at `memoryAlignment.shaderBindingTableOffset`, records at `memoryAlignment.shaderRecord`.
 - **D3D12 RT library per export.** NRI adds each `NriShaderDesc` as a DXIL library exporting
   everything in it. One `lib_6_3` library named by several descs exports each name repeatedly and
   `CreateRayTracingPipeline` faults (SEH under the debug layer). Compile one library per entry
@@ -673,6 +700,66 @@ if (device.TryRayTracing is { } rt)
 - Import by native object: `WrapperVK.CreateAccelerationStructureVK(desc, type)` /
   `WrapperD3D12.CreateAccelerationStructureD3D12(desc, type)`; caller names the type; needs
   `RayTracing`. The import reports the same GPU handle, native object, buffer and scratch sizes.
+
+### Loader
+
+Files or host memory into buffers, textures, sparse tiles or host memory, compressed with GDEFLATE or
+not: DirectStorage on D3D12, NRI's own file reads and decompression on Vulkan, one API and one file
+format. **Not in an NRI release yet**: a patch of this branch (`patches/0061-loader.patch`), whose shape
+may change before NRI takes it.
+
+```csharp
+var loading = device.Loader;                                   // TryLoader is null without DirectStorage (D3D12)
+using var loader = loading.CreateLoader(new NriLoaderDesc { Queue = queue, Decompression = LoaderDecompression.AUTO });
+using var file = loading.OpenLoaderFile("textures.pak");
+Console.WriteLine(loading.GetLoaderDecompressionPath(loader, LoaderCompression.GDEFLATE)); // GPU_DRIVER, GPU_SHADER or CPU
+
+NriLoaderRequest[] requests =
+[
+    new() { SrcFile = file, SrcFileOffset = 4096, SrcSize = packed, Compression = LoaderCompression.GDEFLATE,
+            DecompressedSize = size, Dst = NriLoaderDestination.TextureMips(texture) },
+];
+if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: [new NriFenceSubmit(fence, 1)]))
+{
+    // once per frame, on the thread that submits to the queue:
+    loading.UpdateLoader(loader);
+    if (loading.GetLoaderBatchResult(loader, batch) == Result.SUCCESS) { /* the data is there */ }
+}
+```
+
+- **`UpdateLoader` is what makes progress.** NRI has no threads: finished reads are decompressed on the
+  CPU (where that is the path) and submitted to the GPU only inside this call. Waiting for a signal fence
+  on the host in the thread that should call it is a deadlock. A thread of its own is fine, synchronized
+  with other uses of `Queue`.
+- **Textures must be in `{AccessBits.NONE, Layout.GENERAL, StageBits.ALL}`** until the batch completes;
+  the loader records no barriers. A buffer must be idle. Overwriting data the GPU still reads:
+  give the batch a `waitFence`.
+- **What decompresses.** `AUTO` and `GPU` take the driver's path, then the shader, then the CPU; `CPU` never
+  uses the GPU. When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
+  Host memory destinations are always decompressed on the CPU.
+- **Corrupted data** fails its own request (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an
+  error message) on the CPU and on Vulkan's shader path. The driver's path and DirectStorage's GPU one do
+  not detect it: the result is undefined and can be a lost device. Check data you do not trust before.
+- **Fences are signaled although a request failed**: look at `GetLoaderBatchResult` before using the data.
+- **Full is not an error**: past `QueuedRequestMaxNum` requests in flight, `TrySubmitLoaderBatch` answers
+  false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
+- **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default;
+  `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only while no
+  loader exists; NRI warns otherwise.
+- **Data layout.** Texture rows at multiples of 256 bytes, the last one not padded, each mip at a multiple
+  of 512; sparse tiles 64 KiB each, tightly packed. Compress for it with DirectStorage's codec
+  (`IDStorageCompressionCodec`, GDEFLATE) or Microsoft's `GDeflate` library: the same file serves both backends.
+- **Sparse tiles** must be bound first: signal a fence in `BindSparseMemory` and pass it as `waitFence`.
+- `Dispose` of a loader with a pending batch throws `InvalidOperationException` and changes nothing:
+  update until the last batch is complete, or cancel (`CancelLoaderRequests`) and update.
+- Requests name NRI objects and raw memory (`SrcData`, `HostMemory`); both must stay valid until the batch
+  completes. A submission allocates nothing on the managed heap.
+- **D3D12 needs `dstorage.dll` and `dstoragecore.dll`** beside the application: `SharpNRI.DirectStorage`
+  copies them from Microsoft's package. Without them the device is created, NRI warns once
+  (`'NRILoader' is disabled, because 'dstorage.dll' is not found`), `features.loader` is 0. The binding
+  loads them from the application's directory, so `dotnet App.dll` and test hosts find them too.
+- Linux and Vulkan on Windows need nothing extra. Not built for linux-arm64 and osx-arm64 (NRI's shader
+  compiler download has no build for them).
 
 ### Shared buffers, textures and fences
 
@@ -1184,9 +1271,12 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 | Trap | Effect | Section |
 |---|---|---|
 | D3D12 under `dotnet` without `D3D12AgilitySdkPath` / an `AgilitySDK` directory | inbox runtime, `options22` warning | Device creation |
-| Agility applied once | inbox runtime unreachable for the rest of the process | Device creation |
+| `D3D12GetDebugInterface` or `D3D12EnableExperimentalFeatures` called by the application | does not reach NRI's devices, which are independent; use the device options | Device creation |
 | `EnableD3D12GpuBasedValidation` with a ray tracing pipeline bound (NVIDIA, Agility 1.620 and 1.621; reported downstream) | the device hangs (`DEVICE_LOST`) in a dispatch the debug layer adds; Microsoft's, open: run ray tracing without GPU-based validation | Device creation |
 | Enumerating adapters before an inbox-runtime D3D12 device | the enumeration applied the Agility SDK: the device runs on it; enumerate with `""` too | Device creation |
+| Waiting on the host for a loader's fence in the thread that calls `UpdateLoader` | deadlock: only `UpdateLoader` makes progress | Loader |
+| A loader's texture in another state than `{NONE, GENERAL, ALL}` | D3D12 debug error 1425 with legacy barriers; Vulkan layout errors | Loader |
+| Untrusted GDEFLATE data on the driver's path | not detected: undefined contents, or `DEVICE_LOST` | Loader |
 | `Microsoft.Direct3D.D3D12` of another version than NRI's (the release's Bound libraries) | `INVALID_SDK` on every D3D12 device; with `SharpNRI.AgilitySDK` a build error, `SHARPNRI011` | Agility SDK |
 | A stale `NRI.dll` or `SharpNRI.Descs` of another NRI version | `INVALID_SDK` at device creation naming both versions | Packages and install |
 | A direct `SharpNRI.Descs` reference of another version than `SharpNRI` depends on | only `NU1608` from NuGet; a build error, `SHARPNRI005`; `INVALID_SDK` at device creation | Packages and install |

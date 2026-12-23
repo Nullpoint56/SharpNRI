@@ -12,8 +12,9 @@
      tree after configure so the submodule stays pristine.
   4. Stages NRI plus the files it needs into the variant's staging directory, and the licence of every
      component that is actually inside what is staged into <staging>/licenses/.
-  5. On Windows, also stages the Agility runtime for the repository's tests
-     (runtimes-agility/<rid>/native/AgilitySDK/); no package carries it.
+  5. On Windows, also stages Microsoft's runtimes for the repository's tests: the Agility runtime
+     (runtimes-agility/<rid>/native/AgilitySDK/) and DirectStorage (runtimes-directstorage/<rid>/native/);
+     no package carries them.
   6. Prints a table of what was staged.
 
   Variants (AGENTS.md: Native packages). Both produce a library named NRI.dll / libNRI.so / libNRI.dylib,
@@ -27,6 +28,9 @@
                                                   Microsoft's licence, for the tests only (never packed;
                                                   applications take Microsoft.Direct3D.D3D12). Staged by
                                                   either variant on Windows.
+    DirectStorage  runtimes-directstorage/<rid>/native/   dstorage.dll, dstoragecore.dll and Microsoft's
+                                                  licence, likewise (NRI's loader on D3D12 needs them;
+                                                  applications take Microsoft.Direct3D.DirectStorage).
 
   Options are the SharpNRI contract, not NRI's defaults. Only options that exist on the target
   platform are passed: NRI declares most SDK switches with cmake_dependent_option, and passing one
@@ -162,6 +166,11 @@ if ($nriAgility -ne $agilityVersion) {
     Write-Host "==> Agility SDK $agilityVersion instead of NRI's $nriAgility (AgilitySdkOverridesNri)"
 }
 
+# DirectStorage, whose headers NRI's loader is compiled against on D3D12: SharpNRI.DirectStorage makes
+# applications restore at least this version.
+if ($props -notmatch '<DirectStorageVersion>([^<]+)</DirectStorageVersion>') { throw "DirectStorageVersion not found in Directory.Build.props" }
+$directStorageVersion = $Matches[1].Trim()
+
 # ------------------------------------------------------------------------------------------ 2. patches
 $patches = @(Get-ChildItem (Join-Path $root "patches") -Filter "*.patch" -File -ErrorAction SilentlyContinue | Sort-Object Name)
 $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -188,6 +197,10 @@ foreach ($p in $patches) {
     Write-Host "    $($p.Name): applied"
 }
 
+# After the patches: NRI's loader, and with it the DirectStorage pin, is a patch.
+if ((Get-Content (Join-Path $nri "CMakeLists.txt") -Raw) -notmatch 'package/Microsoft\.Direct3D\.DirectStorage/([\d.]+)"') { throw "the DirectStorage pin was not found in nri/CMakeLists.txt" }
+if ($Matches[1] -ne $directStorageVersion) { throw "nri/CMakeLists.txt pins DirectStorage $($Matches[1]) but Directory.Build.props has DirectStorageVersion ${directStorageVersion}" }
+
 # ------------------------------------------------------------------------------------------ 3. options
 # Ordered: name -> ON/OFF. Each entry exists on the target; see nri/CMakeLists.txt for the conditions.
 $sdk = if ($upscalers) { "ON" } else { "OFF" }
@@ -197,6 +210,8 @@ $opt = [ordered]@{
     NRI_ENABLE_NONE_SUPPORT                = "ON"
     NRI_ENABLE_VALIDATION_SUPPORT          = "ON"
     NRI_ENABLE_IMGUI_EXTENSION             = "ON"
+    # Its decompression shader is compiled by ShaderMake with DXC, which is published for Windows and x64 Linux only
+    NRI_ENABLE_LOADER_EXTENSION            = $(if ($targetWindows -or ($targetLinux -and -not $targetArm64)) { "ON" } else { "OFF" })
     NRI_ENABLE_VK_SUPPORT                  = "ON"   # "NOT IOS"
     NRI_ENABLE_NVTX_SUPPORT                = "ON"   # "NOT IOS"; header-only, upstream default, pinned for reproducibility
     NRI_ENABLE_NIS_SDK                     = $sdk   # "NOT IOS"; pulls in ShaderMake + DXC to compile the NIS shaders
@@ -455,8 +470,8 @@ if ($targetWindows) {
 }
 
 # Anything NRI's post-build copied that we did not stage is a vendor runtime the application ships,
-# the Agility SDK (staged apart, tests only), a tool, debug data, or new.
-$notOurs = '^(nvngx_dlssd?\.dll|libnvidia-ngx-dlssd?\.so\..*|amd_fidelityfx_(loader|upscaler)_(dx12|vk)\.dll|libxess\.dll)$'
+# Microsoft's (the Agility SDK and DirectStorage, staged apart, tests only), a tool, debug data, or new.
+$notOurs = '^(nvngx_dlssd?\.dll|libnvidia-ngx-dlssd?\.so\..*|amd_fidelityfx_(loader|upscaler)_(dx12|vk)\.dll|libxess\.dll|dstorage(core)?\.dll)$'
 $ignored = '\.(lib|exp|pdb|ilk|a)$|^AgilitySDK[\\/]'
 $unexpected = @(Get-ChildItem $bin -Recurse -File | ForEach-Object {
     [System.IO.Path]::GetRelativePath($bin, $_.FullName) -replace '\\', '/'
@@ -536,6 +551,9 @@ if (& $on NRI_ENABLE_D3D12_SUPPORT) {
 # The Agility headers are compiled into NRI (MIT). The runtime's licence goes with the runtime, in
 # runtimes-agility/, which no package carries.
 if (& $on NRI_ENABLE_AGILITY_SDK_SUPPORT) { StageLicense "DirectX-AgilitySDK" (Join-Path $deps "agilitysdk-src" "LICENSE-CODE.txt") }
+# Likewise DirectStorage's headers (MIT)
+$directStorage = $targetWindows -and (& $on NRI_ENABLE_LOADER_EXTENSION)
+if ($directStorage) { StageLicense "DirectStorage" (Join-Path $deps "directstorage-src" "LICENSE-CODE.txt") }
 if (& $on NRI_ENABLE_NVAPI)   { StageLicense "NVAPI" (Join-Path $deps "nvapi-src" "License.txt") }
 if (& $on NRI_ENABLE_AMDAGS)  { StageLicense "AMD-AGS" (Join-Path $deps "amdags-src" "ags_lib" "LICENSE.txt") }
 if (& $on NRI_ENABLE_NGX_SDK) {
@@ -561,9 +579,9 @@ if (& $on NRI_ENABLE_NIS_SDK) {
     $nisLicense = Join-Path $build "NIS-LICENSE.txt"
     ($nisLines[0..($end - 1)] | ForEach-Object { $_ -replace '^// ?', '' }) -join "`n" | Set-Content $nisLicense -NoNewline
     StageLicense "NVIDIA-Image-Scaling" $nisLicense "LICENSE.txt"
-    # ShaderMakeBlob (blob lookup for the embedded shaders) is linked into NRI.
-    StageLicense "ShaderMake" (Join-Path $deps "shadermake-src" "LICENSE.txt")
 }
+# ShaderMakeBlob (blob lookup for the embedded shaders) is linked into NRI.
+if ((& $on NRI_ENABLE_NIS_SDK) -or (& $on NRI_ENABLE_LOADER_EXTENSION)) { StageLicense "ShaderMake" (Join-Path $deps "shadermake-src" "LICENSE.txt") }
 $notices = Join-Path $root "THIRD-PARTY-NOTICES.md"
 if (Test-Path $notices) { Stage $notices "licenses/THIRD-PARTY-NOTICES.md" }
 
@@ -586,4 +604,17 @@ if ($targetWindows -and (& $on NRI_ENABLE_AGILITY_SDK_SUPPORT)) {
     }
     Stage (Join-Path $deps "agilitysdk-src" "LICENSE.txt") "AgilitySDK/LICENSE.txt"   # Microsoft Software License Terms
     Write-Summary "Agility"
+}
+
+# ------------------------------------------------------------------------------------------ 6. DirectStorage
+if ($directStorage) {
+    Start-Staging (Join-Path $root "runtimes-directstorage" $Rid "native")
+    $package = Join-Path $deps "directstorage-src"
+    $redist = Get-Content (Join-Path $package "distributable_files.txt") -Raw
+    foreach ($f in "dstorage.dll", "dstoragecore.dll") {
+        if ($redist -notmatch "\b$([regex]::Escape($f))") { throw "DirectStorage no longer lists $f as distributable" }
+        Stage (Join-Path $package "native" "bin" $arch $f) $f
+    }
+    Stage (Join-Path $package "LICENSE.txt") "licenses/DirectStorage/LICENSE.txt"   # Microsoft Software License Terms
+    Write-Summary "DirectStorage"
 }

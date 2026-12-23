@@ -1,5 +1,5 @@
-// Validation-layer settings for one device's instance (patch 0038, DeviceCreationDesc::
-// vkInstanceCreateInfoNext, NriDeviceOptions.VkInstanceCreateInfoNext). NRI creates the Vulkan
+// Validation-layer settings for one device's instance: NRI's own switch for the synchronization
+// checks, and NriDeviceOptions.VkInstanceCreateInfoNext for the rest. NRI creates the Vulkan
 // instance itself; without a way to chain into VkInstanceCreateInfo, the Khronos layer is configured
 // through environment variables only, which apply to the whole process and which .NET on Linux and
 // macOS does not pass to native code when set at run time. AGENTS.md: Device creation and callbacks.
@@ -79,6 +79,45 @@ public sealed unsafe class LayerSettingsTests
         }
         foreach (var text in withSetting) GpuWork.Record("with the layer setting: " + text);
         Assert.True(withSetting.Count > 0, $"no '{Marker}' warning for a committed 64 KiB buffer on a device whose instance chain sets validate_best_practices: the setting did not reach the layer");
+    }
+
+    /// <summary>
+    /// <see cref="NriDeviceOptions.EnableVkSynchronizationValidation"/> switches the layer's
+    /// synchronization checks on for that device: two copies into one buffer with no barrier between
+    /// them are a write-after-write hazard, which the layer names while they are recorded, and a device
+    /// without the option says nothing about.
+    /// </summary>
+    [Fact]
+    public void Synchronization_validation_finds_a_missing_barrier_on_the_device_that_asked_for_it()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.VK));
+        Assert.DoesNotContain(CopyTwice(synchronizationValidation: false), m => m.IsError);
+        var hazard = Assert.Single(CopyTwice(synchronizationValidation: true), m => m.IsError);
+        GpuWork.Record(hazard.Text);
+        Assert.Contains("WRITE_AFTER_WRITE hazard detected", hazard.Text, StringComparison.Ordinal);
+
+        static List<NriMessage> CopyTwice(bool synchronizationValidation)
+        {
+            var messages = new List<NriMessage>();
+            using var device = NriDevice.Create(new NriDeviceOptions
+            {
+                GraphicsApi = GraphicsAPI.VK,
+                Adapter = TestDevice.AdapterFor(GraphicsAPI.VK),
+                EnableNriValidation = true,
+                EnableGraphicsApiValidation = true,
+                EnableVkSynchronizationValidation = synchronizationValidation,
+                MessageHandler = (in NriMessage m) => { lock (messages) messages.Add(m); },
+            });
+            using var source = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = 256 });
+            using var destination = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = 256 });
+            using var allocator = device.GetQueue(QueueType.GRAPHICS).CreateCommandAllocator();
+            using var cmd = allocator.CreateCommandBuffer();
+            cmd.Begin();
+            cmd.CopyBuffer(destination, 0, source, 0, 256);
+            cmd.CopyBuffer(destination, 0, source, 0, 256);
+            cmd.End();
+            lock (messages) return [.. messages];
+        }
     }
 
     /// <summary>The marker warnings of one committed 64 KiB buffer on a validated VK device; fails on any ERROR.</summary>

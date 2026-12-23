@@ -99,9 +99,43 @@ public sealed class NriRayTracingPipelineDesc
     public uint RecursionMaxDepth { get; init; } = 1;
     public uint RayPayloadMaxSize { get; init; }
     public uint RayHitAttributeMaxSize { get; init; }
+    /// <summary>
+    /// Constants every shader group reads from its own shader binding table record, after the identifier
+    /// (<c>NRI_SHADER_RECORD</c> in HLSL). <c>size</c> 0 (the default): records hold identifiers only.
+    /// Otherwise a multiple of 4, at most <c>shaderStage.rayTracing.shaderRecordMaxSize</c>.
+    /// </summary>
+    public ShaderRecordDesc ShaderRecord { get; init; }
+
     public RayTracingPipelineBits Flags { get; init; }
     public Robustness Robustness { get; init; }
     public NriPipelineCache? Cache { get; init; }
+}
+
+/// <summary>
+/// <c>ShaderTableDesc</c> as spans: one record per group index, with <c>recordDataSize</c> bytes of data
+/// each, one after the other in <paramref name="data"/>.
+/// </summary>
+public readonly ref struct NriShaderTable(ReadOnlySpan<uint> shaderGroups, ReadOnlySpan<byte> data = default)
+{
+    /// <summary>0-based indices of the pipeline's shader groups, one per record; the same group may repeat.</summary>
+    public ReadOnlySpan<uint> ShaderGroups { get; } = shaderGroups;
+
+    /// <summary>The records' constants, packed; empty leaves those bytes of the table as they are.</summary>
+    public ReadOnlySpan<byte> Data { get; } = data;
+}
+
+/// <summary><c>ShaderBindingTableDesc</c> as spans. Only the counts and <see cref="RecordDataSize"/> decide the layout.</summary>
+public readonly ref struct NriShaderBindingTable
+{
+    /// <summary>The pipeline's <see cref="NriRayTracingPipelineDesc.ShaderRecord"/> size.</summary>
+    public uint RecordDataSize { get; init; }
+
+    /// <summary>Exactly one record.</summary>
+    public NriShaderTable Raygen { get; init; }
+
+    public NriShaderTable Miss { get; init; }
+    public NriShaderTable Hit { get; init; }
+    public NriShaderTable Callable { get; init; }
 }
 
 /// <summary><c>BuildTopLevelAccelerationStructureDesc</c> naming the wrappers.</summary>
@@ -354,6 +388,7 @@ public sealed unsafe class NriRayTracingExtension
                 recursionMaxDepth = desc.RecursionMaxDepth,
                 rayPayloadMaxSize = desc.RayPayloadMaxSize,
                 rayHitAttributeMaxSize = desc.RayHitAttributeMaxSize,
+                shaderRecord = desc.ShaderRecord,
                 flags = desc.Flags,
                 robustness = desc.Robustness,
                 cache = desc.Cache is null ? null : desc.Cache.Raw,
@@ -379,6 +414,83 @@ public sealed unsafe class NriRayTracingExtension
         {
             NriException.Check(Table.WriteShaderGroupIdentifiers(pipeline.Raw, baseShaderGroupIndex, shaderGroupNum, dstStride, p), "WriteShaderGroupIdentifiers");
         }
+    }
+
+    /// <summary>
+    /// Where each table goes in a buffer, and its size, relative to an offset aligned to
+    /// <c>memoryAlignment.shaderBindingTableOffset</c>: what <see cref="WriteShaderBindingTable"/> writes and
+    /// <see cref="DispatchRays"/> takes.
+    /// </summary>
+    public ShaderBindingTableLayout GetShaderBindingTableLayout(in NriShaderBindingTable table)
+    {
+        RequireOneRaygen(table);
+        // Only the counts are read
+        var native = new ShaderBindingTableDesc
+        {
+            recordDataSize = table.RecordDataSize,
+            miss = { recordNum = (uint)table.Miss.ShaderGroups.Length },
+            hit = { recordNum = (uint)table.Hit.ShaderGroups.Length },
+            callable = { recordNum = (uint)table.Callable.ShaderGroups.Length },
+        };
+        ShaderBindingTableLayout layout;
+        NriException.Check(Table.GetShaderBindingTableLayout(Device.Raw, &native, &layout), "GetShaderBindingTableLayout");
+        return layout;
+    }
+
+    /// <summary>
+    /// Writes a whole shader binding table, identifiers and record data, into <paramref name="dst"/>
+    /// (mapped memory of at least <see cref="GetShaderBindingTableLayout"/>'s <c>size</c>). Bytes in between
+    /// are preserved. No managed allocation.
+    /// </summary>
+    public void WriteShaderBindingTable(NriPipeline pipeline, in NriShaderBindingTable table, Span<byte> dst)
+    {
+        RequireOneRaygen(table);
+        var recordNum = checked(1 + table.Miss.ShaderGroups.Length + table.Hit.ShaderGroups.Length + table.Callable.ShaderGroups.Length);
+        ShaderRecord* heap = null;
+        var records = recordNum <= 64 ? stackalloc ShaderRecord[recordNum] : new Span<ShaderRecord>(heap = (ShaderRecord*)NativeMemory.Alloc((nuint)recordNum, (nuint)sizeof(ShaderRecord)), recordNum);
+        try
+        {
+            fixed (ShaderRecord* p = records)
+            fixed (byte* raygenData = table.Raygen.Data)
+            fixed (byte* missData = table.Miss.Data)
+            fixed (byte* hitData = table.Hit.Data)
+            fixed (byte* callableData = table.Callable.Data)
+            fixed (byte* dstPtr = dst)
+            {
+                var next = p;
+                var raygen = Records(table.Raygen, raygenData, table.RecordDataSize, ref next, nameof(table.Raygen));
+                var native = new ShaderBindingTableDesc
+                {
+                    recordDataSize = table.RecordDataSize,
+                    raygen = *raygen.records,
+                    miss = Records(table.Miss, missData, table.RecordDataSize, ref next, nameof(table.Miss)),
+                    hit = Records(table.Hit, hitData, table.RecordDataSize, ref next, nameof(table.Hit)),
+                    callable = Records(table.Callable, callableData, table.RecordDataSize, ref next, nameof(table.Callable)),
+                };
+                NriException.Check(Table.WriteShaderBindingTable(pipeline.Raw, &native, (ulong)dst.Length, dstPtr), "WriteShaderBindingTable");
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(heap);
+        }
+    }
+
+    private static void RequireOneRaygen(in NriShaderBindingTable table)
+    {
+        if (table.Raygen.ShaderGroups.Length != 1)
+            throw new ArgumentException($"Raygen has {table.Raygen.ShaderGroups.Length} records; a dispatch uses exactly one", nameof(table));
+    }
+
+    private static ShaderTableDesc Records(in NriShaderTable table, byte* data, uint recordDataSize, ref ShaderRecord* next, string name)
+    {
+        var groups = table.ShaderGroups;
+        if (data is not null && (ulong)table.Data.Length != (ulong)groups.Length * recordDataSize)
+            throw new ArgumentException($"{name}.Data has {table.Data.Length} bytes; {groups.Length} records of {recordDataSize} bytes need {(ulong)groups.Length * recordDataSize}", nameof(table));
+        var first = next;
+        for (var i = 0; i < groups.Length; i++)
+            *next++ = new ShaderRecord { shaderGroupIndex = groups[i], data = data is null ? null : data + (nuint)i * recordDataSize };
+        return new ShaderTableDesc { records = groups.Length == 0 ? null : first, recordNum = (uint)groups.Length };
     }
 
     // ---------------------------------------------------------------- acceleration structures

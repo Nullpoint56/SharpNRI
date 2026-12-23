@@ -30,7 +30,7 @@
       version names the NRI it was built for. Within one NRI version a breaking change of the binding
       moves the second number, a fix the third. A build fails when a major is not $(NriVersion) (SHARPNRI004).
       SharpNRIVersion is the release: the tag v$(SharpNRIVersion) and the version of SharpNRI,
-      SharpNRI.Testing, SharpNRI.Native.Upscalers and SharpNRI.AgilitySDK. SharpNRI.Descs moves only when
+      SharpNRI.Testing, SharpNRI.Native.Upscalers, SharpNRI.AgilitySDK and SharpNRI.DirectStorage. SharpNRI.Descs moves only when
       its assembly changes: a binding-only release leaves it, and with it everything built on the descs,
       where it was. tools/ci/descs-version.ps1 fails when the descs changed since the published version.
     -->
@@ -39,6 +39,8 @@
     <!-- The Agility SDK NRI's CMake pins (NRI_AGILITY_SDK_VERSION_MAJOR / _MINOR), as its Microsoft.Direct3D.D3D12 version; build-native.ps1 refuses a mismatch.
          next only: AgilitySdkOverridesNri (true) builds a later SDK than NRI pins, through its cache variables; unused since NRI main took 1.621.0 -->
     <AgilitySdkVersion>1.621.0</AgilitySdkVersion>
+    <!-- The DirectStorage NRI's loader is compiled against (the pin in NRI's CMakeLists.txt), as its Microsoft.Direct3D.DirectStorage version; build-native.ps1 refuses a mismatch -->
+    <DirectStorageVersion>1.4.0</DirectStorageVersion>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>

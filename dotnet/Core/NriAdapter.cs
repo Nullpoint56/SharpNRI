@@ -82,9 +82,9 @@ public sealed class NriAdapter
     /// takes it (null: the <c>AgilitySDK</c> directory beside the application when present; <c>""</c>:
     /// none, the process keeps the runtime it has; otherwise that directory), applied to the process
     /// through <c>nriSetD3D12AgilitySdkPath</c>. Without it the D3D12 probes load the system's
-    /// <c>D3D12Core.dll</c>, which stays loaded beside the SDK's once a device applies the SDK: tools
+    /// <c>D3D12Core.dll</c>, which stays loaded beside the SDK's once a device runs on the SDK: tools
     /// that hook the first runtime (overlays, capture tools) miss the one the device runs on. The
-    /// selection is process-wide, as the device's is; a failure is not reported here but by the
+    /// selection is the process's, where a device's is its own; a failure is not reported here but by the
     /// D3D12 device created with the same path. Pass <c>""</c> here as well to create a device on the
     /// inbox runtime after enumerating.
     /// </summary>

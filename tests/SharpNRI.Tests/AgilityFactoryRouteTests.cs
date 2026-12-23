@@ -1,18 +1,13 @@
-// Measurement: can the Agility SDK reach NRI without patch 0001, through NRI's own wrapped-device
-// route? The host creates the ID3D12Device from an Agility device factory (Microsoft's
-// "independent devices" API, which needs no exports and no Developer Mode) and hands it to
-// nriCreateDeviceFromD3D12Device. NRI already serializes root signatures through
+// The host's own route to the Agility SDK, NRI's wrapped device: the host creates the ID3D12Device
+// from an Agility device factory (Microsoft's "independent devices" API, which needs no exports and
+// no Developer Mode) and hands it to nriCreateDeviceFromD3D12Device. NRI serializes root signatures through
 // ID3D12DeviceConfiguration for such devices (PipelineLayoutD3D12.hpp), so the route is one NRI
 // supports on purpose.
 //
-// The three COM calls are made through their vtables directly rather than through Vortice, because
-// that is what the binding's own L1 would do if this route replaces the patch: no D3D12 binding
-// dependency, four slots, two IIDs. Slot numbers and IIDs are from the Agility SDK's d3d12.h.
-//
-// Deliberately does not touch TestDevice: its availability probe creates a D3D12 device through
-// patch 0001, which applies the SDK to the whole process and would contaminate this measurement.
-// Run alone: SharpNRI.Tests.exe -class SharpNRI.Tests.AgilityFactoryRouteTests
+// The three COM calls are made through their vtables: four slots, two IIDs, no binding for them.
+// Slot numbers and IIDs are from the Agility SDK's d3d12.h.
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using SharpNRI.Native;
@@ -41,9 +36,8 @@ public sealed unsafe class AgilityFactoryRouteTests(ITestOutputHelper output)
         var sdkPath = NriDevice.DefaultAgilitySdkPath;
         Assert.SkipWhen(sdkPath is null, "no AgilitySDK directory beside the test assembly");
 
-        // The SDK version NRI was compiled against: the staged D3D12Core.dll is that exact version,
-        // which CreateDeviceFactory demands.
-        const uint sdkVersion = 619;
+        // CreateDeviceFactory takes the version of the runtime in that directory: 1.621.0 is file version 1.621.x
+        var sdkVersion = (uint)FileVersionInfo.GetVersionInfo(Path.Combine(sdkPath!, "D3D12Core.dll")).FileMinorPart;
 
         void* configuration = null;
         var clsid = ClsidD3D12SDKConfiguration;
@@ -100,12 +94,8 @@ public sealed unsafe class AgilityFactoryRouteTests(ITestOutputHelper output)
             });
             Assert.Equal(GraphicsAPI.D3D12, device.GraphicsApi);
 
-            // The oracle: NRI reports the device interface version it found, and warns about
-            // OPTIONS22 only on the inbox runtime (AGENTS.md: D3D12 and the Agility SDK). On Agility 1.619 it found
-            // ID3D12Device16 through NRI's Agility path; the same here means the SDK is in use.
-            var versionLine = messages.FirstOrDefault(m => m.Text.Contains("Using ID3D12Device", StringComparison.Ordinal));
-            Assert.True(versionLine.Text is not null, "NRI did not report the device interface version");
-            Assert.Contains("ID3D12Device16", versionLine.Text);
+            // The oracle: the module the device's code is in. NRI warns about OPTIONS22 only on the inbox runtime.
+            Assert.Equal(Path.GetFullPath(sdkPath!).TrimEnd('\\'), D3D12Runtime.DirectoryOf(device), ignoreCase: true);
             Assert.DoesNotContain(messages, m => m.Text.Contains("options22", StringComparison.OrdinalIgnoreCase));
 
             // And a round trip through the wrapped device: a buffer, a view, a fence.

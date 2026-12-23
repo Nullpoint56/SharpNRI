@@ -61,8 +61,8 @@ public sealed class RayTracingPipelineTests
 
         // Shader binding table: one record per group, each at the table alignment.
         var identifierSize = device.Desc.shaderStage.rayTracing.shaderGroupIdentifierSize;
-        var stride = Align(identifierSize, device.Desc.memoryAlignment.shaderBindingTable);
-        Record($"{backend}: shaderGroupIdentifierSize={identifierSize} shaderBindingTable alignment={device.Desc.memoryAlignment.shaderBindingTable} -> record stride {stride}");
+        var stride = Align(identifierSize, device.Desc.memoryAlignment.shaderBindingTableOffset);
+        Record($"{backend}: shaderGroupIdentifierSize={identifierSize} shaderBindingTable alignment={device.Desc.memoryAlignment.shaderBindingTableOffset} -> record stride {stride}");
         using var table = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = 3 * stride, usage = BufferUsageBits.SHADER_BINDING_TABLE });
         var tableBytes = table.Map();
         tableBytes.Clear();
@@ -113,6 +113,96 @@ public sealed class RayTracingPipelineTests
         // The pipeline answers each ray as the query does: hit 2 where the query hit, miss 1 where it missed.
         Assert.Equal(maps[0].Select(v => v + 1), maps[1]);
         Assert.Equal(maps[1], maps[2]);
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
+    /// A shader binding table laid out and written by NRI, with constants in every record: two miss and
+    /// two hit records of the same shader groups answer with their own constants, so each ray's value
+    /// names the record it went through.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Each_shader_binding_table_record_gives_its_shader_its_own_constants(Backend backend)
+    {
+        var messages = new List<NriMessage>();
+        using var device = CreateRayTracingDevice(backend, messages);
+        const int recordSize = 20; // RayRecord.hlsl: value, three unused, scale
+        var limits = device.Desc.shaderStage.rayTracing;
+        Record($"{backend}: shaderRecordMaxSize={limits.shaderRecordMaxSize} identifier={limits.shaderGroupIdentifierSize}, alignment of a record {device.Desc.memoryAlignment.shaderRecord}, of a table {device.Desc.memoryAlignment.shaderBindingTableOffset}");
+        Assert.SkipWhen(limits.shaderRecordMaxSize < recordSize, $"{backend}: shaderStage.rayTracing.shaderRecordMaxSize = {limits.shaderRecordMaxSize}");
+        var rt = device.RayTracing;
+        using var scene = new RayScene(device, outputNum: 1);
+
+        var blas = scene.Own(rt.CreateCommittedAccelerationStructure(MemoryLocation.DEVICE, RayScene.BlasDesc()));
+        var blasScratch = scene.Scratch(blas.BuildScratchBufferSize);
+        var tlas = scene.Tlas(blas);
+        var set = scene.Output(tlas.Tlas);
+
+        byte[] Library(string entry) => RayScene.Shader(device, device.GraphicsApi == GraphicsAPI.VK ? "RayRecord.lib" : $"RayRecord.{entry}");
+        using var pipeline = rt.CreateRayTracingPipeline(new NriRayTracingPipelineDesc
+        {
+            PipelineLayout = scene.Layout,
+            Shaders =
+            [
+                new NriShaderDesc(StageBits.RAYGEN_SHADER, Library("rayGen"), "rayGen"),
+                new NriShaderDesc(StageBits.MISS_SHADER, Library("miss"), "miss"),
+                new NriShaderDesc(StageBits.CLOSEST_HIT_SHADER, Library("closestHit"), "closestHit"),
+            ],
+            ShaderGroups = [Group(1), Group(2), Group(3)],
+            RecursionMaxDepth = 1,
+            RayPayloadMaxSize = 4,
+            RayHitAttributeMaxSize = 8,
+            ShaderRecord = new ShaderRecordDesc { registerIndex = 0, registerSpace = 7, size = recordSize },
+        });
+
+        static byte[] Constants(params (uint Value, uint Scale)[] records) =>
+            [.. MemoryMarshal.AsBytes<uint>(records.SelectMany(r => new[] { r.Value, 0xDEADu, 0xDEADu, 0xDEADu, r.Scale }).ToArray())];
+        var binding = new NriShaderBindingTable
+        {
+            RecordDataSize = recordSize,
+            Raygen = new NriShaderTable([0], Constants((7, 100))),
+            Miss = new NriShaderTable([1, 1], Constants((1, 1), (2, 1))),
+            Hit = new NriShaderTable([2, 2], Constants((3, 10), (4, 10))),
+        };
+        var layout = rt.GetShaderBindingTableLayout(binding);
+        Record($"{backend}: table {layout.size} B: miss at {layout.miss.offset} stride {layout.miss.stride}, hit at {layout.hit.offset} stride {layout.hit.stride}");
+        Assert.True(layout.miss.stride >= limits.shaderGroupIdentifierSize + recordSize);
+        Assert.Equal(0UL, layout.callable.size);
+
+        using var table = device.CreateCommittedBuffer(MemoryLocation.HOST_UPLOAD, new BufferDesc { size = layout.size, usage = BufferUsageBits.SHADER_BINDING_TABLE });
+        rt.WriteShaderBindingTable(pipeline, binding, table.Map());
+        table.Unmap();
+        NriStridedBufferRegion Region(ShaderTableLayout t) => t.size == 0 ? default : new(table, t.offset, t.size, t.stride);
+
+        Run(device, cmd =>
+        {
+            scene.BuildBlas(cmd, blas, blasScratch);
+            scene.BuildTlas(cmd, tlas);
+            cmd.SetPipelineLayout(BindPoint.RAY_TRACING, scene.Layout);
+            cmd.SetPipeline(pipeline);
+            cmd.SetDescriptorSet(0, set, BindPoint.RAY_TRACING);
+            rt.DispatchRays(cmd, new NriDispatchRays(Region(layout.raygen), Region(layout.miss), Region(layout.hit), Region(layout.callable), RayScene.Width, RayScene.Width));
+            scene.CopyOutputs(cmd);
+        }, scene.Pool);
+
+        // The raygen record: payload * 100 + 7. Miss answers 1 or 2 by column, hit 30 or 40 by row.
+        var map = scene.Read()[0];
+        var hits = 0;
+        for (var y = 0; y < RayScene.Width; y++)
+            for (var x = 0; x < RayScene.Width; x++)
+            {
+                var value = map[y * (int)RayScene.Width + x];
+                uint hit = (3u + ((uint)y & 1)) * 1000 + 7, miss = (1u + ((uint)x & 1)) * 100 + 7;
+                Assert.True(value == hit || value == miss, $"ray ({x}, {y}) answered {value}, not {hit} (hit) or {miss} (miss)");
+                if (value == hit) hits++;
+            }
+        scene.ExpectTriangle([.. map.Select(v => v >= 1000 ? 1u : 0u)], hit: 1, miss: 0, "records");
+        Record($"{backend}: {hits} hits");
+
+        // What the managed form refuses before NRI is called
+        Assert.Throws<ArgumentException>(() => rt.GetShaderBindingTableLayout(new NriShaderBindingTable { Raygen = new NriShaderTable([0, 0]) }));
+        Assert.Throws<ArgumentException>(() => rt.WriteShaderBindingTable(pipeline, new NriShaderBindingTable { RecordDataSize = recordSize, Raygen = new NriShaderTable([0], new byte[recordSize - 1]) }, new byte[layout.size]));
         Assert.DoesNotContain(messages, m => m.IsError);
     }
 
@@ -300,7 +390,7 @@ public sealed class RayTracingPipelineTests
         using var pipeline = CreatePipeline(device, scene);
 
         var identifierSize = device.Desc.shaderStage.rayTracing.shaderGroupIdentifierSize;
-        var stride = (uint)Align(identifierSize, device.Desc.memoryAlignment.shaderBindingTable);
+        var stride = (uint)Align(identifierSize, device.Desc.memoryAlignment.shaderBindingTableOffset);
         var start = messages.Count;
 
         var shortBy1 = Enumerable.Repeat((byte)0xCD, (int)(3 * stride) - 1).ToArray();

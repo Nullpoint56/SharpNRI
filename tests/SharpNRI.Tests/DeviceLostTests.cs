@@ -5,8 +5,7 @@
 // message callback.
 //
 // It runs in a child process (this test executable started again with SHARPNRI_TEST_CHILD set; the
-// module initializer below runs the case and exits before xunit starts): DeviceLostInfoLevel is
-// process-global on D3D12 (it switches DRED on for every later device), and a removed device is not
+// module initializer below runs the case and exits before xunit starts): a removed device is not
 // something to leave in the test process. RemoveDevice removes only that device; no GPU fault, no
 // reset of the adapter for other processes. Vulkan has no such call: losing a Vulkan device takes a
 // GPU fault, which resets the GPU for every process using it.

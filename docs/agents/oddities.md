@@ -384,8 +384,8 @@ v191; they stay for the test that holds the fix and to recognise a regression.
     their number, and more before the fence signals; binds inside one bind info about 0.3 µs.
     Contiguous memory, scattered memory and unbinding cost the same. NRI gave every binding its own bind
     info: N single-tile bindings of one buffer took 25 / 101 / 429 ms for N = 256 / 1024 / 4096, one
-    binding of 4096 single-memory-tile binds 16 ms. 0060 groups consecutive bindings of one resource into
-    one bind info (D3D12 and D3D11 already group into one native call): 1.1 / 3.5 / 11.3 ms; 1024
+    binding of 4096 single-memory-tile binds 16 ms. NRI groups consecutive bindings of one resource into
+    one bind info since #344 (53775673; patch 0060 here until then; D3D12 and D3D11 already group into one native call): 1.1 / 3.5 / 11.3 ms; 1024
     scattered texture tiles 174 -> 3.6 ms; D3D12 on the same GPU 0.8 / 3.0 / 11.3 ms and 3.6 ms. The
     cost per bind info is the driver's (other Vulkan drivers not measured); the shape that hit it was
     NRI's. `SparseTests.More_than_512_*` cover the grouped runs, broken by another resource.
@@ -709,11 +709,28 @@ Measured by `DebugAidTests`.
   executable; `dotnet.exe`, `testhost.exe` and apphosts export nothing, so the inbox runtime runs.
   Symptom: `CheckFeatureSupport(options22) failed, result = 0x80070057!`. Success line: `Using
   Agility SDK v1.6xx from '...\AgilitySDK\'`.
-- `ApplyToGlobalState`, not device-from-factory, so the debug layer, DRED and AGS's
-  `agsDriverExtensionsDX12_CreateDevice` see the same SDK. **Process-wide**: once applied, the
-  inbox runtime is unreachable (`AgilityTests`). The adapter probe in `nriEnumerateAdapters` stays
-  on the inbox runtime on purpose upstream, and a process then held two D3D12 runtimes (NRI #338
-  and #341, below).
+- **Every D3D12 device is independent (NRI main since b44e83e7, b1490389, 520ffb5f, 2026-12-21; the
+  suggestion NRI #340 was closed with, implemented by the maintainer).** `DeviceD3D12::Create` makes one
+  `ID3D12DeviceFactory` per device (`DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON`) when Agility support is
+  compiled in and applies the debug layer, GPU-based validation, DRED, experimental features and the
+  Agility path to that factory, not to the process. Attempts in order: independent with the path,
+  independent on the current runtime, singletons allowed, then the global state, each fall back with a
+  warning. Measured 2026-12-22/23 (RTX 4070 SUPER, driver 621.47, Agility 1.621):
+  - a device with GPU-based validation and one without live side by side, a dispatch through a
+    never-written descriptor reports [938] only on the first
+    (`D3D12DebugLayerTests.GPU_based_validation_reports_a_never_written_descriptor_on_the_device_that_asked_for_it`);
+  - process-wide calls of the application (`D3D12GetDebugInterface().EnableDebugLayer()`,
+    `D3D12EnableExperimentalFeatures`) no longer reach NRI's devices, and NRI's settings no longer reach
+    the application's: a raw second device needs its own switch (`SharedHandleImportTests`);
+  - a device with a path does not select the process's runtime: `""` takes what the process has, the
+    inbox one unless an enumeration applied the SDK (`AgilityTests`, `InboxRuntimeTests`);
+  - NRI logs only `Using ID3D12Device<n>`; the message "Using Agility SDK v1.N from ..." is gone. Which
+    runtime a device runs on is the module its vtable is in, `D3D12Core.dll`, or `D3D12SDKLayers.dll`
+    beside it for a validated device (`tests/SharpNRI.Tests/D3D12Runtime.cs` compares the directory);
+  - independent devices get no AGS shader extensions on AMD (upstream's comment, not measured);
+  - a retail Agility 1.621 refuses `D3D12ExperimentalShaderModels` with 0x80004002 also with Developer
+    Mode on; `D3D12GPUUploadHeapsOnUnsupportedOS` works and gives `NumEnabledExperimentalFeatures` 1.
+  Until 2026-12-21 NRI used `ApplyToGlobalState`: one runtime and one setting per process.
 - **Two D3D12 runtimes in one process (NRI main since #338 and #341, 2026-12-07, polished by the maintainer: 934b2d61, 5f2d813c falls back when the Agility selection fails).** On NRI main 9880826b a
   D3D12 device created with a path and no adapter loads `C:\WINDOWS\SYSTEM32\D3D12Core.dll` (the
   enumeration's probes) and then the SDK's (`AdapterEnumerationTests.A_process_on_the_Agility_SDK_loads_only_its_D3D12_runtime`,
@@ -746,6 +763,7 @@ Measured by `DebugAidTests`.
   runner has it off). `NriDeviceOptions.D3D12AgilitySdkPath`: null = `AgilitySDK` beside the
   assembly if present, `""` = inbox.
 - **Reflex on Vulkan poisons later D3D12 device creation** in the process: see Extensions.
+- **RenderDoc 1.44 does not hook `ID3D12DeviceFactory::CreateDevice`**, which NRI creates through on the Agility SDK.
 - **RenderDoc 1.44 captures NRI's D3D12 device on the inbox runtime only** (`RenderDocTests`, a child
   under `renderdoccmd capture`). Inbox: NRI reports `Using ID3D12Device14` (RenderDoc answers
   `E_NOINTERFACE` for 15), the vtable is in `renderdoc.dll`, captures are made. Agility: `Using
@@ -765,21 +783,16 @@ Measured by `DebugAidTests`.
   ID3D12CommandList::CopyBufferRegion: The destination region extends past the end of the
   destination resource ..." as an ERROR and returns; `End` then throws `INVALID_ARGUMENT`. With the
   break on, the copy threw `SEHException`.
-- **GPU-based validation (patch 0019 until v192; upstream since PR #313, d296386a).** NRI never calls `ID3D12Debug1::SetEnableGPUBasedValidation`,
-  which must precede device creation and stays on for the process.
-  `NriDeviceOptions.EnableD3D12GpuBasedValidation` maps 1:1.
-  `D3D12DebugLayerTests.GPU_based_validation_reports_a_never_written_descriptor_and_only_when_asked_for`
-  (children `d3d12-gbv-on` / `-off`): a dispatch through a `PARTIALLY_BOUND` range of two UAVs with
-  only slot 0 written reports "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized descriptor
-  accessed ..." only with the option; dispatch + wait 13-40 ms on, 7-10 ms off. Without
+- **GPU-based validation (patch 0019 until v192; upstream since PR #313, d296386a).**
+  `NriDeviceOptions.EnableD3D12GpuBasedValidation` maps 1:1. A dispatch through a `PARTIALLY_BOUND` range
+  of two UAVs with only slot 0 written reports "[938] GPU-BASED VALIDATION: Dispatch, Uninitialized
+  descriptor accessed ..." only with the option; dispatch + wait 13-40 ms on, 7-10 ms off. Without
   `PARTIALLY_BOUND` the CPU-side layer reports the slot either way ([646], [1023]): no test of GBV.
-- **D3D12 validation is one setting per process; changing it under a live device removes that device.**
-  NRI main calls `SetEnableGPUBasedValidation(true)` for a device that asks and nothing for one that
-  does not, so every D3D12 device created later in the process runs instrumented (a downstream
-  renderer: ~10 s instead of ~0.8 s per scene test after the first validated one; pipelines missed a
-  cache made without it). 0054 (2026-12-07 to 2026-12-20) set it either way; filed as #340, where the
-  maintainer measured that switching it off resets a live device and kept it a startup choice
-  (header: later device creation does not disable process-global settings); dropped. Measured
+- **D3D12's global validation switches are one setting per process; changing one under a live device removes
+  that device.** NRI's until 2026-12-21, now only of its global fall back (above) and of applications
+  calling them. A downstream renderer: ~10 s instead of ~0.8 s per scene test after the first validated
+  device. 0054 (2026-12-07 to 2026-12-20) set GPU-based validation either way; filed as #340, where the
+  maintainer measured that switching it off resets a live device; dropped. Measured
   2026-12-20 (a temporary native probe, one process per case, RTX 4070 SUPER, driver 621.47, Agility
   1.621): `D3D12CreateDevice` gives one native device per adapter, so two devices on one adapter share
   everything. GPU-based validation switched off with a validated device alive removes it, and switched
@@ -791,10 +804,7 @@ Measured by `DebugAidTests`.
   shared native device. One `ID3D12DeviceFactory` per device (`DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON`,
   debug layer and GPU-based validation through `GetConfigurationInterface`, also after
   `InitializeFromGlobalState`) gives independent devices, each with its own debug layer and GPU-based
-  validation, beside a global device too, all healthy: the device-scoped route, given to the
-  maintainer as information on #340 when closing it, not filed as code. Caller's rule: one validation setting per process; a
-  separate run with GPU-based validation, or a child process for a GPU-validation check
-  (`D3D12DebugLayerTests`).
+  validation, beside a global device too, all healthy: what NRI does now.
 - **GPU-based validation removes the device once a ray tracing pipeline is bound (NVIDIA, Agility
   1.620).** Reported downstream (2026-12-06): DEVICE_HUNG after "[1000] ... bypasses GBV inside
   raytracing shaders"; fine on 1.619 and on AMD. Microsoft answered a similar report (microsoft/DirectX-Specs
@@ -805,6 +815,9 @@ Measured by `DebugAidTests`.
 
 ## Vulkan loader and validation layers
 
+- **Synchronization validation** (`EnableVkSynchronizationValidation`) reports `[1544472022]
+  vkCmdCopyBuffer2(): WRITE_AFTER_WRITE hazard detected ...`: NRI's message form has the id's number, not
+  the layer's `SYNC-HAZARD-...` name. Per device (`LayerSettingsTests`).
 - **Old loader, new driver.** Ubuntu 24.04's stock loader 1.3.275 with lavapipe reporting 1.4.318:
   v190 took minor version 4 from the physical device, while Mesa returns null for core 1.4 entry
   points on a 1.3 instance: SIGSEGV at address 0 in `CmdSetRootConstants` (`vkCmdPushConstants2`
@@ -977,6 +990,12 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   and on Vulkan after VUID-vkGetRayTracingShaderGroupHandlesKHR-firstGroup-02419, in the NVIDIA
   driver. Now `INVALID_ARGUMENT` with one message on both (`ShaderGroupRangeTests`, a child per
   backend).
+- **Shader binding table helpers and shader records (NRI main, 2026-12).** `GetShaderBindingTableLayout` and
+  `WriteShaderBindingTable` replace hand-written tables; a record's constants (`NRI_SHADER_RECORD`)
+  are read by raygen, miss and hit shaders on both backends, two hit records of one group with different
+  data included (`RayTracingPipelineTests.Each_shader_binding_table_record_gives_its_shader_its_own_constants`).
+  `shaderRecordMaxSize` 512 on NVIDIA's D3D12, 4064 on its Vulkan; record alignment 32, table 64.
+  dxc gives a `uint3` in the record different offsets in SPIR-V and DXIL: use scalars.
 
 ## Upscalers and vendor runtimes
 
@@ -1320,6 +1339,34 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   has presented in a process, later `D3D12CreateDevice` calls return 0x887A0007
   (`DXGI_ERROR_DEVICE_RESET`), with or without `ALLOW_LOW_LATENCY` and `VSYNC`; the VK case is
   skipped naming that (`LowLatencyExtensionTests.cs`).
+- **Loader (patch 0061, `NRILoader.h`).** Measured 2026-12-22/23 on main 520ffb5f, RTX 4070 SUPER, driver
+  621.47, DirectStorage 1.4.0; tests `LoaderTests`, data from DirectStorage's own codec
+  (`LoaderData/`, regenerated by child `loader-data`).
+  - *Texture state.* DirectStorage copies on a copy queue: without enhanced barriers a destination not in
+    `COMMON` is debug error [1425]. Hence one rule for every backend: `{NONE, GENERAL, ALL}` until the
+    batch completes.
+  - *DLLs by the executable.* NRI loads `dstorage.dll` by name, and `dstorage.dll` looks for
+    `dstoragecore.dll` by the executable too: under `dotnet App.dll` and test hosts neither is found, and
+    with only the first loaded by path `DStorageGetFactory` fails. `Interop/DirectStorageLibrary.cs`
+    preloads both from the application's directory before a D3D12 device is created (a loaded module of
+    that name is reused; children `loader-under-dotnet`, `loader-without-directstorage`).
+  - *False positive.* DirectStorage writes different regions of one buffer from its copy queue
+    (uncompressed requests) and its decompression queue in parallel; the D3D12 debug layer tracks no regions
+    and reports [1047] `OBJECT_ACCESSED_WHILE_STILL_IN_USE`. The patch denies that id in the info queue's
+    storage filter, so on a device with a loader the application's own [1047] is silent too.
+  - *Corrupted data on the GPU.* DirectStorage's GPU decompression does not report it, and can hang the
+    device; the driver's Vulkan path does not report it either. The CPU decoder and NRI's shader do.
+    The header says so; the corruption test runs on the CPU path only.
+  - *NVIDIA Vulkan, `VK_EXT_memory_decompression`.* A barrier from `COPY` to the
+    `MEMORY_DECOMPRESSION` stage does not wait for the copies that write its input (wrong output); only
+    `ALL_COMMANDS` with `MEMORY_READ | MEMORY_WRITE` does. Worked around in the patch; the driver's, a
+    report is the owner's call.
+  - *CPU decoder.* NRI's own (`Source/Shared/GDeflate.hpp`). NVIDIA's `libdeflate` fork, the reference
+    CPU decoder, checks no input bounds: 2995 access violations over a run of corrupted streams.
+  - *Reads and threads.* A Windows overlapped read is cancelled when the thread that started it exits,
+    unless its file is bound to a completion port; the patch binds it.
+  - *Platforms.* ShaderMake's DXC comes for Windows and x64 Linux only, so `build-native.ps1` builds the
+    extension for the Windows RIDs and linux-x64; `features.loader` is 0 on linux-arm64 and osx-arm64.
 
 ## Wrappers
 

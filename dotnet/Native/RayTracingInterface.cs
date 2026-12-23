@@ -57,9 +57,17 @@ public unsafe partial struct RayTracingInterface
     [NativeTypeName("Result (*)(Device &, Memory *, uint64_t, const MicromapDesc &, Micromap *&) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Device*, Memory*, ulong, MicromapDesc*, Micromap**, Result> CreatePlacedMicromap;
 
-    /// <summary>(HOST) Shader binding table: writes shader group identifiers to "dst" with "dstStride" "dstStride" must be &gt;= "shaderStage.rayTracing.shaderGroupIdentifierSize"; bytes after each identifier are preserved "dst" size must be &gt;= "shaderGroupNum * dstStride" bytes</summary>
+    /// <summary>(HOST) Writes shader group identifiers to "dst", spaced by "dstStride"; all other bytes are preserved. "dstStride" must be &gt;= "shaderStage.rayTracing.shaderGroupIdentifierSize". "dst" size must be &gt;= "shaderGroupNum * dstStride" bytes</summary>
     [NativeTypeName("Result (*)(const Pipeline &, uint32_t, uint32_t, uint32_t, void *) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Pipeline*, uint, uint, uint, void*, Result> WriteShaderGroupIdentifiers;
+
+    /// <summary>(HOST) Uses only record counts and "recordDataSize"; offsets are relative to an aligned buffer offset</summary>
+    [NativeTypeName("Result (*)(const Device &, const ShaderBindingTableDesc &, ShaderBindingTableLayout &) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Device*, ShaderBindingTableDesc*, ShaderBindingTableLayout*, Result> GetShaderBindingTableLayout;
+
+    /// <summary>(HOST) Writes identifiers and provided data; all other bytes are preserved. Inputs must not overlap "dst"</summary>
+    [NativeTypeName("Result (*)(const Pipeline &, const ShaderBindingTableDesc &, uint64_t, void *) __attribute__((stdcall))")]
+    public delegate* unmanaged[Stdcall]<Pipeline*, ShaderBindingTableDesc*, ulong, void*, Result> WriteShaderBindingTable;
 
     /// <summary>Command buffer { Micromap</summary>
     [NativeTypeName("void (*)(CommandBuffer &, const BuildMicromapDesc *, uint32_t) __attribute__((stdcall))")]

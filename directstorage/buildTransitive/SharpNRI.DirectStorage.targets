@@ -1,0 +1,34 @@
+<Project>
+
+  <!--
+    SharpNRI.DirectStorage: Microsoft's DirectStorage runtime (dstorage.dll, dstoragecore.dll), copied from
+    Microsoft's Microsoft.Direct3D.DirectStorage package (which this package depends on, so the application
+    restores it under Microsoft's licence) beside the application, where Windows and SharpNRI look for it.
+    NRI's Loader extension (NriDevice.Loader) needs it on D3D12 and is missing without it
+    (features.loader = 0, with a warning). This package carries no Microsoft file.
+  -->
+
+  <PropertyGroup>
+    <!-- Windows RIDs and portable builds; a RID-specific build for another OS copies nothing -->
+    <_SharpNRIDirectStorageApplies Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win'))">true</_SharpNRIDirectStorageApplies>
+    <_SharpNRIDirectStorageArch>x64</_SharpNRIDirectStorageArch>
+    <_SharpNRIDirectStorageArch Condition="$(RuntimeIdentifier.EndsWith('-arm64'))">ARM64</_SharpNRIDirectStorageArch>
+    <!-- The Microsoft.Direct3D.DirectStorage version NuGet resolved, as project.assets.json records it -->
+    <_SharpNRIDirectStorageAssets Condition="'$(ProjectAssetsFile)' != '' and Exists('$(ProjectAssetsFile)')">$([System.IO.File]::ReadAllText('$(ProjectAssetsFile)'))</_SharpNRIDirectStorageAssets>
+    <_SharpNRIDirectStorageResolved>$([System.Text.RegularExpressions.Regex]::Match($(_SharpNRIDirectStorageAssets), '"(?i:microsoft\.direct3d\.directstorage)/([^"]+)"').Groups[1].Value)</_SharpNRIDirectStorageResolved>
+    <_SharpNRIDirectStorageDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.direct3d.directstorage/$(_SharpNRIDirectStorageResolved.ToLowerInvariant())/native/bin/$(_SharpNRIDirectStorageArch)/</_SharpNRIDirectStorageDir>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_SharpNRIDirectStorageApplies)' == 'true' and '$(_SharpNRIDirectStorageResolved)' != ''">
+    <None Include="$(_SharpNRIDirectStorageDir)dstorage.dll;$(_SharpNRIDirectStorageDir)dstoragecore.dll" Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="SharpNRIDirectStorageCheck" BeforeTargets="Build" Condition="'$(_SharpNRIDirectStorageApplies)' == 'true'">
+    <Error Code="SHARPNRI020" Condition="'$(_SharpNRIDirectStorageResolved)' == ''"
+           Text="SharpNRI.DirectStorage: Microsoft.Direct3D.DirectStorage is not in $(ProjectAssetsFile). Restore the project." />
+    <Error Code="SHARPNRI021" Condition="'$(_SharpNRIDirectStorageResolved)' != '' and !(Exists('$(_SharpNRIDirectStorageDir)dstorage.dll') and Exists('$(_SharpNRIDirectStorageDir)dstoragecore.dll'))"
+           Text="SharpNRI.DirectStorage: dstorage.dll and dstoragecore.dll are not in $(_SharpNRIDirectStorageDir) of the restored Microsoft.Direct3D.DirectStorage $(_SharpNRIDirectStorageResolved)." />
+  </Target>
+
+</Project>

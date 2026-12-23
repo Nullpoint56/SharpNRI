@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    SharpNRI.DirectStorage - a targets-only package (AGENTS.md: Native packages).
+
+    Depends on Microsoft.Direct3D.DirectStorage at the version NRI's loader is compiled against or later
+    ($(DirectStorageVersion), Directory.Build.props; build-native.ps1 refuses a mismatch with NRI's pin):
+    its COM interfaces are stable, so a later one works. The application restores Microsoft's package and
+    takes its licence itself; this package carries none of Microsoft's files.
+    buildTransitive/SharpNRI.DirectStorage.targets copies the two DLLs beside the application.
+  -->
+
+  <PropertyGroup>
+    <PackageId>SharpNRI.DirectStorage</PackageId>
+    <Version>$(SharpNRIVersion)</Version>
+    <Description>Copies Microsoft's DirectStorage runtime, which SharpNRI's Loader extension needs on D3D12, from Microsoft's Microsoft.Direct3D.DirectStorage package ($(DirectStorageVersion) or later, on which it depends) beside the application. Contains no Microsoft file: the application restores Microsoft's package under its licence. Vulkan needs none of this.</Description>
+    <PackageTags>nri;d3d12;directstorage;gdeflate;directx</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Downloaded by the application's restore; it has no .NET assets (build/native is for C++ projects only) -->
+    <PackageReference Include="Microsoft.Direct3D.DirectStorage" Version="$(DirectStorageVersion)" />
+    <!-- net11.0 folders: the package is for .NET 11 (SharpNRI's framework), which nuget.org shows and restore enforces; _._ marks lib/ as intentionally empty -->
+    <None Include="buildTransitive\SharpNRI.DirectStorage.targets" Pack="true" PackagePath="buildTransitive\net11.0\" />
+    <None Include="_._" Pack="true" PackagePath="lib/net11.0/_._" />
+  </ItemGroup>
+
+</Project>

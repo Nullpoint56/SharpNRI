@@ -9,7 +9,7 @@
     between the two (1.0.0-beta.4's first run: PackagePath "lib\net11.0\" packed as lib/net11.0//_._
     on the Linux runner, which only this check, not a Windows pack, showed).
 
-        pwsh tools/ci/check-packages.ps1 -Folder nupkg -Version <SharpNRIVersion> -DescsVersion <SharpNRIDescsVersion> -AgilitySdk <AgilitySdkVersion> -Commit <sha> [-DescsReused] [-Rids win-x64]
+        pwsh tools/ci/check-packages.ps1 -Folder nupkg -Version <SharpNRIVersion> -DescsVersion <SharpNRIDescsVersion> -AgilitySdk <AgilitySdkVersion> -DirectStorage <DirectStorageVersion> -Commit <sha> [-DescsReused] [-Rids win-x64]
 
     -Rids names the platforms the pack had native libraries for: both on the release runner,
     the host's alone on a local pack.
@@ -19,6 +19,7 @@ param(
     [Parameter(Mandatory)] [string]$Version,
     [Parameter(Mandatory)] [string]$DescsVersion,
     [Parameter(Mandatory)] [string]$AgilitySdk,
+    [Parameter(Mandatory)] [string]$DirectStorage,
     [Parameter(Mandatory)] [string]$Commit,
     [switch]$DescsReused,
     [string[]]$Rids = @("win-x64", "linux-x64")
@@ -39,12 +40,15 @@ $must = @{
     "SharpNRI.Native.Upscalers" = @(& $perRid "runtimes/{0}/native/{1}") + @(& $perRid "runtimes/{0}/upscaler-runtimes.json") + @(& $perRid "licenses/{0}/NRI/LICENSE.txt") +
                                   "buildTransitive/net11.0/SharpNRI.Native.Upscalers.targets", "lib/net11.0/_._", "README.md"
     "SharpNRI.AgilitySDK"       = "buildTransitive/net11.0/SharpNRI.AgilitySDK.targets", "buildTransitive/net11.0/SharpNRI.AgilitySDK.props", "lib/net11.0/_._", "README.md"
+    "SharpNRI.DirectStorage"    = "buildTransitive/net11.0/SharpNRI.DirectStorage.targets", "lib/net11.0/_._", "README.md"
 }
-# Exact dependencies ([v], Directory.Build.targets): the packages are built against each other
+# Exact dependencies ([v], Directory.Build.targets): the packages are built against each other. DirectStorage's
+# is a minimum: its COM interfaces are stable, so a later runtime works.
 $deps = @{
     "SharpNRI"                  = @{ "SharpNRI.Descs" = "[$DescsVersion]" }
     "SharpNRI.Testing"          = @{ "SharpNRI" = "[$Version]" }
     "SharpNRI.AgilitySDK"       = @{ "Microsoft.Direct3D.D3D12" = "[$AgilitySdk]" }
+    "SharpNRI.DirectStorage"    = @{ "Microsoft.Direct3D.DirectStorage" = $DirectStorage }
     "SharpNRI.Native.Upscalers" = @{ "SharpNRI" = "[$Version]" }
 }
 $expectedDescription = "Native library inside for: " + (($platformNames.Keys | Where-Object { $Rids -contains $_ } | ForEach-Object { $platformNames[$_] }) -join ", ") + "."

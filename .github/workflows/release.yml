@@ -1,14 +1,14 @@
 name: release
 
 # How a release is made (owner, 2026-11-06: by hand, from master only):
-#   1. Bump SharpNRIVersion in Directory.Build.props (SharpNRI, SharpNRI.Testing, SharpNRI.Native.Upscalers
-#      and SharpNRI.AgilitySDK take it), and SharpNRIDescsVersion only when the descs changed since the
+#   1. Bump SharpNRIVersion in Directory.Build.props (SharpNRI, SharpNRI.Testing, SharpNRI.Native.Upscalers,
+#      SharpNRI.AgilitySDK and SharpNRI.DirectStorage take it), and SharpNRIDescsVersion only when the descs changed since the
 #      published one (tools/ci/descs-version.ps1 fails otherwise; an unchanged one is reused). Add
 #      docs/releases/v<Version>.md: ## Added, ## Fixed, ## Breaking changes, ## Verified (hardware, commit,
 #      coverage link), compact lists of what happened; tools/ci/release-body.ps1 adds Bound libraries
 #      and Packages. Merge to master; master's ci goes green.
 #   2. Actions > release > Run workflow, on master. Nothing else starts it: no tag push, no merge.
-#   3. This workflow: version (all four csprojs agree on <Version>, v<Version> is not a tag yet,
+#   3. This workflow: version (all csprojs agree on <Version>, v<Version> is not a tag yet,
 #      the notes exist, the run is on master) -> win-x64, linux-x64 (native payloads, same setup and
 #      build-native.ps1 calls as ci.yml) -> pack (one set of .nupkg files, contents listed and
 #      checked) -> consume (tools/consume restores the packages from a folder feed and creates
@@ -58,6 +58,7 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       tag: ${{ steps.check.outputs.tag }}
       agility: ${{ steps.check.outputs.agility }}
+      directstorage: ${{ steps.check.outputs.directstorage }}
       descs_version: ${{ steps.descs.outputs.descs_version }}
       descs_publish: ${{ steps.descs.outputs.descs_publish }}
     steps:
@@ -78,9 +79,11 @@ jobs:
           $version = $Matches[1].Trim()
           if ($props -notmatch '<AgilitySdkVersion>([^<]+)</AgilitySdkVersion>') { throw "AgilitySdkVersion not found in Directory.Build.props" }
           $agility = $Matches[1].Trim()
+          if ($props -notmatch '<DirectStorageVersion>([^<]+)</DirectStorageVersion>') { throw "DirectStorageVersion not found in Directory.Build.props" }
+          $directStorage = $Matches[1].Trim()
           $projects = [ordered]@{
             "dotnet/SharpNRI.csproj" = '$(SharpNRIVersion)'; "testing/SharpNRI.Testing.csproj" = '$(SharpNRIVersion)'
-            "native/SharpNRI.Native.Upscalers.csproj" = '$(SharpNRIVersion)'; "agility/SharpNRI.AgilitySDK.csproj" = '$(SharpNRIVersion)'
+            "native/SharpNRI.Native.Upscalers.csproj" = '$(SharpNRIVersion)'; "agility/SharpNRI.AgilitySDK.csproj" = '$(SharpNRIVersion)'; "directstorage/SharpNRI.DirectStorage.csproj" = '$(SharpNRIVersion)'
             "descs/SharpNRI.Descs.csproj" = '$(SharpNRIDescsVersion)'
           }
           foreach ($p in $projects.Keys) {
@@ -99,6 +102,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "agility=$agility" >> $env:GITHUB_OUTPUT
+          "directstorage=$directStorage" >> $env:GITHUB_OUTPUT
           Write-Host "release $tag, packages $version, Agility SDK $agility$(if ($env:DRY_RUN -eq 'true') { ' (dry run)' })"
 
       # New SharpNRI.Descs version: published by this release. Published one: unchanged since, and reused.
@@ -402,7 +406,7 @@ jobs:
         run: >-
           ./tools/ci/check-packages.ps1 -Folder nupkg
           -Version "${{ needs.version.outputs.version }}" -DescsVersion "${{ needs.version.outputs.descs_version }}"
-          -AgilitySdk "${{ needs.version.outputs.agility }}" -Commit "${{ github.sha }}"
+          -AgilitySdk "${{ needs.version.outputs.agility }}" -DirectStorage "${{ needs.version.outputs.directstorage }}" -Commit "${{ github.sha }}"
           -DescsReused:$${{ needs.version.outputs.descs_publish != 'true' }}
 
       # What changed in the packages' public API since the previous release on NuGet.org (tools/apidiff):
@@ -557,7 +561,7 @@ jobs:
       # Bound libraries (from the manifest), docs/releases/<tag>.md, API changes (the pack job's), Downloads
       - name: Release body
         shell: pwsh
-        run: ./tools/ci/release-body.ps1 -Tag $env:RELEASE_TAG -Manifest upscalers/win-x64/upscaler-runtimes.json -DescsVersion "${{ needs.version.outputs.descs_version }}" -AgilitySdk "${{ needs.version.outputs.agility }}" -ApiChanges release-meta/api-changes.md -Out body.md
+        run: ./tools/ci/release-body.ps1 -Tag $env:RELEASE_TAG -Manifest upscalers/win-x64/upscaler-runtimes.json -DescsVersion "${{ needs.version.outputs.descs_version }}" -AgilitySdk "${{ needs.version.outputs.agility }}" -DirectStorage "${{ needs.version.outputs.directstorage }}" -ApiChanges release-meta/api-changes.md -Out body.md
 
       - uses: actions/download-artifact@v4
         with:

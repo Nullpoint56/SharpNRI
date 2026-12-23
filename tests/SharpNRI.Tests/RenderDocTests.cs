@@ -78,10 +78,9 @@ public sealed unsafe partial class RenderDocTests(ITestOutputHelper output)
         Assert.Contains(inbox, l => l.StartsWith("RESULT NRI's device ", StringComparison.Ordinal) && l.Contains("(vtable in renderdoc.dll)", StringComparison.Ordinal));
         Assert.Contains(inbox, l => l.StartsWith("RESULT capture EndFrameCapture=1", StringComparison.Ordinal));
 
-        // Agility SDK applied through ID3D12DeviceFactory::ApplyToGlobalState (patch 0001): measured
-        // with RenderDoc 1.44, the device D3D12CreateDevice returns is D3D12Core.dll's own, for the
-        // base ID3D12Device as for ID3D12Device15, so RenderDoc never sees it and EndFrameCapture
-        // returns 0. Asserted so that a RenderDoc that captures this route fails here and the record
+        // Agility SDK: NRI creates the device through ID3D12DeviceFactory::CreateDevice, which RenderDoc
+        // does not hook (measured with RenderDoc 1.44): the device is D3D12Core.dll's own, for the base
+        // ID3D12Device as for ID3D12Device15, so RenderDoc never sees it and EndFrameCapture returns 0. Asserted so that a RenderDoc that captures this route fails here and the record
         // (AGENTS.md: D3D12 and the Agility SDK) is revisited; capture with D3D12AgilitySdkPath = "".
         var agility = runs.Single(r => r.Name == ChildAgility).Lines;
         Assert.Contains(agility, l => l.StartsWith("RESULT NRI's device ", StringComparison.Ordinal) && l.Contains("(vtable in D3D12Core.dll)", StringComparison.Ordinal));
@@ -264,14 +263,7 @@ public sealed unsafe partial class RenderDocTests(ITestOutputHelper output)
     }
 
     /// <summary>The module that holds the first vtable entry (QueryInterface) of a COM object.</summary>
-    private static string VtableModule(nint pointer)
-    {
-        var queryInterface = (nint)(*(void***)pointer)[0];
-        foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
-            if (queryInterface >= m.BaseAddress && queryInterface < m.BaseAddress + m.ModuleMemorySize)
-                return m.ModuleName;
-        return "no module";
-    }
+    private static string VtableModule(nint pointer) => D3D12Runtime.ModuleOf(pointer)?.ModuleName ?? "no module";
 
     private static nint QueryUnknown(nint pointer, Guid unknownIid)
     {

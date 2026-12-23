@@ -5,9 +5,8 @@
 // runtime lacks, so every committed, bound and placed resource failed with E_NOINTERFACE
 // (patches/0040; AGENTS.md: D3D12 and the Agility SDK).
 //
-// The inbox runtime is reachable only before a process applies an Agility device factory
-// (ApplyToGlobalState is process-wide), so the case runs in a child process whose first D3D12
-// device is the inbox one.
+// A device without an Agility path takes the runtime the process has selected, and the suite's adapter
+// enumeration selects the Agility SDK, so the case runs in a child process that selects none.
 
 using System.Diagnostics;
 using System.Reflection;
@@ -99,9 +98,9 @@ public sealed class InboxRuntimeTests(ITestOutputHelper output)
         });
         lock (messages)
         {
-            if (messages.Any(m => m.Text.Contains("Using Agility SDK", StringComparison.Ordinal)))
+            if (!D3D12Runtime.DirectoryOf(device).StartsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase))
             {
-                Console.WriteLine("FAIL the device runs on the Agility SDK, not the inbox runtime");
+                Console.WriteLine($"FAIL the device runs on {D3D12Runtime.DirectoryOf(device)}, not the inbox runtime");
                 return 1;
             }
             var version = messages.FirstOrDefault(m => m.Text.Contains("Using ID3D12Device", StringComparison.Ordinal)).Text;

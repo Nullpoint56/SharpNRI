@@ -23,6 +23,10 @@ public unsafe partial struct RayTracingPipelineDesc
     [NativeTypeName("uint32_t")]
     public uint rayHitAttributeMaxSize;
 
+    /// <summary>use "NRI_SHADER_RECORD" in HLSL or "NriGetShaderRecordData&lt;T&gt;" in native Metal</summary>
+    [NativeTypeName("nri::ShaderRecordDesc")]
+    public ShaderRecordDesc shaderRecord;
+
     [NativeTypeName("nri::RayTracingPipelineBits")]
     public RayTracingPipelineBits flags;
 
