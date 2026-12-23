@@ -1410,11 +1410,24 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     loader, from memory into sparse tiles, 10.0 against 15.7 (64 KB) and 11.7 against 19.7 (256 KB). The driver
     comes first all the same (owner, 2026-12-23: NVIDIA's own wherever there is one, one card tells nothing
     of the others; next.17 alone had the shader first); the shader is for devices without the
-    extension. The driver being slow is not a matter of use: a program
-    without NRI (2026-12-23, decompression alone) gave the same speed, within 5 %, for the NV and the EXT
-    command, the graphics and the compute queue, 1 to 4096 regions per call and inputs aligned to 16 bytes
-    to 64 KB. The same driver's D3D12 metacommand, through DirectStorage from memory and with its copies, does
-    46 and 26.7 GB/s on that data. A report is the owner's call.
+    extension.
+  - *That is the direct command only* (found 2026-12-23, after next.18). `vkCmdDecompressMemoryIndirectCountEXT`
+    on the same regions is 5 to 6 times faster; the direct one is slow on either queue, with the NV command, with
+    1 to 4096 regions per call and any input alignment. Decompression alone, without NRI, 4096 tiles of 64 KB, output
+    checked every time, GB/s (medians of 10, wall clock within 10 %):
+
+    | Data | Driver, direct | Driver, indirect | Reference shader (waves) | NRI's shader (1792 groups) |
+    |---|---|---|---|---|
+    | synthetic, 3.6:1 | 17.5 | 98.7 | 38.0 (36.6) | 50.8 (55.6) |
+    | executable code, 2.2:1 | 7.4 | 43.1 | 22.5 (32.6) | 17.8 (20.2) |
+    | BC1 texture, 3.1:1 | 9.0 | 50.5 | 25.6 (33.5) | 16.7 (20.4) |
+
+    The regions can be in host memory at the same speed. Up to 16 tiles both commands do about 0.9. The
+    reference shader is the one of microsoft/DirectStorage with its all-lanes test and a barrier fixed.
+  - *Reading files, alternatives measured* (2026-12-23, CPU only, BypassIO on): starting a 64 KB read takes 2.2
+    to 3.9 µs with `ReadFile`, about the same with IoRing, 1.6 to 3.0 µs with IoRing and registered buffers and
+    files (Windows 11 only). Reading straight into mapped Vulkan memory takes 8.9 µs instead of 4.4, more than
+    the copy it saves (2.2 µs at 30 GB/s). So `ReadFile`, merged reads and the copy stay.
   - *Reads and threads.* A Windows overlapped read is cancelled when the thread that started it exits,
     unless its file is bound to a completion port; the patch binds it. Starting one costs the calling
     thread 5 to 7 µs, half of that with BypassIO (Windows 11, NTFS on NVMe), which NRI asks for; a refusal

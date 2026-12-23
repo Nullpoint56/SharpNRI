@@ -1309,11 +1309,12 @@ say, in NRI's terms:
   build output and loaded by name) and `NVIDIA/libdeflate` (four C files, linked statically: decompression
   on the CPU). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
 - NVIDIA's own wherever there is one (owner, 2026-12-23): the driver's decompression first on Vulkan,
-  `libdeflate` on the CPU, the driver through DirectStorage on D3D12. A shader (Microsoft's reference GDEFLATE one,
-  adapted) only where there is none: D3D11, WGPU, Vulkan devices without the extension.
+  `libdeflate` on the CPU, the driver through DirectStorage on D3D12. A shader only where there is none: D3D11,
+  WGPU, Vulkan devices without the extension. It is NRI's own (one HLSL source for DXC, FXC and wgpu-native), not an
+  adaptation of the reference shader in microsoft/DirectStorage (NVIDIA's and Microsoft's copyright, Apache-2.0).
 - **To flag in the pull request text**, all measured on one RTX 4070 SUPER, driver 621.47:
-  - `VK_EXT_memory_decompression` is slower than the shader (17 against 46 GB/s at 3.6:1, 7.3 against 12.5 on
-    executable code) and than the same driver's D3D12 metacommand, however it is called;
+  - `vkCmdDecompressMemoryEXT` is 5 to 6 times slower than `vkCmdDecompressMemoryIndirectCountEXT` on the same
+    regions (table in the oddities), so the indirect command has to be used;
   - the driver does not make the `MEMORY_DECOMPRESSION` stage wait for the copies that write its input: the
     barrier has to name `ALL_COMMANDS`;
   - the driver's path reports nothing about damaged data;
