@@ -1395,6 +1395,21 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     unless its file is bound to a completion port; the patch binds it.
   - *Platforms.* ShaderMake's DXC comes for Windows and x64 Linux only, so `build-native.ps1` builds the
     extension for the Windows RIDs and linux-x64; `features.loader` is 0 on linux-arm64 and osx-arm64.
+  - *Throughput from files* (patch 0061 at 9f3dcd80, RTX 4070 SUPER, Ryzen 7 9700X, KC3000 512 GB on PCIe
+    4.0 x4, idle machine, GDEFLATE at 3.6:1, 256 MB of staging (D3D11 127), 60 fps, `UpdateLoader` before
+    and after submitting; median of 3, GB/s read from the drive / decompressed):
+
+    | Request | In flight | D3D12 | VK | D3D11 |
+    |---|---|---|---|---|
+    | 64 KB | 2048 | 2.2 / 8.0 | 1.0 / 3.7 | 0.7 / 2.5 |
+    | 64 KB | 4032 (test build) | 3.3 / 12.1 | 1.0 / 3.6 | 1.2 / 4.3 |
+    | 256 KB | 2048 | 6.9 / 24.5 | 2.7 / 9.5 | 2.9 / 10.1 |
+
+    D3D12 at 64 KB is at the cap (2048 per frame), at 256 KB at the drive's speed. Off D3D12 `ReadFile`
+    costs the calling thread about 7 µs per request (VK at 64 KB: 1.1 s of a 3 s run), 8 to 13 ms per
+    frame when saturated. From host memory VK does 8.0 at 64 KB. Staging, from host memory at 256 KB:
+    32 / 128 / 256 MB give 26 / 32 / 29 on D3D12, 7.0 / 12.8 / 13.0 on VK. 4032 is the most that fits
+    DirectStorage's queue; the loader's own tests pass with it on D3D12, VK, D3D11 and WebGPU.
 
 ## Wrappers
 

@@ -744,6 +744,10 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
 - **Full is not an error**: past `QueuedRequestMaxNum` requests in flight (2048 at most), `TrySubmitLoaderBatch`
   answers false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
   A batch signals 64 fences at most.
+- **Throughput from files.** Prefer requests of 256 KB or more. With 64 KB ones the number in flight is the
+  limit, and off D3D12 every read is started in the calling thread: give the loader a thread and a queue
+  of its own, or at least call `UpdateLoader` again after submitting. For sustained streaming set
+  `StagingBufferSize` to 128 MB. Measured figures: `docs/agents/oddities.md`, Extensions.
 - **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default, 1 GB
   at most; `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only
   while no loader exists; NRI warns otherwise.
