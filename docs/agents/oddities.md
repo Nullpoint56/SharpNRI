@@ -1407,7 +1407,11 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     the DLL; now with the first loader or file (`D3D12_starts_the_threads_of_DirectStorage_with_the_first_loader`).
   - *Driver against shader on Vulkan.* `VK_EXT_memory_decompression` is slower than NRI's shader on NVIDIA
     (RTX 4070 SUPER, 621.47): 17 against 46 GB/s on data at 3.6:1, 7.3 against 12.5 on executable code. So
-    the shader comes first; the driver stays for devices that can't run it.
+    the shader comes first; the driver stays for devices that can't run it. Not a matter of use: a program
+    without NRI (2026-12-23, decompression alone) gave the same speed, within 5 %, for the NV and the EXT
+    command, the graphics and the compute queue, 1 to 4096 regions per call and inputs aligned to 16 bytes
+    to 64 KB. The same driver's D3D12 metacommand, through DirectStorage from memory and with its copies, does
+    46 and 26.7 GB/s on that data. A report is the owner's call.
   - *Reads and threads.* A Windows overlapped read is cancelled when the thread that started it exits,
     unless its file is bound to a completion port; the patch binds it. Starting one costs the calling
     thread 5 to 7 µs, half of that with BypassIO (Windows 11, NTFS on NVMe), which NRI asks for; a refusal
