@@ -9,6 +9,7 @@ public unsafe partial struct LoaderBatchDesc
     [NativeTypeName("const LoaderRequestDesc *")]
     public LoaderRequestDesc* requests;
 
+    /// <summary>must be in range [1; queuedRequestMaxNum]</summary>
     [NativeTypeName("uint32_t")]
     public uint requestNum;
 

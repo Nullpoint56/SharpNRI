@@ -21,7 +21,7 @@ public unsafe partial struct LoaderDesc
     [NativeTypeName("uint32_t")]
     public uint queuedRequestMaxNum;
 
-    /// <summary>desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders ("WARNING" is reported otherwise)</summary>
+    /// <summary>desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders and no open files ("WARNING" is reported otherwise)</summary>
     [NativeTypeName("uint32_t")]
     public uint stagingBufferSize;
 }

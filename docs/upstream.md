@@ -1314,13 +1314,17 @@ say, in NRI's terms:
   adaptation of the reference shader in microsoft/DirectStorage (NVIDIA's and Microsoft's copyright, Apache-2.0).
 - **To flag in the pull request text**, all measured on one RTX 4070 SUPER, driver 621.47:
   - `vkCmdDecompressMemoryEXT` is 5 to 6 times slower than `vkCmdDecompressMemoryIndirectCountEXT` on the same
-    regions (table in the oddities), so the indirect command has to be used;
+    regions (table in the oddities), so the loader uses the indirect one;
   - the driver does not make the `MEMORY_DECOMPRESSION` stage wait for the copies that write its input: the
     barrier has to name `ALL_COMMANDS`;
   - the driver's path reports nothing about damaged data;
   - `NVIDIA/libdeflate` lost the original's end of input check: damaged data makes it read up to 64 KB
     beyond the input, though its header promises `LIBDEFLATE_BAD_DATA` (ClickHouse issue 128625).
 - Open for the maintainer: the name, whether the shader path belongs in NRI, Zstd.
+- Reviewed as a whole at 70012af7 (2026-12-23, NRI-standard reviewer): no blocker; its findings are taken in 24df2eed,
+  except those that measurements refuted (an open file does not lock the staging size in DirectStorage 1.4.0, the
+  header still names it as the SDK does; no result behind its fence in 9000 batches on D3D12; compressed 1D and 3D
+  textures on D3D11 are covered by the fork's tests).
 - Compressed data must be valid, checking it is the application's part; the header says so.
 - D3D11 has no buffer to texture copies: decompressed rows are gathered into 64 KiB tiles by a second
   shader, copied with `CopyTiles` into a tiled texture of the same format and from there into the

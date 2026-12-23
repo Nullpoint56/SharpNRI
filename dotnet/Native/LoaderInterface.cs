@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Requires "features.loader". It's "false" only if something mandatory is missing (D3D12: DirectStorage can't be loaded), decompression is always supported because of the CPU path Threadsafe: no, calls using the same "Loader" must be synchronized externally, but different loaders can be used in different threads - "OpenLoaderFile", "CloseLoaderFile" and "GetLoaderFileSize" are threadsafe - "UpdateLoader" must be synchronized with other usages of "LoaderDesc::queue" (as with "QueueSubmit")</summary>
+/// <summary>Requires "features.loader". It's "false" only if something mandatory is missing (D3D12: DirectStorage can't be loaded, METAL: not implemented), decompression is always supported because of the CPU path Threadsafe: no, calls using the same "Loader" must be synchronized externally, but different loaders can be used in different threads - "OpenLoaderFile", "CloseLoaderFile" and "GetLoaderFileSize" are threadsafe - "UpdateLoader" must be synchronized with other usages of "LoaderDesc::queue" (as with "QueueSubmit")</summary>
 public unsafe partial struct LoaderInterface
 {
     [NativeTypeName("Result (*)(Device &, const LoaderDesc &, Loader *&) __attribute__((stdcall))")]
@@ -32,11 +32,11 @@ public unsafe partial struct LoaderInterface
     [NativeTypeName("Result (*)(Loader &, const LoaderBatchDesc &, LoaderBatch &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Loader*, LoaderBatchDesc*, ulong*, Result> SubmitLoaderBatch;
 
-    /// <summary>Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread. If it fails, the loader can't be used anymore</summary>
+    /// <summary>Advances pending batches without waiting. CPU decompression can take a while, consider using a separate thread If it fails, the loader can't be used anymore and "signalFences" of pending batches don't get signaled: wait for idle, call "DestroyLoader" and only then "CloseLoaderFile"</summary>
     [NativeTypeName("Result (*)(Loader &) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Loader*, Result> UpdateLoader;
 
-    /// <summary>"NOT_READY" - pending, "SUCCESS" - completed, "EXT_ERROR" - completed, but some requests have failed and their destinations are undefined (details are reported) Can be used for the last "queuedRequestMaxNum" batches</summary>
+    /// <summary>"NOT_READY" - pending, "SUCCESS" - completed, "EXT_ERROR" - completed, but some requests have failed and their destinations are undefined (details are reported), otherwise the loader has failed (see "UpdateLoader") Can be used for the last "queuedRequestMaxNum" batches</summary>
     [NativeTypeName("Result (*)(Loader &, LoaderBatch) __attribute__((stdcall))")]
     public delegate* unmanaged[Stdcall]<Loader*, ulong, Result> GetLoaderBatchResult;
 

@@ -733,16 +733,17 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   with other uses of `Queue`.
 - **Threads.** NRI creates none, on any backend. On D3D12 DirectStorage has its own: "DirectStorage
   Submit 0" and "DirectStorage Worker" (at the highest priority), and with `LoaderDecompression.CPU` its
-  "CPU Decompression Thread"s (3 on an 8-core CPU). They start with the first loader or opened file, not
-  with the device, and stay until the last such device is destroyed.
+  "CPU Decompression Thread"s (up to 5 on an 8-core CPU). They start with the first loader or opened file, not
+  with the device, and stay until the last such device is destroyed. An application that manages its
+  cores sets their number with DirectStorage's own `DStorageSetConfiguration` (exported by `dstorage.dll`),
+  called before the first loader or file: `NumSubmitThreads` and `NumBuiltInCpuDecompressionThreads`.
 - **Textures must be in `{AccessBits.NONE, Layout.GENERAL, StageBits.ALL}`** until the batch completes;
   the loader records no barriers. A buffer must be idle. Overwriting data the GPU still reads:
   give the batch a `waitFence`.
 - **What decompresses.** `AUTO` and `GPU` take the driver (`VK_EXT_memory_decompression` on Vulkan,
   DirectStorage's choice on D3D12), then a shader, then the CPU; `CPU` never uses the GPU.
   When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
-  Host memory destinations are always decompressed on the CPU. NVIDIA's Vulkan driver decompresses about
-  three times slower than its D3D12 one (10 to 12 GB/s through the loader on an RTX 4070 SUPER).
+  Host memory destinations are always decompressed on the CPU.
 - **Compressed data must be valid.** Checking it is the application's part, with a checksum of its own
   when it packs the data: GDEFLATE has none. Some damage is noticed and fails its own request
   (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an error message), as a truncated file does; other

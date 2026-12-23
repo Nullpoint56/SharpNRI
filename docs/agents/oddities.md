@@ -1402,19 +1402,18 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     tracker. A report is the owner's call. NRI's own decoder of next.16 was as fast and bounds checked,
     and was dropped: neither tells whether the data is right (owner, 2026-12-23).
   - *Threads.* NRI has none. DirectStorage's factory starts two ("DirectStorage Submit 0", "DirectStorage
-    Worker" at priority `HIGHEST`) and three "DirectStorage CPU Decompression Thread"s with custom
-    decompression (8 cores). Until next.16 the factory was created with every D3D12 device that found
+    Worker" at priority `HIGHEST`) and three to five "DirectStorage CPU Decompression Thread"s with custom
+    decompression (8 cores). `DStorageSetConfiguration` before the first loader or file changes them (measured
+    2026-12-23: 2 submit threads with 2; 1 decompression thread with 1, none with -1, and a CPU loader still
+    works). Until next.16 the factory was created with every D3D12 device that found
     the DLL; now with the first loader or file (`D3D12_starts_the_threads_of_DirectStorage_with_the_first_loader`).
-  - *Driver against shader on Vulkan.* `VK_EXT_memory_decompression` is slower than NRI's shader on NVIDIA
-    (RTX 4070 SUPER, 621.47): 17 against 46 GB/s on data at 3.6:1, 7.3 against 12.5 on executable code; whole
-    loader, from memory into sparse tiles, 10.0 against 15.7 (64 KB) and 11.7 against 19.7 (256 KB). The driver
-    comes first all the same (owner, 2026-12-23: NVIDIA's own wherever there is one, one card tells nothing
-    of the others; next.17 alone had the shader first); the shader is for devices without the
-    extension.
-  - *That is the direct command only* (found 2026-12-23, after next.18). `vkCmdDecompressMemoryIndirectCountEXT`
-    on the same regions is 5 to 6 times faster; the direct one is slow on either queue, with the NV command, with
-    1 to 4096 regions per call and any input alignment. Decompression alone, without NRI, 4096 tiles of 64 KB, output
-    checked every time, GB/s (medians of 10, wall clock within 10 %):
+  - *Driver and shader on Vulkan.* The driver (`VK_EXT_memory_decompression`) comes first (owner, 2026-12-23:
+    NVIDIA's own wherever there is one, one card tells nothing of the others; next.17 alone had the
+    shader first), NRI's shader is for devices without the extension. The patch uses
+    `vkCmdDecompressMemoryIndirectCountEXT` (NRI fork 24df2eed; until next.18 the direct command): on the same
+    regions it is 5 to 6 times faster on NVIDIA (RTX 4070 SUPER, 621.47). The direct one is slow on either queue, with
+    the NV command, with 1 to 4096 regions per call and any input alignment. Decompression alone, without NRI, 4096
+    tiles of 64 KB, output checked every time, GB/s (medians of 10, wall clock within 10 %):
 
     | Data | Driver, direct | Driver, indirect | Reference shader (waves) | NRI's shader (1792 groups) |
     |---|---|---|---|---|
@@ -1424,6 +1423,15 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
 
     The regions can be in host memory at the same speed. Up to 16 tiles both commands do about 0.9. The
     reference shader is the one of microsoft/DirectStorage with its all-lanes test and a barrier fixed.
+    NRI's own stays for the fallback (owner, 2026-12-23): one source for Vulkan, D3D11 and WebGPU.
+  - *Whole loader on Vulkan* (24df2eed, quiet machine, 3.6:1 data into sparse BC7 tiles, 256 MB of staging, two
+    runs, GB/s decompressed):
+
+    | | Direct (next.18) | Indirect | Shader (next.17) |
+    |---|---|---|---|
+    | from memory, 64 KB / 256 KB | 9.7 / 11.3 | 19.2 / 24.9 | 15.4 / 19.4 |
+    | from a file, `UpdateLoader` all the time | 11.0 / 11.2 | 19.4 / 20.9 | |
+    | from a file, 60 fps | 8.4 / 9.3 | 8.4 / 16.9 | |
   - *Reading files, alternatives measured* (2026-12-23, CPU only, BypassIO on): starting a 64 KB read takes 2.2
     to 3.9 µs with `ReadFile`, about the same with IoRing, 1.6 to 3.0 µs with IoRing and registered buffers and
     files (Windows 11 only). Reading straight into mapped Vulkan memory takes 8.9 µs instead of 4.4, more than
@@ -1435,7 +1443,7 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   - *Platforms.* ShaderMake's DXC comes for Windows and x64 Linux only, so `build-native.ps1` builds the
     extension for the Windows RIDs and linux-x64; `features.loader` is 0 on linux-arm64 and osx-arm64.
   - *Throughput from files, now* (NRI fork 71339902's reads and limit, VK with the shader, which is no
-    longer first: with the driver 10 at most; same machine and data as
+    longer first: the table above has the driver; same machine and data as
     below, one run each, 64 KB requests into sparse BC7 tiles, 4032 in flight, GB/s decompressed, next.16
     with 2048 in brackets). `UpdateLoader` all the time, idle machine: D3D12 10.5 (10.0), VK 15.8 (5.1),
     D3D11 6.7 (3.8). At 60 fps, beside other work: 9.8 (7.0), 8.4 (4.0), 4.6 (2.8); VK's calling thread
