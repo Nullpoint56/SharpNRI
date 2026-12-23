@@ -555,7 +555,7 @@ if (& $on NRI_ENABLE_AGILITY_SDK_SUPPORT) { StageLicense "DirectX-AgilitySDK" (J
 $directStorage = $targetWindows -and (& $on NRI_ENABLE_LOADER_EXTENSION)
 if ($directStorage) { StageLicense "DirectStorage" (Join-Path $deps "directstorage-src" "LICENSE-CODE.txt") }
 # The loader's CPU decoder, linked into NRI
-if (& $on NRI_ENABLE_LOADER_EXTENSION) { StageLicense "libdeflate" (Join-Path $deps "gdeflate-src" "COPYING") }
+if (& $on NRI_ENABLE_LOADER_EXTENSION) { StageLicense "libdeflate" (Join-Path $deps "gdeflate-src" "COPYING") "COPYING.txt" } # NuGet packs a file without an extension as a folder
 if (& $on NRI_ENABLE_NVAPI)   { StageLicense "NVAPI" (Join-Path $deps "nvapi-src" "License.txt") }
 if (& $on NRI_ENABLE_AMDAGS)  { StageLicense "AMD-AGS" (Join-Path $deps "amdags-src" "ags_lib" "LICENSE.txt") }
 if (& $on NRI_ENABLE_NGX_SDK) {

@@ -228,7 +228,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### libdeflate (NVIDIA GDEFLATE fork)
 
-`licenses/libdeflate/COPYING`
+`licenses/libdeflate/COPYING.txt`
 
 The Apache-2.0 text it refers to is under Vulkan-Headers: Apache-2.0.
 

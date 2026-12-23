@@ -60,7 +60,7 @@ public sealed class NativePayloadTests
     // Compiles the loader's decompression shader (Base) and NIS (Upscalers)
     private const string ShaderMake = "licenses/ShaderMake/LICENSE.txt";
     // The loader's decompression on the CPU
-    private const string Libdeflate = "licenses/libdeflate/COPYING";
+    private const string Libdeflate = "licenses/libdeflate/COPYING.txt";
     private const string Nis = "licenses/NVIDIA-Image-Scaling/LICENSE.txt";
 
     private static readonly Dictionary<string, string[]> Base = new()
