@@ -621,6 +621,12 @@ pixels of a 64x64 target exactly).
 
 Measured by `MultisampleTests`, `TextureCopyTests` and `QueryTests`.
 
+- **Block-compressed regions at a mip's edge (patch 0062).** Vulkan takes only the mip's real size (2x1; 4x4 is
+  a validation error), D3D and WebGPU only whole blocks. NRI rounded up for `WHOLE_SIZE` only, so an exact size
+  failed: D3D12's readback and texture copy ("[873] ... pSrcBox are not aligned properly", `Close` returns
+  `E_INVALIDARG`), D3D11 (the upload does not arrive, without a message unless the debug layer is on; no readback), WebGPU (panic, the process ends).
+  D3D12's upload took it. Reported downstream 2026-12-23
+  (`A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block`).
 - **Host-memory texture copies check the span (binding)**: unchecked, an 8x8 RGBA8
   `ReadbackTextureToHostMemory` into 16 bytes wrote 240 past them. `NriQueue.CheckHostCopySpan`
   requires (depth - 1) x slice pitch + (rows - 1) x row pitch + one row of blocks.
@@ -1432,6 +1438,23 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     | from memory, 64 KB / 256 KB | 9.7 / 11.3 | 19.2 / 24.9 | 15.4 / 19.4 |
     | from a file, `UpdateLoader` all the time | 11.0 / 11.2 | 19.4 / 20.9 | |
     | from a file, 60 fps | 8.4 / 9.3 | 8.4 / 16.9 | |
+  - *One request per batch* (2026-12-23, 24df2eed, 64 KB requests from a file into a buffer, 4032 in flight, 60 fps,
+    two runs, the calling thread's ms per frame). D3D12: 1.6 with 1 request per batch, 0.6 with 64 (3300 requests per
+    frame, about 0.3 µs a batch; without a frame rate the throughput falls from 13 to 2-4 GB/s, one submission each).
+    Vulkan, requests next to each other in the file: 11.4 against 2.8, because reads start at the submit and only
+    a batch's own neighbours share one. Scattered requests: 13.1-15.0 with 1, 14.2-14.7 with 32, no
+    difference: 8 to 10 µs each is the read. Starting reads only in `UpdateLoader` merges across batches (3.0-3.8), but
+    costs large batches a quarter of their throughput and a frame of latency: not taken.
+  - *A result per request: not taken* (asked downstream, 2026-12-23). A batch of its own per request is that,
+    at the cost above, and a failed batch's requests submitted again one by one name the culprit
+    (`Data_that_is_no_stream_fails_its_own_request_only`). Failures are read errors and truncated files.
+  - *A compressor: not taken* (asked downstream, 2026-12-23). It is the asset pipeline's, not NRI's, and the C# way
+    exists: `Vanara.PInvoke.DStorage` 5.0.8's `IDStorageCompressionCodec` made a file both backends loaded.
+    `Vortice.DirectStorage` 3.8.3 declares the codec's size result as an input.
+  - *Zstd: not yet* (asked downstream, 2026-12-23). In DirectStorage out of preview since 1.4.0 (2026-12-01), but on
+    the RTX 4070 SUPER (621.47) `GetCompressionSupport` answers GDEFLATE 0x19 (driver), Zstd 0x1A (Microsoft's
+    shader). Vulkan (header 372) has no Zstd method. Look again when either changes; `LoaderCompression` grows
+    without breaking anything.
   - *Reading files, alternatives measured* (2026-12-23, CPU only, BypassIO on): starting a 64 KB read takes 2.2
     to 3.9 µs with `ReadFile`, about the same with IoRing, 1.6 to 3.0 µs with IoRing and registered buffers and
     files (Windows 11 only). Reading straight into mapped Vulkan memory takes 8.9 µs instead of 4.4, more than

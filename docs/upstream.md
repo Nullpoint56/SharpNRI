@@ -184,6 +184,7 @@ dedicated allocations, so they need a capability check first.
 | 0059 `TilingInterface`: tiled resources (D3D12 reserved, Vulkan sparse) | proposal (the maintainer's own request) | patched on `next` 2026-12-13 (requested downstream for streaming); answers #26, open since 2024-01, in the shape the maintainer reviewed there (draft PR #28 by another contributor, D3D12 only, closed unmerged 2026-02); filed 2026-12-14 as [PR #343](https://github.com/NVIDIA-RTX/NRI/pull/343) from the fork (`tiling-interface`, 59807d36 on main b42df217); section below; merged 2026-12-15 as 4c4e3590, then renamed by the maintainer to sparse resources (`NRISparse.h`, `SparseInterface`, `QueueBindSparseMemory`, `SPARSE` bits, `tiers.sparseResources`; `offset` to `memoryOffset` in the bind-memory descs) and reworded (406549c3, e48a3bdd); dropped from `next` 2026-12-15 (main 4c4e3590) |
 | 0060 Vulkan: every sparse binding gets its own bind info; NVIDIA charges 50-100 µs per bind info, so many small bindings of one resource are slow on Vulkan only (D3D12 and D3D11 group them) | performance | patched on `next` 2026-12-20 (found chasing a downstream request to cap calls at 512 tiles, which did not reproduce: oddities, Memory and resources); our code from #343; filed 2026-12-20 as [PR #344](https://github.com/NVIDIA-RTX/NRI/pull/344) from the fork (`vk-sparse-bind-infos`, d104b326 on main d96edbe4), Codex: no findings; merged 2026-12-21 as filed (53775673); dropped on `next` at 520ffb5f; section below |
 | 0061 `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into resources (DirectStorage-like loading on every backend) | proposal (answers the maintainer's [#86](https://github.com/NVIDIA-RTX/NRI/issues/86)) | an outline posted on #86 2026-12-22, no answer yet; built 2026-12-23 on the fork's local branch `loader-interface` (main 520ffb5f; not pushed, no pull request); patched on `next` 2026-12-23; section below |
+| 0062 D3D12, D3D11, WGPU: copies of block-compressed regions ending at a mip edge inside a block fail with the only size Vulkan accepts (2x1); `WHOLE_SIZE` works | bug | patched on `next` 2026-12-23 (reported downstream); fork branch `mip-edge-block-copies` (ce54c61f on main 520ffb5f, not pushed); not filed; section below |
 | WGPU: conversion helpers without internal linkage collide with Vulkan's in ELF and Mach-O builds with both backends (`SharedWGPU.h`: `GetLoadOp`, `GetBlendFactor`, `GetCullMode`, `GetShaderStageFlags`; the return type is not in the mangled name, so the linker takes WebGPU's for Vulkan where the call is not inlined) | bug | found 2026-12-23 while testing 0061 on Linux; reproduced on unmodified main 520ffb5f (Ubuntu, clang, lavapipe): in a Debug build with both backends `LoadOp::CLEAR` does not clear on Vulkan (0x00000000 read back), correct without WebGPU and in Release; fixed on `loader-interface` (4ff609c2); not on `next` (WebGPU is not built here); not filed |
 | WGPU: `GetFenceValue` never advances by polling: `wgpuDevicePoll`'s result says whether the queue is empty, not whether a submission is complete | bug | found 2026-12-23 with 0061; reproduced on unmodified main 520ffb5f (lavapipe): still 0 after 2 s of polling a 1 MB copy, 1 after `Wait`; fixed on `loader-interface` (96034926, `wgpuQueueOnSubmittedWorkDone`); not on `next`; not filed |
 | VK: `GetFenceValue` drops `vkGetSemaphoreCounterValue`'s result: on a lost device a poll sees 0 or the old value and never ends, while D3D11 and D3D12 answer `UINT64_MAX` | bug | found 2026-12-23 with 0061 (injected failure, no real device loss); fixed on `loader-interface` and in 0061 (`FenceVK.hpp`); not filed |
@@ -1283,6 +1284,22 @@ The header note now covers every backend.
 
 Main 9d6ccfdb, RTX 4070 SUPER, validation off, until the signal fence: 4096 scattered single-tile
 bindings of one buffer take 429 ms before, 11.3 ms after (D3D12: 11.3 ms).
+
+## 0062 — copies of block-compressed regions at a mip edge
+
+Not filed. Draft:
+
+**D3D12, D3D11, WGPU: fixed copies of block-compressed regions ending at a mip edge**
+
+A region can end at the mip edge inside a block (a 2x1 mip, or the last 2 texels of a 10 texels wide one). VK accepts
+only this size, D3D and WGPU need the entire last block, which `GetDimension` does for `WHOLE_SIZE` only. So an
+explicit size works on VK, but `CmdReadbackTextureToBuffer` and `CmdCopyTexture` fail the command buffer on D3D12,
+the data of `CmdUploadBufferToTexture` does not arrive on D3D11, and WGPU aborts the process.
+
+`GetRegionDimension` now resolves region sizes in all three: a region ending at the mip edge gets the entire last
+block, other sizes are unchanged.
+
+Tested with 20x12 BC1 and 8x4 BC7 textures on D3D11, D3D12, VK and WGPU.
 
 ## 0061 — `NRILoader.h` (proposal)
 

@@ -354,6 +354,7 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
     /// <summary>
     /// Data that is no GDEFLATE stream fails its request and no other: the batch answers EXT_ERROR, the
     /// reason reaches the message handler, the fence is signaled, and the request beside it is intact.
+    /// Submitted again, each in a batch of its own, they tell which one failed.
     /// (The stream's header is what NRI itself checks; the rest of the data is the application's to check.)
     /// </summary>
     [Theory]
@@ -375,11 +376,12 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         using var destination = device.CreateCommittedBuffer(MemoryLocation.DEVICE, new BufferDesc { size = (ulong)LoaderData.Buffer.Length });
         using var host = new HostMemory(LoaderData.Tiles.Length);
         using var fence = device.CreateFence();
-        Assert.True(extension.TrySubmitLoaderBatch(loader,
+        NriLoaderRequest[] requests =
         [
             data.Request(bad, NriLoaderDestination.Buffer(destination, 0, (uint)LoaderData.Buffer.Length), LoaderData.Buffer.Length),
             data.Request(good, NriLoaderDestination.HostMemory(host.Address, (uint)LoaderData.Tiles.Length), LoaderData.Tiles.Length),
-        ], out var batch, signalFences: [new NriFenceSubmit(fence, 1)]));
+        ];
+        Assert.True(extension.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: [new NriFenceSubmit(fence, 1)]));
         Assert.Equal(Result.EXT_ERROR, Complete(loader, batch));
         Wait(fence, 1);
 
@@ -387,6 +389,14 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         var error = Assert.Single(Snapshot(messages), m => m.IsError);
         output.WriteLine(error.Text);
         Assert.Contains("request failed", error.Text, StringComparison.Ordinal);
+
+        var alone = new Result[requests.Length];
+        for (var i = 0; i < requests.Length; i++)
+        {
+            Assert.True(extension.TrySubmitLoaderBatch(loader, requests.AsSpan(i, 1), out var one));
+            alone[i] = Complete(loader, one);
+        }
+        Assert.Equal([Result.EXT_ERROR, Result.SUCCESS], alone);
     }
 
     /// <summary>

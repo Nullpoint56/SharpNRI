@@ -749,6 +749,10 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an error message), as a truncated file does; other
   damage gives wrong data, and can crash the process or lose the device, on every path.
 - **Fences are signaled although a request failed**: look at `GetLoaderBatchResult` before using the data.
+- **A batch is what succeeds or fails.** `EXT_ERROR` says that some of its requests failed, the message handler
+  gets each with its file offset. Put into one batch what is useless without the rest; to find the culprit, submit
+  the failed batch's requests again, each in a batch of its own. Batches of one request cost nothing more where
+  the data is scattered in the file; neighbours are cheaper together (below).
 - **Full is not an error**: past `QueuedRequestMaxNum` requests in flight (4032 at most), `TrySubmitLoaderBatch`
   answers false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
   A batch signals 64 fences at most.
@@ -767,8 +771,11 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   for DirectStorage), and releases its factory before the `NriDevice` (the factory holds the device).
 - **A failed submission or a lost device ends the loader**: every later call answers with that result.
 - **Data layout.** Texture rows at multiples of 256 bytes, the last one not padded, each mip at a multiple
-  of 512; sparse tiles 64 KiB each, tightly packed. Compress for it with DirectStorage's codec
-  (`IDStorageCompressionCodec`, GDEFLATE) or Microsoft's `GDeflate` library: the same file serves both backends.
+  of 512; sparse tiles 64 KiB each, tightly packed.
+- **Compressing** is the asset pipeline's part, not NRI's: DirectStorage's codec (`IDStorageCompressionCodec`,
+  GDEFLATE, Windows; from C# through the `Vanara.PInvoke.DStorage` package) or Microsoft's `GDeflate` library. The
+  same file serves both backends. GDEFLATE is the only format: Vulkan has no other, and Zstd has no driver path on
+  NVIDIA yet.
 - **Sparse tiles** must be bound first: signal a fence in `BindSparseMemory` and pass it as `waitFence`.
 - `Dispose` of a loader with a pending batch throws `InvalidOperationException` and changes nothing:
   update until the last batch is complete, or cancel (`CancelLoaderRequests`) and update.
@@ -1296,6 +1303,7 @@ fixture.ThrowIfErrors();     // NriValidationException listing every error messa
 | Enumerating adapters before an inbox-runtime D3D12 device | the enumeration applied the Agility SDK: the device runs on it; enumerate with `""` too | Device creation |
 | Waiting on the host for a loader's fence in the thread that calls `UpdateLoader` | deadlock: only `UpdateLoader` makes progress | Loader |
 | A loader's texture in another state than `{NONE, GENERAL, ALL}` | D3D12 debug error 1425 with legacy barriers; Vulkan layout errors | Loader |
+| A copy region of a block-compressed mip that ends at the mip's edge, given in whole blocks | Vulkan validation error; give the mip's real size (2x1, not 4x4) or `WHOLE_SIZE`, on both backends | Resources and views |
 | Untrusted GDEFLATE data on the driver's path | not detected: undefined contents, or `DEVICE_LOST` | Loader |
 | `Microsoft.Direct3D.D3D12` of another version than NRI's (the release's Bound libraries) | `INVALID_SDK` on every D3D12 device; with `SharpNRI.AgilitySDK` a build error, `SHARPNRI011` | Agility SDK |
 | A stale `NRI.dll` or `SharpNRI.Descs` of another NRI version | `INVALID_SDK` at device creation naming both versions | Packages and install |

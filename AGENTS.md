@@ -66,7 +66,7 @@ Two long-lived branches, both here. NRI itself is only read; nothing is pushed t
 - **State.** Master pins NRI v192 (cb3ab322) unmodified (owner, 2026-12-03: the packages ship the pinned
   NRI as it is, stable for their users; NRI main and patches go to the engine through the local feed;
   one library cannot do both). `next` pins NRI main 520ffb5f (2026-12-21; its header says `NRI_VERSION` 193, but v193 is not tagged, so
-  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patch 0061 (Patches) and binds main's API since v192: present
+  `next` packages stay `192.0.0-next.N` through `SharpNRIPackageMajor` until it is; owner, 2026-12-18) with patches 0061 and 0062 (Patches) and binds main's API since v192: present
   timing, swap-chain native object and wrapping, display refresh info, HDR metadata, `waveLaneNum`,
   `instanceStepRate`, `unknownFeatures`, `nriSetD3D12AgilitySdkPath`, `SparseInterface`, `LegacyInterface`
   (the Vulkan-style create, bind and grouped allocation NRI moved out of its core, ray tracing and helper
@@ -416,6 +416,7 @@ in git log and `docs/upstream.md`.
 | Patch | Kind | What | Test |
 |---|---|---|---|
 | 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with driver, shader or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
+| 0062 | bug fix | copies of block-compressed regions ending at a mip edge inside a block, on D3D12 (and D3D11, WebGPU, not built here) (oddities: Multisampling, copies and queries) | `TextureCopyTests.A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

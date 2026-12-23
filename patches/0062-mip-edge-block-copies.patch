@@ -1,0 +1,186 @@
+D3D12, D3D11, WGPU: copies of block-compressed regions ending at a mip edge inside a block (a 2x1 mip, or the
+last 2 texels of a 10 texels wide one). It's the only size VK accepts there, but D3D and WGPU need the entire
+last block, which was done for "WHOLE_SIZE" only: "CmdReadbackTextureToBuffer" and "CmdCopyTexture" failed the
+command buffer on D3D12, uploads did not arrive on D3D11 and WGPU aborted the process, i.e. no explicit size worked everywhere.
+
+diff --git a/Source/D3D11/CommandBufferD3D11.hpp b/Source/D3D11/CommandBufferD3D11.hpp
+index a0defa7d..b44b098a 100644
+--- a/Source/D3D11/CommandBufferD3D11.hpp
++++ b/Source/D3D11/CommandBufferD3D11.hpp
+@@ -585,9 +585,9 @@ NRI_INLINE void CommandBufferD3D11::CopyTexture(Texture& dstTexture, const Textu
+         srcBox.left = srcRegion->x;
+         srcBox.top = srcRegion->y;
+         srcBox.front = srcRegion->z;
+-        srcBox.right = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
+-        srcBox.bottom = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
+-        srcBox.back = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
++        srcBox.right = src.GetRegionSize(0, *srcRegion);
++        srcBox.bottom = src.GetRegionSize(1, *srcRegion);
++        srcBox.back = src.GetRegionSize(2, *srcRegion);
+         srcBox.right += srcBox.left;
+         srcBox.bottom += srcBox.top;
+         srcBox.back += srcBox.front;
+@@ -607,19 +607,21 @@ NRI_INLINE void CommandBufferD3D11::UploadBufferToTexture(Texture& dstTexture, c
+     dstBox.left = dstRegion.x;
+     dstBox.top = dstRegion.y;
+     dstBox.front = dstRegion.z;
+-    dstBox.right = dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width;
+-    dstBox.bottom = dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height;
+-    dstBox.back = dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth;
++    dstBox.right = dst.GetRegionSize(0, dstRegion);
++    dstBox.bottom = dst.GetRegionSize(1, dstRegion);
++    dstBox.back = dst.GetRegionSize(2, dstRegion);
++
++    bool isFullSubresource = (dstRegion.x == 0 && dstRegion.y == 0 && dstRegion.z == 0)
++        && dstBox.right == dst.GetSize(0, dstRegion.mipOffset)
++        && dstBox.bottom == dst.GetSize(1, dstRegion.mipOffset)
++        && dstBox.back == dst.GetSize(2, dstRegion.mipOffset);
++
+     dstBox.right += dstBox.left;
+     dstBox.bottom += dstBox.top;
+     dstBox.back += dstBox.front;
+ 
+     uint32_t dstSubresource = dst.GetSubresourceIndex(dstRegion.layerOffset, dstRegion.mipOffset);
+ 
+-    bool isFullSubresource = (dstRegion.x == 0 && dstRegion.y == 0 && dstRegion.z == 0)
+-        && (dstRegion.width == WHOLE_SIZE || dstRegion.width == dst.GetSize(0, dstRegion.mipOffset))
+-        && (dstRegion.height == WHOLE_SIZE || dstRegion.height == dst.GetSize(1, dstRegion.mipOffset))
+-        && (dstRegion.depth == WHOLE_SIZE || dstRegion.depth == dst.GetSize(2, dstRegion.mipOffset));
+ 
+     uint32_t flags = isFullSubresource ? D3D11_COPY_DISCARD : D3D11_COPY_NO_OVERWRITE;
+     uint8_t* data = (uint8_t*)src.Map(srcDataLayout.offset);
+@@ -632,9 +634,9 @@ NRI_INLINE void CommandBufferD3D11::ReadbackTextureToBuffer(Buffer& dstBuffer, c
+     const TextureD3D11& src = (TextureD3D11&)srcTexture;
+ 
+     TextureRegionDesc srcRegionFixed = srcRegion;
+-    srcRegionFixed.width = srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width;
+-    srcRegionFixed.height = srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height;
+-    srcRegionFixed.depth = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
++    srcRegionFixed.width = src.GetRegionSize(0, srcRegion);
++    srcRegionFixed.height = src.GetRegionSize(1, srcRegion);
++    srcRegionFixed.depth = src.GetRegionSize(2, srcRegion);
+ 
+     PendingTextureReadbackD3D11 localPendingTextureReadback = {};
+     PendingTextureReadbackD3D11* pendingTextureReadback = &localPendingTextureReadback;
+diff --git a/Source/D3D11/TextureD3D11.h b/Source/D3D11/TextureD3D11.h
+index 688183d3..8138744e 100644
+--- a/Source/D3D11/TextureD3D11.h
++++ b/Source/D3D11/TextureD3D11.h
+@@ -38,6 +38,10 @@ struct TextureD3D11 final : public DebugNameBase {
+         return GetDimension(GraphicsAPI::D3D11, m_Desc, dimensionIndex, mip);
+     }
+ 
++    inline Dim_t GetRegionSize(Dim_t dimensionIndex, const TextureRegionDesc& region) const {
++        return GetRegionDimension(GraphicsAPI::D3D11, m_Desc, region, dimensionIndex);
++    }
++
+     inline const TextureSparseDesc& GetSparseDesc() const {
+         return m_SparseDesc;
+     }
+diff --git a/Source/D3D12/CommandBufferD3D12.hpp b/Source/D3D12/CommandBufferD3D12.hpp
+index 524d86cb..020e0cd9 100644
+--- a/Source/D3D12/CommandBufferD3D12.hpp
++++ b/Source/D3D12/CommandBufferD3D12.hpp
+@@ -1646,9 +1646,9 @@ NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const Textu
+         srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
+ 
+         uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
+-        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
+-        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
+-        uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
++        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : src.GetRegionSize(0, *srcRegion);
++        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : src.GetRegionSize(1, *srcRegion);
++        uint32_t d = src.GetRegionSize(2, *srcRegion);
+ 
+         D3D12_BOX srcBox = {
+             srcRegion->x,
+@@ -1672,9 +1672,9 @@ NRI_INLINE void CommandBufferD3D12::UploadBufferToTexture(Texture& dstTexture, c
+ 
+     uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
+     uint32_t size[3] = {
+-        (dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width) / planeDivisor,
+-        (dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height) / planeDivisor,
+-        dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth,
++        dst.GetRegionSize(0, dstRegion) / planeDivisor,
++        dst.GetRegionSize(1, dstRegion) / planeDivisor,
++        dst.GetRegionSize(2, dstRegion),
+     };
+     uint32_t x = dstRegion.x / planeDivisor;
+     uint32_t y = dstRegion.y / planeDivisor;
+@@ -1700,9 +1700,9 @@ NRI_INLINE void CommandBufferD3D12::ReadbackTextureToBuffer(Buffer& dstBuffer, c
+     srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion.layerOffset, srcDesc.layerNum, srcRegion.mipOffset, srcDesc.mipNum, srcRegion.planes);
+ 
+     uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
+-    uint32_t w = (srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width) / planeDivisor;
+-    uint32_t h = (srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height) / planeDivisor;
+-    uint32_t d = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
++    uint32_t w = src.GetRegionSize(0, srcRegion) / planeDivisor;
++    uint32_t h = src.GetRegionSize(1, srcRegion) / planeDivisor;
++    uint32_t d = src.GetRegionSize(2, srcRegion);
+     uint32_t x = srcRegion.x / planeDivisor;
+     uint32_t y = srcRegion.y / planeDivisor;
+ 
+diff --git a/Source/D3D12/TextureD3D12.h b/Source/D3D12/TextureD3D12.h
+index ed660d61..5317df22 100644
+--- a/Source/D3D12/TextureD3D12.h
++++ b/Source/D3D12/TextureD3D12.h
+@@ -21,6 +21,10 @@ struct TextureD3D12 final : public DebugNameBase {
+         return GetDimension(GraphicsAPI::D3D12, m_Desc, dimensionIndex, mip);
+     }
+ 
++    inline Dim_t GetRegionSize(Dim_t dimensionIndex, const TextureRegionDesc& region) const {
++        return GetRegionDimension(GraphicsAPI::D3D12, m_Desc, region, dimensionIndex);
++    }
++
+     inline const TextureSparseDesc& GetSparseDesc() const {
+         return m_SparseDesc;
+     }
+diff --git a/Source/Shared/SharedExternal.h b/Source/Shared/SharedExternal.h
+index 0712d74d..bfce5e7a 100644
+--- a/Source/Shared/SharedExternal.h
++++ b/Source/Shared/SharedExternal.h
+@@ -675,6 +675,29 @@ static inline Dim_t GetDimension(GraphicsAPI api, const TextureDesc& textureDesc
+     return dim;
+ }
+ 
++// A region can end at the mip edge inside a block: it's the only valid size in VK, but other APIs need the entire last block
++static inline Dim_t GetRegionDimension(GraphicsAPI api, const TextureDesc& textureDesc, const TextureRegionDesc& region, Dim_t dimensionIndex) {
++    assert(dimensionIndex < 3);
++
++    Dim_t offset = region.z;
++    Dim_t size = region.depth;
++    if (dimensionIndex == 0) {
++        offset = region.x;
++        size = region.width;
++    } else if (dimensionIndex == 1) {
++        offset = region.y;
++        size = region.height;
++    }
++
++    Dim_t mipSize = GetDimension(api, textureDesc, dimensionIndex, region.mipOffset);
++    if (size == WHOLE_SIZE)
++        return mipSize;
++
++    bool isMipEdge = offset + size == GetDimension(GraphicsAPI::VK, textureDesc, dimensionIndex, region.mipOffset); // not aligned to blocks
++
++    return isMipEdge ? (Dim_t)(mipSize - offset) : size;
++}
++
+ static inline void GetPlaneLayout(Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
+     stride = GetFormatProps(format).stride;
+     blockWidth = GetFormatProps(format).blockWidth;
+diff --git a/Source/WGPU/CommandBufferWGPU.hpp b/Source/WGPU/CommandBufferWGPU.hpp
+index 544f7b42..befd072c 100644
+--- a/Source/WGPU/CommandBufferWGPU.hpp
++++ b/Source/WGPU/CommandBufferWGPU.hpp
+@@ -238,8 +238,8 @@ static void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGP
+ 
+ static WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureRegionDesc& region) {
+     WGPUExtent3D size = {};
+-    size.width = region.width == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 0, region.mipOffset) : region.width;
+-    size.height = region.height == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 1, region.mipOffset) : region.height;
++    size.width = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 0);
++    size.height = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 1);
+     if (textureDesc.type == TextureType::TEXTURE_3D)
+         size.depthOrArrayLayers = region.depth == WHOLE_SIZE ? (uint32_t)GetDimension(GraphicsAPI::WGPU, textureDesc, 2, region.mipOffset) : (uint32_t)GetCountOrOne(region.depth);
+     else

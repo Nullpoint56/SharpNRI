@@ -235,6 +235,54 @@ public sealed class TextureCopyTests
     }
 
     /// <summary>
+    /// A region of a block-compressed mip may end at the mip's edge inside a block, which is the only
+    /// size Vulkan takes there: BC1 mips of 20x12, 10x6, 5x3, 2x1 and 1x1 go up, across to a second
+    /// texture and back with their exact sizes, and so does the 2x2 corner of the 10x6 one, without
+    /// a word from the debug layers.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void A_block_compressed_region_may_end_at_a_mip_edge_inside_a_block(Backend backend)
+    {
+        TestDevice.RequireAvailable(backend);
+        var messages = new List<NriMessage>();
+        using var device = TestDevice.Create(backend.Api, messages);
+        Assert.SkipWhen(device.Desc.features.textureCompressionBC == 0, $"{backend}: features.textureCompressionBC is false");
+        Assert.SkipWhen((device.GetFormatSupport(Format.BC1_RGBA_UNORM) & FormatSupportBits.TEXTURE) == 0, $"{backend}: BC1_RGBA_UNORM lacks TEXTURE");
+
+        const int blockBytes = 8;
+        (ushort Mip, ushort Layer)[] mips = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)];
+        using var source = CreateTexture(device, Format.BC1_RGBA_UNORM, 20, 12, mips: 5);
+        using var destination = CreateTexture(device, Format.BC1_RGBA_UNORM, 20, 12, mips: 5);
+        using var sourceUpload = new TextureUpload(device, source, mips, s => Pattern(s + 41, Size(source, mips[s])));
+        using var readback = new TextureReadback(device, destination, mips);
+        using var cornerReadback = device.CreateCommittedBuffer(MemoryLocation.HOST_READBACK, new BufferDesc { size = 256 });
+
+        var corner = new TextureRegionDesc { x = 8, y = 4, width = 2, height = 2, depth = 1, mipOffset = 1, planes = PlaneBits.COLOR };
+        Run(device, cmd =>
+        {
+            cmd.Barrier([], [], [new NriTextureBarrier(source, Undefined, TextureCopyDestination), new NriTextureBarrier(destination, Undefined, TextureCopyDestination)]);
+            sourceUpload.Record(cmd);
+            cmd.Barrier(new NriTextureBarrier(source, TextureCopyDestination, TextureCopySource));
+            foreach (var (mip, _) in mips)
+            {
+                var whole = new TextureRegionDesc { width = (ushort)Math.Max(1, 20 >> mip), height = (ushort)Math.Max(1, 12 >> mip), depth = 1, mipOffset = mip, planes = PlaneBits.COLOR };
+                cmd.CopyTexture(destination, whole, source, whole);
+            }
+            cmd.Barrier(new NriTextureBarrier(destination, TextureCopyDestination, TextureCopySource));
+            readback.Record(cmd);
+            cmd.ReadbackTextureToBuffer(cornerReadback, new TextureDataLayoutDesc { rowPitch = 256, slicePitch = 256 }, destination, corner);
+        });
+
+        var read = readback.Read();
+        for (var s = 0; s < mips.Length; s++) AssertBytes(Pattern(s + 41, Size(source, mips[s])), read[s], $"mip {s}");
+        var cornerBytes = cornerReadback.Map()[..blockBytes].ToArray(); // block (2, 1) of the 3x2 blocks of mip 1
+        cornerReadback.Unmap();
+        AssertBytes(Pattern(42, 6 * blockBytes).AsSpan(5 * blockBytes, blockBytes).ToArray(), cornerBytes, "the corner of mip 1");
+        Assert.DoesNotContain(messages, m => m.IsError);
+    }
+
+    /// <summary>
     /// CmdClearStorage on typed storage buffer views: an R32_UINT view of bytes [256, 768) of a
     /// 1 KiB buffer takes 0xDEADBEEF in every word and the bytes outside the view keep theirs; an
     /// R32_SFLOAT view of a whole buffer takes -1.5 in every word. The views sit in a bound
