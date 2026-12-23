@@ -45,13 +45,13 @@ public readonly record struct NriLoaderDesc
     public LoaderPriority Priority { get; init; }
 
     /// <summary>
-    /// What decompresses. When it is not available, NRI falls back in the order driver, shader, CPU, and
-    /// warns when <c>GPU</c> ends on the CPU; <see cref="NriLoaderExtension.GetLoaderDecompressionPath"/>
-    /// tells what is used.
+    /// What decompresses. <c>AUTO</c> and <c>GPU</c> take the best available: on D3D12 DirectStorage's
+    /// choice, elsewhere NRI's shader, then the driver, then the CPU. NRI warns when <c>GPU</c> ends on the
+    /// CPU; <see cref="NriLoaderExtension.GetLoaderDecompressionPath"/> tells what is used.
     /// </summary>
     public LoaderDecompression Decompression { get; init; }
 
-    /// <summary>Requests in flight, 1 to 2048.</summary>
+    /// <summary>Requests in flight, 1 to 4032.</summary>
     public uint QueuedRequestMaxNum { get; init; } = 256;
 
     /// <summary>
@@ -319,9 +319,9 @@ public sealed unsafe class NriLoaderExtension
     }
 
     /// <summary>
-    /// What decompresses <paramref name="compression"/>, the same for the loader's whole life. Corrupted
-    /// data is reported as a failed request on every path except the driver's and, on D3D12,
-    /// <c>GPU_SHADER</c>, where it is not detected and can even lose the device.
+    /// What decompresses <paramref name="compression"/>, the same for the loader's whole life. Compressed
+    /// data must be valid, on every path: some damage fails the request, other damage goes unnoticed and
+    /// gives wrong data, a crash or a lost device. Checking it is the application's part.
     /// </summary>
     public LoaderDecompressionPath GetLoaderDecompressionPath(NriLoader loader, LoaderCompression compression) =>
         _table.GetLoaderDecompressionPath(loader.Raw, compression);

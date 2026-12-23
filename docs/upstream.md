@@ -1305,10 +1305,12 @@ say, in NRI's terms:
 | Decompression on the CPU | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Sparse tiles | ✓ | ✓ | ✗ | ✓ | ✗ | ✗ |
 
-- New dependency: `Microsoft.Direct3D.DirectStorage` 1.4.0 (headers; the two DLLs are copied beside the
-  build output and loaded by name). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
+- New dependencies: `Microsoft.Direct3D.DirectStorage` 1.4.0 (headers; the two DLLs are copied beside the
+  build output and loaded by name) and `NVIDIA/libdeflate` (four C files, linked statically: decompression
+  on the CPU). Only with `NRI_ENABLE_LOADER_EXTENSION`, which is off by default.
+- On Vulkan the shader comes before the driver, because it is faster on NVIDIA (figures in the oddities).
 - Open for the maintainer: the name, whether the shader path belongs in NRI, Zstd.
-- CPU decoder: NRI's own, bounds checked; `libdeflate`'s GDEFLATE fork reads out of bounds on corrupted input.
+- Compressed data must be valid, checking it is the application's part; the header says so.
 - D3D11 has no buffer to texture copies: decompressed rows are gathered into 64 KiB tiles by a second
   shader, copied with `CopyTiles` into a tiled texture of the same format and from there into the
   destination. Not built here; tested on the fork (RTX 4070 SUPER and WARP).

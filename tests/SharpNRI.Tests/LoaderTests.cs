@@ -18,6 +18,8 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
     private const string ChildVariable = "SHARPNRI_TEST_CHILD";
     private const string ChildWithoutDirectStorage = "loader-without-directstorage";
     private const string ChildUnderDotnet = "loader-under-dotnet";
+    private const string ChildThreads = "loader-threads";
+    private const string ChildBesideOwn = "loader-beside-own-directstorage";
 
     /// <summary>The state NRI's loader wants its textures in until the batch completes.</summary>
     private static AccessLayoutStage Loading => new() { access = AccessBits.NONE, layout = Layout.GENERAL, stages = StageBits.ALL };
@@ -304,12 +306,59 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Corrupted data on the CPU path fails its request and no other: the batch answers EXT_ERROR, the
-    /// reason reaches the message handler, the fence is signaled, and the request beside it is intact.
+    /// A full loader, 4032 requests in one batch, one after the other in a file and of sizes no read is
+    /// aligned to: off D3D12 neighbours share a read, and each gets its own bytes and nothing else. One
+    /// request more in flight is refused at creation.
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
-    public void Corrupted_data_fails_its_own_request_only(Backend backend)
+    public void Neighbours_in_a_file_load_their_own_bytes(Backend backend)
+    {
+        const int Most = 4032, Longest = 2999;
+        var messages = new List<NriMessage>();
+        using var device = CreateDevice(backend, messages);
+        var extension = device.Loader;
+        var queue = device.GetQueue(QueueType.GRAPHICS);
+        using var loader = extension.CreateLoader(new NriLoaderDesc { Queue = queue, QueuedRequestMaxNum = Most });
+        Assert.Equal((uint)Most, extension.GetLoaderProps(loader).queuedRequestMaxNum);
+
+        using var data = new Source(LoaderSource.FILE, extension);
+        var random = new Random(1);
+        var blocks = new (long Offset, int Size)[Most];
+        var bytes = new byte[Most][];
+        for (var i = 0; i < Most; i++)
+        {
+            bytes[i] = new byte[random.Next(1, Longest + 1)];
+            random.NextBytes(bytes[i]);
+            blocks[i] = data.Add(bytes[i]);
+        }
+        data.Complete();
+
+        using var host = new HostMemory(Most * (Longest + 1));
+        var requests = new NriLoaderRequest[Most];
+        for (var i = 0; i < Most; i++) requests[i] = data.Request(blocks[i], NriLoaderDestination.HostMemory(host.Address + i * (Longest + 1), (uint)blocks[i].Size));
+        Assert.True(extension.TrySubmitLoaderBatch(loader, requests, out var batch));
+        Assert.Equal(Result.SUCCESS, Complete(loader, batch));
+        for (var i = 0; i < Most; i++)
+        {
+            var slot = host.Bytes.Slice(i * (Longest + 1), Longest + 1);
+            Assert.True(slot[..blocks[i].Size].SequenceEqual(bytes[i]), $"request {i}");
+            Assert.True(slot[blocks[i].Size..].IndexOfAnyExcept((byte)0) < 0, $"beyond request {i}");
+        }
+        AssertNoErrors(messages);
+
+        var refused = Assert.Throws<NriException>(() => extension.CreateLoader(new NriLoaderDesc { Queue = queue, QueuedRequestMaxNum = Most + 1 }));
+        Assert.Equal(Result.INVALID_ARGUMENT, refused.Result);
+    }
+
+    /// <summary>
+    /// Data that is no GDEFLATE stream fails its request and no other: the batch answers EXT_ERROR, the
+    /// reason reaches the message handler, the fence is signaled, and the request beside it is intact.
+    /// (The stream's header is what NRI itself checks; the rest of the data is the application's to check.)
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDevice.GpuBackends), MemberType = typeof(TestDevice))]
+    public void Data_that_is_no_stream_fails_its_own_request_only(Backend backend)
     {
         var messages = new List<NriMessage>();
         using var device = CreateDevice(backend, messages);
@@ -317,7 +366,7 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         using var loader = extension.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS), Source = LoaderSource.HOST_MEMORY, Decompression = LoaderDecompression.CPU });
 
         var broken = LoaderData.Compressed("buffer");
-        broken.AsSpan(broken.Length / 2, 64).Fill(0xFF);
+        broken[0] ^= 0xFF; // the codec's id
         using var data = new Source(LoaderSource.HOST_MEMORY, extension);
         var bad = data.Add(broken);
         var good = data.Add(LoaderData.Compressed("tiles"));
@@ -400,6 +449,41 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         Assert.Contains("RESULT loader: present", lines, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// DirectStorage's threads, one of them at the highest priority, run in applications that load with it
+    /// and in no other: a D3D12 device starts none, the first loader does. In a child process, because
+    /// they live as long as any device that had a loader.
+    /// </summary>
+    [Fact]
+    public void D3D12_starts_the_threads_of_DirectStorage_with_the_first_loader()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
+        Assert.SkipUnless(File.Exists(Path.Combine(AppContext.BaseDirectory, "dstorage.dll")), "no dstorage.dll beside the tests; tools/build-native.ps1 stages it");
+        var self = Environment.ProcessPath!;
+        var dotnet = Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        var lines = RunChild(ChildThreads, self, dotnet ? Assembly.GetEntryAssembly()!.Location : null);
+        Assert.Contains("RESULT with a device: 0", lines, StringComparison.Ordinal);
+        Assert.DoesNotContain("RESULT with a loader: 0", lines, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An application with a DirectStorage queue of its own, which keeps the staging buffer's size from
+    /// being changed: a loader made after it still knows the size (32 MB, DirectStorage's default), whether
+    /// NRI has loaded before in the process, with another size, or not. It cannot be queried, and a loader
+    /// that has it wrong refuses every request or takes ones that never fit.
+    /// </summary>
+    [Fact]
+    public void D3D12_loads_beside_an_application_that_uses_DirectStorage_too()
+    {
+        TestDevice.RequireAvailable(new Backend(GraphicsAPI.D3D12));
+        Assert.SkipUnless(File.Exists(Path.Combine(AppContext.BaseDirectory, "dstorage.dll")), "no dstorage.dll beside the tests; tools/build-native.ps1 stages it");
+        var self = Environment.ProcessPath!;
+        var dotnet = Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        var lines = RunChild(ChildBesideOwn, self, dotnet ? Assembly.GetEntryAssembly()!.Location : null);
+        Assert.Contains("RESULT first loader: 32 MB, SUCCESS, same bytes: True", lines, StringComparison.Ordinal);
+        Assert.Contains("RESULT after 64 MB: 32 MB, SUCCESS, same bytes: True", lines, StringComparison.Ordinal);
+    }
+
     private string RunChild(string name, string executable, string? argument)
     {
         var start = new ProcessStartInfo(executable) { RedirectStandardOutput = true, UseShellExecute = false };
@@ -418,11 +502,11 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
     internal static void RunChildIfAsked()
     {
         var name = Environment.GetEnvironmentVariable(ChildVariable);
-        if (name is not (ChildWithoutDirectStorage or ChildUnderDotnet)) return;
+        if (name is not (ChildWithoutDirectStorage or ChildUnderDotnet or ChildThreads or ChildBesideOwn)) return;
         int code;
         try
         {
-            code = name == ChildUnderDotnet ? UnderDotnet() : WithoutDirectStorage();
+            code = name switch { ChildUnderDotnet => UnderDotnet(), ChildThreads => Threads(), ChildBesideOwn => BesideOwnDirectStorage(), _ => WithoutDirectStorage() };
         }
         catch (Exception e)
         {
@@ -441,6 +525,121 @@ public sealed unsafe class LoaderTests(ITestOutputHelper output)
         using var loader = device.TryLoader?.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS) }); // needs dstoragecore.dll too
         return loader is null ? 1 : 0;
     }
+
+    private static int Threads()
+    {
+        using var device = NriDevice.Create(new NriDeviceOptions { GraphicsApi = GraphicsAPI.D3D12, Adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12), EnableNriValidation = true });
+        Console.WriteLine($"RESULT with a device: {DirectStorageThreads()}");
+        using var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS) });
+        Console.WriteLine($"RESULT with a loader: {DirectStorageThreads()}");
+        return 0;
+    }
+
+    private static int BesideOwnDirectStorage()
+    {
+        static NriDevice Device() => NriDevice.Create(new NriDeviceOptions
+        {
+            GraphicsApi = GraphicsAPI.D3D12, Adapter = NriTestDevice.AdapterFor(GraphicsAPI.D3D12), EnableNriValidation = true,
+            MessageHandler = (in NriMessage m) => { if (m.IsError) Console.WriteLine($"  {m}"); },
+        });
+        static void Load(NriDevice device, string what)
+        {
+            using var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS), Source = LoaderSource.HOST_MEMORY });
+            using var data = new Source(LoaderSource.HOST_MEMORY, device.Loader);
+            var block = data.Add(LoaderData.Tiles);
+            data.Complete();
+            using var host = new HostMemory(LoaderData.Tiles.Length);
+            var size = device.Loader.GetLoaderProps(loader).stagingBufferSize >> 20;
+            try
+            {
+                if (!device.Loader.TrySubmitLoaderBatch(loader, [data.Request(block, NriLoaderDestination.HostMemory(host.Address, (uint)block.Size))], out var batch)) throw new InvalidOperationException("full");
+                Console.WriteLine($"RESULT {what}: {size} MB, {Complete(loader, batch)}, same bytes: {host.Bytes.SequenceEqual(LoaderData.Tiles)}");
+            }
+            catch (NriException e)
+            {
+                Console.WriteLine($"RESULT {what}: {size} MB, {e.Message}");
+            }
+        }
+
+        using (var device = Device())
+        using (new OwnDirectStorage())
+            Load(device, "first loader");
+        using (var device = Device())
+        using (var loader = device.Loader.CreateLoader(new NriLoaderDesc { Queue = device.GetQueue(QueueType.GRAPHICS), StagingBufferSize = 64 << 20 }))
+            Console.WriteLine($"RESULT asked for 64 MB: {device.Loader.GetLoaderProps(loader).stagingBufferSize >> 20} MB");
+        using (var own = new OwnDirectStorage())
+        {
+            var device = Device();
+            Load(device, "after 64 MB");
+            own.Dispose(); // the factory holds the device: it goes first
+            device.Dispose();
+        }
+        return 0;
+    }
+
+    /// <summary>What an application's own use of DirectStorage keeps alive: the process's factory and a queue.</summary>
+    private sealed class OwnDirectStorage : IDisposable
+    {
+        private nint _factory, _queue;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct QueueDesc { public ulong SourceType; public ushort Capacity; public sbyte Priority; public nint Name, Device; }
+
+        public OwnDirectStorage()
+        {
+            Marshal.ThrowExceptionForHR(DStorageGetFactory(new Guid("6924ea0c-c3cd-4826-b10a-f64f4ed927c1"), out _factory));
+            var desc = new QueueDesc { Capacity = 128 }; // files, normal priority, no device
+            var id = new Guid("cfdbd83f-9e06-4fda-8ea5-69042137f49b"); // IDStorageQueue
+            nint queue;
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged<nint, QueueDesc*, Guid*, nint*, int>)(*(void***)_factory)[3])(_factory, &desc, &id, &queue)); // CreateQueue
+            _queue = queue;
+        }
+
+        public void Dispose()
+        {
+            if (_queue != 0) Marshal.Release(_queue);
+            if (_factory != 0) Marshal.Release(_factory);
+            _queue = _factory = 0;
+        }
+
+        [DllImport("dstorage", ExactSpelling = true)]
+        private static extern int DStorageGetFactory(in Guid id, out nint factory);
+    }
+
+    /// <summary>The threads of this process that DirectStorage has named after itself.</summary>
+    private static int DirectStorageThreads()
+    {
+        const uint THREAD_QUERY_LIMITED_INFORMATION = 0x800;
+        Thread.Sleep(200); // a thread names itself after it has started
+        using var process = Process.GetCurrentProcess();
+        var num = 0;
+        foreach (ProcessThread thread in process.Threads)
+        {
+            var handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, (uint)thread.Id);
+            if (handle == 0) continue; // it has ended
+            if (GetThreadDescription(handle, out var text) >= 0)
+            {
+                var name = Marshal.PtrToStringUni(text) ?? "";
+                Marshal.FreeHGlobal(text); // LocalFree
+                if (name.StartsWith("DirectStorage", StringComparison.Ordinal))
+                {
+                    Console.WriteLine($"  {name}");
+                    num++;
+                }
+            }
+            CloseHandle(handle);
+        }
+        return num;
+    }
+
+    [DllImport("kernel32", ExactSpelling = true)]
+    private static extern nint OpenThread(uint access, bool inherit, uint id);
+
+    [DllImport("kernel32", ExactSpelling = true)]
+    private static extern int GetThreadDescription(nint thread, out nint description);
+
+    [DllImport("kernel32", ExactSpelling = true)]
+    private static extern bool CloseHandle(nint handle);
 
     private static int WithoutDirectStorage()
     {

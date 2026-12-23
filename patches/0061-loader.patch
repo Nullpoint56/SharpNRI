@@ -1,16 +1,17 @@
 Loader extension ("NRILoader.h", "LoaderInterface", "features.loader"): loads optionally GDEFLATE-compressed data
-from files or host memory into buffers, textures, sparse tiles and host memory, with decompression by the
-driver, a compute shader or the CPU (requested by "LoaderDesc::decompression", queried by
+from files or host memory into buffers, textures, sparse tiles and host memory, with decompression by a
+compute shader, the driver or the CPU (requested by "LoaderDesc::decompression", queried by
 "GetLoaderDecompressionPath"). Answers NRI #86.
 
 D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" next to the executable, otherwise "features.loader" is
-false). VK: OS file reads, "VK_EXT_memory_decompression", a compute shader or the CPU. The D3D11 and WGPU parts are
-included, but not built here. No threads: "UpdateLoader" advances pending work.
+false), started by the first loader. VK: OS file reads, a compute shader, "VK_EXT_memory_decompression" or the CPU.
+The D3D11 and WGPU parts are included, but not built here. No threads: "UpdateLoader" advances pending work.
 
-Off by default in NRI ("NRI_ENABLE_LOADER_EXTENSION").
+Decompression on the CPU is NVIDIA's "libdeflate" (fetched and linked statically). Off by default in NRI
+("NRI_ENABLE_LOADER_EXTENSION").
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3a6c4139..c759c515 100644
+index 3a6c4139..53990da2 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -72,6 +72,7 @@ option(NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS "Enable debug names, host and devi
@@ -38,7 +39,7 @@ index 3a6c4139..c759c515 100644
      NRI_ENABLE_D3D11_SUPPORT
      NRI_ENABLE_D3D12_SUPPORT
      NRI_ENABLE_NVAPI
-@@ -312,6 +314,18 @@ if(NRI_ENABLE_D3D12_SUPPORT)
+@@ -312,6 +314,30 @@ if(NRI_ENABLE_D3D12_SUPPORT)
      list(APPEND DEPS d3d12ma)
  endif()
  
@@ -54,15 +55,51 @@ index 3a6c4139..c759c515 100644
 +    list(APPEND DEPS directstorage)
 +endif()
 +
++if(NRI_ENABLE_LOADER_EXTENSION)
++    # GDeflate
++    fetchcontent_declare(
++        gdeflate
++        DOWNLOAD_EXTRACT_TIMESTAMP 1
++        DOWNLOAD_NO_PROGRESS 1
++        SOURCE_SUBDIR "ignore CMakeLists.txt"
++        URL "https://github.com/NVIDIA/libdeflate/archive/8ba9502fb30d2bf728592d121f0d402e40c8cb05.zip"
++    )
++    list(APPEND DEPS gdeflate)
++endif()
++
  if(NRI_ENABLE_WGPU_SUPPORT)
      if(WIN32)
          set(WGPU_NATIVE_PACKAGE "wgpu-windows-${WGPU_BIN_ARCHITECTURE}-msvc-release.zip")
-@@ -458,10 +472,13 @@ endif()
- set(SHARED_SOURCE
-     "Source/NRIConfig.h"
-     "Source/Shared/DeviceBase.h"
-+    "Source/Shared/GDeflate.hpp"
-     "Source/Shared/HelperInterface.h"
+@@ -438,6 +464,28 @@ if(NRI_ENABLE_AMDAGS)
+     )
+ endif()
+ 
++# GDeflate (decompression only)
++if(NRI_ENABLE_LOADER_EXTENSION)
++    enable_language(C)
++
++    add_library(NRI_GDeflate STATIC
++        "${gdeflate_SOURCE_DIR}/lib/arm/cpu_features.c"
++        "${gdeflate_SOURCE_DIR}/lib/gdeflate_decompress.c"
++        "${gdeflate_SOURCE_DIR}/lib/utils.c"
++        "${gdeflate_SOURCE_DIR}/lib/x86/cpu_features.c"
++    )
++    target_include_directories(NRI_GDeflate
++        PUBLIC
++            "${gdeflate_SOURCE_DIR}"
++    )
++    set_target_properties(NRI_GDeflate
++        PROPERTIES
++            C_VISIBILITY_PRESET hidden
++            POSITION_INDEPENDENT_CODE ON
++            FOLDER "NRI"
++    )
++endif()
++
+ # Shared
+ if(NRI_ENABLE_NGX_SDK)
+     if(WIN32)
+@@ -462,6 +510,8 @@ set(SHARED_SOURCE
      "Source/Shared/HelperInterface.hpp"
      "Source/Shared/ImguiInterface.h"
      "Source/Shared/ImguiInterface.hpp"
@@ -71,7 +108,17 @@ index 3a6c4139..c759c515 100644
      "Source/Shared/Lock.h"
      "Source/Shared/NIS.h"
      "Source/Shared/Shared.cpp"
-@@ -609,6 +626,8 @@ if(NRI_ENABLE_D3D11_SUPPORT)
+@@ -550,6 +600,9 @@ target_link_libraries(NRI_Shared
+         $<$<BOOL:${NRI_ENABLE_XESS_SDK}>:
+             ${xess_SOURCE_DIR}/lib/libxess.lib
+         >
++        $<$<BOOL:${NRI_ENABLE_LOADER_EXTENSION}>:
++            NRI_GDeflate
++        >
+ )
+ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+     target_link_libraries(NRI_Shared PRIVATE "-framework CoreFoundation" "-framework CoreGraphics" objc)
+@@ -609,6 +662,8 @@ if(NRI_ENABLE_D3D11_SUPPORT)
          "Source/D3D11/FenceD3D11.h"
          "Source/D3D11/FenceD3D11.hpp"
          "Source/D3D11/ImplD3D11.cpp"
@@ -80,7 +127,7 @@ index 3a6c4139..c759c515 100644
          "Source/D3D11/MemoryD3D11.h"
          "Source/D3D11/MemoryD3D11.hpp"
          "Source/D3D11/PipelineCacheD3D11.h"
-@@ -697,6 +716,8 @@ if(NRI_ENABLE_D3D12_SUPPORT)
+@@ -697,6 +752,8 @@ if(NRI_ENABLE_D3D12_SUPPORT)
          "Source/D3D12/FenceD3D12.h"
          "Source/D3D12/FenceD3D12.hpp"
          "Source/D3D12/ImplD3D12.cpp"
@@ -89,7 +136,7 @@ index 3a6c4139..c759c515 100644
          "Source/D3D12/MemoryAllocatorD3D12.h"
          "Source/D3D12/MemoryD3D12.h"
          "Source/D3D12/MemoryD3D12.hpp"
-@@ -745,6 +766,9 @@ if(NRI_ENABLE_D3D12_SUPPORT)
+@@ -745,6 +802,9 @@ if(NRI_ENABLE_D3D12_SUPPORT)
          PRIVATE
              "${d3d12ma_SOURCE_DIR}/include"
              "${d3d12ma_SOURCE_DIR}/src"
@@ -99,7 +146,7 @@ index 3a6c4139..c759c515 100644
              $<$<BOOL:${NRI_ENABLE_NVAPI}>:
                  "${nvapi_SOURCE_DIR}"
              >
-@@ -831,6 +855,8 @@ if(NRI_ENABLE_VK_SUPPORT)
+@@ -831,6 +891,8 @@ if(NRI_ENABLE_VK_SUPPORT)
          "Source/VK/FenceVK.h"
          "Source/VK/FenceVK.hpp"
          "Source/VK/ImplVK.cpp"
@@ -108,7 +155,7 @@ index 3a6c4139..c759c515 100644
          "Source/VK/MemoryAllocatorVK.h"
          "Source/VK/MemoryVK.h"
          "Source/VK/MemoryVK.hpp"
-@@ -1171,6 +1197,8 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
+@@ -1171,6 +1233,8 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
          "Source/Validation/FenceVal.h"
          "Source/Validation/FenceVal.hpp"
          "Source/Validation/ImplVal.cpp"
@@ -117,7 +164,7 @@ index 3a6c4139..c759c515 100644
          "Source/Validation/MemoryVal.h"
          "Source/Validation/MemoryVal.hpp"
          "Source/Validation/MicromapVal.h"
-@@ -1241,6 +1269,7 @@ set(NRI_EXTENSIONS
+@@ -1241,6 +1305,7 @@ set(NRI_EXTENSIONS
      "Include/Extensions/NRIHelper.h"
      "Include/Extensions/NRIImgui.h"
      "Include/Extensions/NRILegacy.h"
@@ -125,7 +172,7 @@ index 3a6c4139..c759c515 100644
      "Include/Extensions/NRILowLatency.h"
      "Include/Extensions/NRIMeshShader.h"
      "Include/Extensions/NRIRayTracing.h"
-@@ -1388,6 +1417,15 @@ if(NRI_ENABLE_AGILITY_SDK_SUPPORT)
+@@ -1388,6 +1453,15 @@ if(NRI_ENABLE_AGILITY_SDK_SUPPORT)
      )
  endif()
  
@@ -141,7 +188,7 @@ index 3a6c4139..c759c515 100644
  # Metal Shader Converter: "@rpath/libmetalirconverter.dylib" is found next to "libNRI" or in the app "Frameworks" folder
  if(NRI_ENABLE_METAL_SHADER_CONVERTER AND NOT NRI_STATIC_LIBRARY)
      if(IOS)
-@@ -1512,6 +1550,8 @@ if(NRI_ENABLE_SHADERMAKE)
+@@ -1512,6 +1586,8 @@ if(NRI_ENABLE_SHADERMAKE)
          "Shaders/Imgui.metal"
          "Shaders/Imgui.vs.hlsl"
          "Shaders/InternalMetal.metal"
@@ -150,7 +197,7 @@ index 3a6c4139..c759c515 100644
          "Shaders/NIS.hlsl"
          "Shaders/NIS.cs.hlsl"
      )
-@@ -1577,5 +1617,13 @@ if(NRI_ENABLE_SHADERMAKE)
+@@ -1577,5 +1653,13 @@ if(NRI_ENABLE_SHADERMAKE)
              ShaderMakeBlob
      )
  
@@ -166,7 +213,7 @@ index 3a6c4139..c759c515 100644
  endif()
 diff --git a/Include/Extensions/NRILoader.h b/Include/Extensions/NRILoader.h
 new file mode 100644
-index 00000000..e9c83f26
+index 00000000..27938891
 --- /dev/null
 +++ b/Include/Extensions/NRILoader.h
 @@ -0,0 +1,193 @@
@@ -246,7 +293,7 @@ index 00000000..e9c83f26
 +    GDEFLATE
 +);
 +
-+// Desired decompression: if not available, the next one is used in this order "GPU_DRIVER => GPU_SHADER => CPU"
++// Desired decompression: if not available, the next one is used in this order "GPU_SHADER => GPU_DRIVER => CPU" (D3D12: DirectStorage prefers the driver)
 +NriEnum(LoaderDecompression, uint8_t,
 +    AUTO,                                           // best available
 +    GPU,                                            // driver or shader ("WARNING" is reported if the CPU has to be used)
@@ -254,7 +301,7 @@ index 00000000..e9c83f26
 +);
 +
 +// Real decompression (constant during the lifetime of the loader)
-+// Corrupted data is reported as a failure, except "GPU_DRIVER" and D3D12 "GPU_SHADER": it's not detected and can even lead to "DEVICE_LOST"
++// Compressed data must be valid, checking the integrity is up to the app: only some problems are detected and reported as a failure, others lead to wrong data, a crash or "DEVICE_LOST"
 +NriEnum(LoaderDecompressionPath, uint8_t,
 +    NONE,                                           // for "LoaderCompression::NONE"
 +    CPU,                                            // in "UpdateLoader" (D3D12: in threads of DirectStorage, if "LoaderDecompression::CPU" is not requested)
@@ -267,7 +314,7 @@ index 00000000..e9c83f26
 +    Nri(LoaderSource) source;                       // of all requests
 +    Nri(LoaderPriority) priority;
 +    Nri(LoaderDecompression) decompression;         // desired, use "GetLoaderDecompressionPath" to query the real one
-+    uint32_t queuedRequestMaxNum;                   // number of requests "in-flight", must be in range [1; 2048]
++    uint32_t queuedRequestMaxNum;                   // number of requests "in-flight", must be in range [1; 4032]
 +    NriOptional uint32_t stagingBufferSize;         // desired, use "GetLoaderProps" to query the real one (0 - 32 MB). D3D12: shared by all loaders in the process, can be changed only if there are no loaders ("WARNING" is reported otherwise)
 +};
 +
@@ -1879,10 +1926,10 @@ index 00000000..11831c96
 +
 +#endif
 diff --git a/Source/D3D12/DeviceD3D12.h b/Source/D3D12/DeviceD3D12.h
-index 03518783..7e87d9d9 100644
+index 03518783..c9c44454 100644
 --- a/Source/D3D12/DeviceD3D12.h
 +++ b/Source/D3D12/DeviceD3D12.h
-@@ -49,6 +49,14 @@ struct DeviceD3D12 final : public DeviceBase {
+@@ -49,6 +49,15 @@ struct DeviceD3D12 final : public DeviceBase {
          return m_Pix;
      }
  
@@ -1891,13 +1938,14 @@ index 03518783..7e87d9d9 100644
 +        return m_DirectStorage.factory;
 +    }
 +
++    Result CreateDirectStorageFactory();
 +    Result DisableFalseDirectStorageErrors();
 +#endif
 +
      inline uint8_t GetTightAlignmentTier() const {
          return m_TightAlignmentTier;
      }
-@@ -144,6 +152,9 @@ struct DeviceD3D12 final : public DeviceBase {
+@@ -144,6 +153,9 @@ struct DeviceD3D12 final : public DeviceBase {
  #if NRI_ENABLE_IMGUI_EXTENSION
      Result FillFunctionTable(ImguiInterface& table) const override;
  #endif
@@ -1907,7 +1955,7 @@ index 03518783..7e87d9d9 100644
  
      // NRI
  
-@@ -169,6 +180,7 @@ private:
+@@ -169,6 +181,7 @@ private:
      void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
      void InitializeAmdExt(AGSContext* agsContext, bool isImported);
      void InitializePixExt();
@@ -1915,7 +1963,7 @@ index 03518783..7e87d9d9 100644
      Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
      HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
      HRESULT CreateVma();
-@@ -180,6 +192,10 @@ private:
+@@ -180,6 +193,10 @@ private:
      // Extension wrappers must be last among derived members to be destroyed
      PixExt m_Pix = {};
  
@@ -1927,7 +1975,7 @@ index 03518783..7e87d9d9 100644
      NvExt m_NvExt = {};
  #endif
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index f81436b9..3e47756c 100644
+index f81436b9..e3ed2072 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
 @@ -519,6 +519,10 @@ DeviceD3D12::~DeviceD3D12() {
@@ -1935,7 +1983,7 @@ index f81436b9..3e47756c 100644
  #endif
  
 +#if NRI_ENABLE_LOADER_EXTENSION
-+    m_DirectStorage.factory = nullptr; // holds a reference to the device, which must be destroyed before unloading extensions
++    m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
 +#endif
 +
      for (TransferContextD3D12* context : m_TransferContexts)
@@ -1954,41 +2002,55 @@ index f81436b9..3e47756c 100644
      m_Desc.features.meshShader = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
      m_Desc.features.lowLatency = HasNvExt();
 +#if NRI_ENABLE_LOADER_EXTENSION
-+    m_Desc.features.loader = m_DirectStorage.factory != nullptr;
++    m_Desc.features.loader = m_DirectStorage.getFactory != nullptr;
 +#endif
      m_Desc.features.componentSwizzle = true;
      m_Desc.features.filterOpMinMax = levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_11_1 ? true : false;
      m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
-@@ -2365,6 +2373,56 @@ void DeviceD3D12::InitializePixExt() {
+@@ -2365,6 +2373,70 @@ void DeviceD3D12::InitializePixExt() {
      m_Pix.library = pixLibrary;
  }
  
 +void DeviceD3D12::InitializeDirectStorageExt() {
 +#if NRI_ENABLE_LOADER_EXTENSION
 +    // Load library
-+    Library* directStorageLibrary = LoadSharedLibrary("dstorage.dll"); // loads "dstoragecore.dll" on demand
++    Library* directStorageLibrary = LoadSharedLibrary("dstorage.dll");
 +    if (!directStorageLibrary) {
 +        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstorage.dll' is not found");
 +        return;
 +    }
 +
 +    m_DirectStorage.library = directStorageLibrary;
-+
-+    std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
-+
-+    DSTORAGE_GETFACTORY getFactory = (DSTORAGE_GETFACTORY)GetSharedLibraryFunction(*directStorageLibrary, "DStorageGetFactory");
-+    HRESULT hr = getFactory ? getFactory(IID_PPV_ARGS(&m_DirectStorage.factory)) : E_NOINTERFACE;
-+    if (FAILED(hr)) {
-+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' failed, result = 0x%08X", hr);
++    m_DirectStorage.coreLibrary = LoadSharedLibrary("dstoragecore.dll");
++    if (!m_DirectStorage.coreLibrary) {
++        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstoragecore.dll' is not found");
 +        return;
 +    }
 +
-+    // The only reference means that the factory has just been created
-+    m_DirectStorage.factory->AddRef();
-+    if (m_DirectStorage.factory->Release() == 1)
-+        DirectStorageExt::stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
++    m_DirectStorage.getFactory = (DSTORAGE_GETFACTORY)GetSharedLibraryFunction(*directStorageLibrary, "DStorageGetFactory");
++    if (!m_DirectStorage.getFactory)
++        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' is not found");
 +#endif
 +}
++
++#if NRI_ENABLE_LOADER_EXTENSION
++
++// The factory has threads, i.e. it must not be created if the extension is not used
++Result DeviceD3D12::CreateDirectStorageFactory() {
++    std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
++
++    if (m_DirectStorage.factory)
++        return Result::SUCCESS;
++
++    HRESULT hr = m_DirectStorage.getFactory(IID_PPV_ARGS(&m_DirectStorage.factory));
++    NRI_RETURN_ON_BAD_HRESULT(this, hr, "DStorageGetFactory");
++
++    m_DirectStorage.ResetStagingBufferSizeIfUnique();
++
++    return Result::SUCCESS;
++}
++
++#endif
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
 +Result DeviceD3D12::DisableFalseDirectStorageErrors() {
@@ -2243,10 +2305,10 @@ index 00000000..acbd85eb
 +#endif
 diff --git a/Source/D3D12/LoaderD3D12.hpp b/Source/D3D12/LoaderD3D12.hpp
 new file mode 100644
-index 00000000..efad2ae1
+index 00000000..311cb73b
 --- /dev/null
 +++ b/Source/D3D12/LoaderD3D12.hpp
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,411 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -2326,6 +2388,10 @@ index 00000000..efad2ae1
 +}
 +
 +Result LoaderFileD3D12::Create(const char* path) {
++    Result result = m_Device.CreateDirectStorageFactory();
++    if (result != Result::SUCCESS)
++        return result;
++
 +    size_t length = strlen(path) + 1;
 +    Scratch<wchar_t> pathW = NRI_ALLOCATE_SCRATCH(m_Device, wchar_t, length);
 +    ConvertLoaderPath(path, pathW, length);
@@ -2354,6 +2420,10 @@ index 00000000..efad2ae1
 +}
 +
 +Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
++    Result result = m_Device.CreateDirectStorageFactory();
++    if (result != Result::SUCCESS)
++        return result;
++
 +    IDStorageFactory1* factory = m_Device.GetDirectStorageFactory();
 +
 +    m_Source = loaderDesc.source;
@@ -2400,7 +2470,7 @@ index 00000000..efad2ae1
 +    HRESULT hr = factory->CreateStatusArray(loaderDesc.queuedRequestMaxNum, nullptr, IID_PPV_ARGS(&m_StatusArray));
 +    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::CreateStatusArray");
 +
-+    Result result = m_Device.DisableFalseDirectStorageErrors();
++    result = m_Device.DisableFalseDirectStorageErrors();
 +    if (result != Result::SUCCESS)
 +        return result;
 +
@@ -2651,7 +2721,7 @@ index 00000000..efad2ae1
 +
 +#endif
 diff --git a/Source/D3D12/SharedD3D12.h b/Source/D3D12/SharedD3D12.h
-index ba5f761e..2e6c357c 100644
+index ba5f761e..9e52a7d5 100644
 --- a/Source/D3D12/SharedD3D12.h
 +++ b/Source/D3D12/SharedD3D12.h
 @@ -8,6 +8,10 @@
@@ -2665,7 +2735,7 @@ index ba5f761e..2e6c357c 100644
  #include <mutex>
  
  // Non-Agility diagnostics accept an opaque factory pointer
-@@ -284,4 +288,29 @@ struct PixExt {
+@@ -284,4 +288,51 @@ struct PixExt {
      nri::Library* library;
  };
  
@@ -2675,19 +2745,41 @@ index ba5f761e..2e6c357c 100644
 +
 +struct DirectStorageExt {
 +    inline ~DirectStorageExt() {
-+        factory = nullptr;
++        ReleaseFactory();
++
++        if (coreLibrary)
++            UnloadSharedLibrary(*coreLibrary);
 +
 +        if (library)
 +            UnloadSharedLibrary(*library);
 +    }
 +
++    // If there are no other references, the factory has just been created or is about to be destroyed (the app can have one too)
++    inline void ResetStagingBufferSizeIfUnique() {
++        factory->AddRef();
++        if (factory->Release() == 1)
++            stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
++    }
++
++    inline void ReleaseFactory() {
++        if (!factory)
++            return;
++
++        std::lock_guard<std::mutex> processLock(processMutex);
++
++        ResetStagingBufferSizeIfUnique();
++        factory = nullptr;
++    }
++
 +    // Process-wide, because the factory is
 +    inline static std::mutex processMutex;
-+    inline static uint32_t stagingBufferSize = 0; // can't be queried
++    inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried, the app must not change it
 +    inline static uint32_t loaderNum = 0;
 +
-+    ComPtr<IDStorageFactory1> factory; // process-wide
++    ComPtr<IDStorageFactory1> factory; // process-wide, created on demand
++    DSTORAGE_GETFACTORY getFactory = nullptr;
 +    nri::Library* library = nullptr;
++    nri::Library* coreLibrary = nullptr;
 +    Lock lock;
 +    bool areFalseErrorsDisabled = false; // lock
 +};
@@ -2815,397 +2907,21 @@ index 83807aa3..48cfe55b 100644
      inline virtual Result FillFunctionTable(LowLatencyInterface&) const {
          return Result::UNSUPPORTED;
      }
-diff --git a/Source/Shared/GDeflate.hpp b/Source/Shared/GDeflate.hpp
-new file mode 100644
-index 00000000..b2d41aca
---- /dev/null
-+++ b/Source/Shared/GDeflate.hpp
-@@ -0,0 +1,372 @@
-+// © 2026 NVIDIA Corporation
-+
-+// GDeflate decompression on the CPU (see "Loader.cs.hlsl" for the format). Input is never trusted: reads and writes are always in bounds
-+
-+constexpr uint32_t GDEFLATE_TILE_SIZE = 65536;
-+constexpr uint32_t GDEFLATE_STREAM_NUM = 32;
-+constexpr uint32_t GDEFLATE_MAX_CODE_LENGTH = 15;
-+constexpr uint32_t GDEFLATE_MAX_LITERAL_NUM = 288;
-+constexpr uint32_t GDEFLATE_MAX_DISTANCE_NUM = 32;
-+constexpr uint32_t GDEFLATE_LITERAL_TABLE_BITS = 10;
-+constexpr uint32_t GDEFLATE_DISTANCE_TABLE_BITS = 8;
-+constexpr uint32_t GDEFLATE_LENGTH_TABLE_BITS = 7;
-+
-+// Entry: value (16 bits), flags (8 bits), number of extra bits (4 or 5 bits), code length (4 bits)
-+constexpr uint32_t GDEFLATE_LITERAL = 1u << 15;
-+constexpr uint32_t GDEFLATE_LONG_CODE = 1u << 14; // longer than the table index
-+constexpr uint32_t GDEFLATE_END_OF_BLOCK = 1u << 13;
-+
-+struct GDeflateTable {
-+    std::array<uint32_t, 1 << GDEFLATE_LITERAL_TABLE_BITS> entries;
-+    std::array<uint32_t, GDEFLATE_MAX_LITERAL_NUM> sortedEntries; // by code
-+    std::array<uint16_t, GDEFLATE_MAX_CODE_LENGTH + 1> codeNums;
-+    uint32_t indexMask;
-+};
-+
-+struct nri::GDeflateDecoder { // forward declared in "LoaderInterface.h"
-+    GDeflateTable literals; // and lengths
-+    GDeflateTable distances;
-+    GDeflateTable codeLengths;
-+};
-+
-+struct GDeflateStreams {
-+    std::array<uint64_t, GDEFLATE_STREAM_NUM> bits;
-+    std::array<uint32_t, GDEFLATE_STREAM_NUM> bitNums; // at least 32 between symbols
-+    const uint8_t* src;
-+    const uint8_t* srcEnd;
-+    uint32_t missingWordNum; // streams are refilled in advance, i.e. it's not always an error
-+
-+    inline void Refill(uint32_t i) {
-+        if (bitNums[i] >= 32)
-+            return;
-+
-+        uint32_t word = 0;
-+        if (srcEnd - src >= 4) {
-+            memcpy(&word, src, sizeof(word));
-+            src += 4;
-+        } else
-+            missingWordNum++;
-+
-+        bits[i] |= uint64_t(word) << bitNums[i];
-+        bitNums[i] += 32;
-+    }
-+
-+    inline uint32_t Read(uint32_t i, uint32_t bitNum) { // [0; 32)
-+        uint32_t value = (uint32_t)bits[i] & ((1u << bitNum) - 1);
-+        bits[i] >>= bitNum;
-+        bitNums[i] -= bitNum;
-+
-+        return value;
-+    }
-+};
-+
-+static inline uint32_t GetGDeflateLiteralEntry(uint32_t symbol) {
-+    if (symbol < 256)
-+        return (symbol << 16) | GDEFLATE_LITERAL;
-+
-+    if (symbol == 256)
-+        return GDEFLATE_END_OF_BLOCK;
-+
-+    // Unlike in DEFLATE, the last lengths are "3 + 16 bits"
-+    uint32_t n = symbol - 257;
-+    if (n >= 28)
-+        return (3 << 16) | (16 << 4);
-+
-+    if (n < 8)
-+        return (3 + n) << 16;
-+
-+    uint32_t extraBitNum = (n >> 2) - 1;
-+
-+    return ((3 + ((4 + (n & 3)) << extraBitNum)) << 16) | (extraBitNum << 4);
-+}
-+
-+static inline uint32_t GetGDeflateDistanceEntry(uint32_t symbol) {
-+    if (symbol < 4)
-+        return (1 + symbol) << 16;
-+
-+    uint32_t extraBitNum = (symbol >> 1) - 1;
-+
-+    return ((1 + ((2 + (symbol & 1)) << extraBitNum)) << 16) | (extraBitNum << 4);
-+}
-+
-+static inline uint32_t GetGDeflateCodeLengthEntry(uint32_t symbol) {
-+    return symbol << 16;
-+}
-+
-+template <typename GetEntry>
-+static bool BuildGDeflateTable(GDeflateTable& table, uint32_t indexBitNum, const uint8_t* codeLengths, uint32_t symbolNum, GetEntry getEntry) {
-+    table.indexMask = (1u << indexBitNum) - 1;
-+
-+    // Codes per length
-+    table.codeNums = {};
-+    for (uint32_t i = 0; i < symbolNum; i++)
-+        table.codeNums[codeLengths[i]]++;
-+
-+    table.codeNums[0] = 0;
-+
-+    // First code and index per length. An incomplete set of codes is allowed, unused codes are detected by "codeLength = 0"
-+    std::array<uint32_t, GDEFLATE_MAX_CODE_LENGTH + 1> nextCodes = {};
-+    std::array<uint32_t, GDEFLATE_MAX_CODE_LENGTH + 1> nextIndices = {};
-+    uint32_t code = 0;
-+    uint32_t index = 0;
-+    for (uint32_t i = 1; i <= GDEFLATE_MAX_CODE_LENGTH; i++) {
-+        code <<= 1;
-+        nextCodes[i] = code;
-+        nextIndices[i] = index;
-+        code += table.codeNums[i];
-+        index += table.codeNums[i];
-+
-+        if (code > (1u << i))
-+            return false;
-+    }
-+
-+    std::fill_n(table.entries.data(), size_t(1) << indexBitNum, 0u);
-+
-+    for (uint32_t i = 0; i < symbolNum; i++) {
-+        uint32_t codeLength = codeLengths[i];
-+        if (!codeLength)
-+            continue;
-+
-+        uint32_t entry = getEntry(i) | codeLength;
-+        table.sortedEntries[nextIndices[codeLength]++] = entry;
-+
-+        // Codes start with the most significant bit
-+        uint32_t reversedCode = 0;
-+        code = nextCodes[codeLength]++;
-+        for (uint32_t j = 0; j < codeLength; j++)
-+            reversedCode |= ((code >> j) & 1) << (codeLength - 1 - j);
-+
-+        if (codeLength > indexBitNum)
-+            table.entries[reversedCode & table.indexMask] = GDEFLATE_LONG_CODE;
-+        else {
-+            for (uint32_t j = reversedCode; j <= table.indexMask; j += 1u << codeLength)
-+                table.entries[j] = entry;
-+        }
-+    }
-+
-+    return true;
-+}
-+
-+static uint32_t FindGDeflateLongCode(const GDeflateTable& table, uint32_t bits) {
-+    uint32_t code = 0;
-+    uint32_t firstCode = 0;
-+    uint32_t firstIndex = 0;
-+    for (uint32_t i = 1; i <= GDEFLATE_MAX_CODE_LENGTH; i++) {
-+        code = (code << 1) | (bits & 1);
-+        bits >>= 1;
-+        firstCode <<= 1;
-+
-+        uint32_t codeNum = table.codeNums[i];
-+        if (code - firstCode < codeNum)
-+            return table.sortedEntries[firstIndex + code - firstCode];
-+
-+        firstCode += codeNum;
-+        firstIndex += codeNum;
-+    }
-+
-+    return 0;
-+}
-+
-+// Returns an entry with "0" code length if the code is unused
-+static inline uint32_t DecodeGDeflateSymbol(GDeflateStreams& streams, uint32_t i, const GDeflateTable& table) {
-+    uint32_t bits = (uint32_t)streams.bits[i];
-+    uint32_t entry = table.entries[bits & table.indexMask];
-+    if (entry & GDEFLATE_LONG_CODE)
-+        entry = FindGDeflateLongCode(table, bits);
-+
-+    uint32_t codeLength = entry & 0xF;
-+    streams.bits[i] >>= codeLength;
-+    streams.bitNums[i] -= codeLength;
-+
-+    return entry;
-+}
-+
-+static bool ReadGDeflateTables(GDeflateDecoder& decoder, GDeflateStreams& streams) {
-+    uint32_t literalNum = 257 + streams.Read(0, 5);
-+    uint32_t distanceNum = 1 + streams.Read(0, 5);
-+    uint32_t codeLengthNum = 4 + streams.Read(0, 4);
-+    streams.Refill(0);
-+
-+    // Lengths of the codes used to compress code lengths
-+    constexpr std::array<uint8_t, 19> order = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-+    std::array<uint8_t, order.size()> codeLengthLengths = {};
-+    for (uint32_t i = 0; i < codeLengthNum; i++) {
-+        codeLengthLengths[order[i]] = (uint8_t)streams.Read(i, 3);
-+        streams.Refill(i);
-+    }
-+
-+    if (!BuildGDeflateTable(decoder.codeLengths, GDEFLATE_LENGTH_TABLE_BITS, codeLengthLengths.data(), (uint32_t)codeLengthLengths.size(), GetGDeflateCodeLengthEntry))
-+        return false;
-+
-+    // Code lengths
-+    std::array<uint8_t, GDEFLATE_MAX_LITERAL_NUM + GDEFLATE_MAX_DISTANCE_NUM> codeLengths;
-+    uint32_t codeNum = literalNum + distanceNum;
-+    uint32_t stream = 0;
-+    for (uint32_t i = 0; i < codeNum;) {
-+        uint32_t entry = DecodeGDeflateSymbol(streams, stream, decoder.codeLengths);
-+        if (!(entry & 0xF))
-+            return false;
-+
-+        uint32_t symbol = entry >> 16;
-+        uint32_t num = 1;
-+        uint8_t codeLength = (uint8_t)symbol;
-+        if (symbol == 16) {
-+            if (i == 0)
-+                return false;
-+
-+            num = 3 + streams.Read(stream, 2);
-+            codeLength = codeLengths[i - 1];
-+        } else if (symbol > 16) {
-+            num = symbol == 17 ? (3 + streams.Read(stream, 3)) : (11 + streams.Read(stream, 7));
-+            codeLength = 0;
-+        }
-+
-+        if (num > codeNum - i)
-+            return false;
-+
-+        std::fill_n(codeLengths.data() + i, num, codeLength);
-+        i += num;
-+
-+        streams.Refill(stream);
-+        stream = (stream + 1) % GDEFLATE_STREAM_NUM;
-+    }
-+
-+    return BuildGDeflateTable(decoder.literals, GDEFLATE_LITERAL_TABLE_BITS, codeLengths.data(), literalNum, GetGDeflateLiteralEntry)
-+        && BuildGDeflateTable(decoder.distances, GDEFLATE_DISTANCE_TABLE_BITS, codeLengths.data() + literalNum, distanceNum, GetGDeflateDistanceEntry);
-+}
-+
-+static bool SetFixedGDeflateTables(GDeflateDecoder& decoder) {
-+    std::array<uint8_t, GDEFLATE_MAX_LITERAL_NUM> codeLengths;
-+    for (uint32_t i = 0; i < GDEFLATE_MAX_LITERAL_NUM; i++)
-+        codeLengths[i] = i < 144 ? 8 : (i < 256 ? 9 : (i < 280 ? 7 : 8));
-+
-+    bool isValid = BuildGDeflateTable(decoder.literals, GDEFLATE_LITERAL_TABLE_BITS, codeLengths.data(), GDEFLATE_MAX_LITERAL_NUM, GetGDeflateLiteralEntry);
-+    codeLengths.fill(5);
-+
-+    return isValid && BuildGDeflateTable(decoder.distances, GDEFLATE_DISTANCE_TABLE_BITS, codeLengths.data(), GDEFLATE_MAX_DISTANCE_NUM, GetGDeflateDistanceEntry);
-+}
-+
-+// Data after the match can be already written, because matches are delayed
-+static inline void CopyGDeflateMatch(uint8_t* dst, uint32_t distance, uint32_t size) {
-+    const uint8_t* src = dst - distance;
-+
-+    if (distance == 1) {
-+        memset(dst, *src, size);
-+
-+        return;
-+    }
-+
-+    if (distance >= 8) {
-+        for (; size >= 8; size -= 8) {
-+            memcpy(dst, src, 8);
-+            dst += 8;
-+            src += 8;
-+        }
-+    }
-+
-+    for (; size; size--)
-+        *dst++ = *src++;
-+}
-+
-+// "dst" can be any memory which is fast to read, "dstSize" is the exact decompressed size
-+static bool DecompressGDeflateTile(GDeflateDecoder& decoder, const uint8_t* src, uint32_t srcSize, uint8_t* dst, uint32_t dstSize) {
-+    struct Match {
-+        uint32_t offset;
-+        uint32_t size;
-+    };
-+
-+    std::array<Match, GDEFLATE_STREAM_NUM> matches;
-+
-+    GDeflateStreams streams = {};
-+    streams.src = src;
-+    streams.srcEnd = src + srcSize;
-+
-+    for (uint32_t i = 0; i < GDEFLATE_STREAM_NUM; i++)
-+        streams.Refill(i);
-+
-+    uint32_t offset = 0;
-+    bool isLastBlock = false;
-+    while (!isLastBlock) {
-+        // Every block reads at least 3 bits, i.e. endless loops are not possible
-+        if (streams.missingWordNum > GDEFLATE_STREAM_NUM)
-+            return false;
-+
-+        isLastBlock = streams.Read(0, 1) != 0;
-+        uint32_t type = streams.Read(0, 2);
-+        streams.Refill(0);
-+
-+        if (type == 0) { // uncompressed
-+            uint32_t size = streams.Read(0, 16);
-+            if (size > dstSize - offset)
-+                return false;
-+
-+            // The first stream is refilled after the first byte
-+            for (uint32_t i = 0; i < size; i++) {
-+                uint32_t stream = i % GDEFLATE_STREAM_NUM;
-+                dst[offset++] = (uint8_t)streams.Read(stream, 8);
-+                streams.Refill(stream);
-+            }
-+
-+            streams.Refill(0);
-+
-+            continue;
-+        }
-+
-+        if (type == 1) {
-+            if (!SetFixedGDeflateTables(decoder))
-+                return false;
-+        } else if (type == 2) {
-+            if (!ReadGDeflateTables(decoder, streams))
-+                return false;
-+        } else
-+            return false;
-+
-+        // A length is followed by its distance in the next round of the same stream
-+        uint32_t matchMask = 0;
-+        uint32_t stream = 0;
-+        uint32_t drainNum = 0; // streams to visit after the end of the block
-+        while (true) {
-+            uint32_t streamBit = 1u << stream;
-+
-+            if (matchMask & streamBit) {
-+                uint32_t entry = DecodeGDeflateSymbol(streams, stream, decoder.distances);
-+                uint32_t distance = (entry >> 16) + streams.Read(stream, (entry >> 4) & 0x1F);
-+                const Match& match = matches[stream];
-+                if (!(entry & 0xF) || distance > match.offset)
-+                    return false;
-+
-+                CopyGDeflateMatch(dst + match.offset, distance, match.size);
-+                matchMask &= ~streamBit;
-+            } else if (!drainNum) {
-+                uint32_t entry = DecodeGDeflateSymbol(streams, stream, decoder.literals);
-+                if (entry & GDEFLATE_LITERAL) {
-+                    if (offset == dstSize)
-+                        return false;
-+
-+                    dst[offset++] = (uint8_t)(entry >> 16);
-+                } else if (entry & GDEFLATE_END_OF_BLOCK)
-+                    drainNum = GDEFLATE_STREAM_NUM + 1;
-+                else {
-+                    uint32_t size = (entry >> 16) + streams.Read(stream, (entry >> 4) & 0x1F);
-+                    if (!(entry & 0xF) || size > dstSize - offset)
-+                        return false;
-+
-+                    matches[stream] = {offset, size};
-+                    matchMask |= streamBit;
-+                    offset += size;
-+                }
-+            }
-+
-+            streams.Refill(stream);
-+            stream = (stream + 1) % GDEFLATE_STREAM_NUM;
-+
-+            if (drainNum && (--drainNum == 0 || !matchMask))
-+                break;
-+        }
-+
-+        if (streams.missingWordNum > GDEFLATE_STREAM_NUM)
-+            return false;
-+    }
-+
-+    return offset == dstSize;
-+}
 diff --git a/Source/Shared/LoaderInterface.h b/Source/Shared/LoaderInterface.h
 new file mode 100644
-index 00000000..845cea8d
+index 00000000..3979d8d8
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.h
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,461 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
 +
-+#    if defined(__linux__) && !defined(__ANDROID__)
++#    if defined(_WIN32)
++#        include <winioctl.h> // FSCTL_MANAGE_BYPASS_IO
++#    elif defined(__linux__) && !defined(__ANDROID__)
 +#        define NRI_LOADER_KERNEL_AIO 1 // "libaio" is just a thin wrapper
 +#        include <linux/aio_abi.h>
 +#    elif defined(__APPLE__)
@@ -3213,15 +2929,18 @@ index 00000000..845cea8d
 +#        include <aio.h>
 +#    endif
 +
++struct libdeflate_gdeflate_decompressor;
++
 +namespace nri {
 +
-+constexpr uint32_t LOADER_REQUEST_MAX_NUM = 2048;
++constexpr uint32_t LOADER_REQUEST_MAX_NUM = 4032;
 +constexpr uint32_t LOADER_SIGNAL_FENCE_MAX_NUM = 64;
 +constexpr uint32_t LOADER_SUBMISSION_MAX_NUM = 4;
-+constexpr uint32_t LOADER_TILE_SIZE = 65536;          // "GDEFLATE"
-+constexpr uint32_t LOADER_ROW_ALIGNMENT = 256;        // "TEXTURE_REGION" and "TEXTURE_MIPS"
-+constexpr uint32_t LOADER_PLACEMENT_ALIGNMENT = 512;  // same as above, and for all allocations from the staging buffer
-+constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;      // unbuffered reads
++constexpr uint32_t LOADER_TILE_SIZE = 65536;           // "GDEFLATE"
++constexpr uint32_t LOADER_ROW_ALIGNMENT = 256;         // "TEXTURE_REGION" and "TEXTURE_MIPS"
++constexpr uint32_t LOADER_PLACEMENT_ALIGNMENT = 512;   // same as above, and for all allocations from the staging buffer
++constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;       // unbuffered reads
++constexpr uint32_t LOADER_READ_MAX_SIZE = 1024 * 1024; // of merged requests
 +constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024;     // thread groups
 +constexpr uint32_t LOADER_TILE_STEP_MAX_NUM = 1 << 16; // valid tiles need less than 25K, limits the time spent on corrupted data
 +constexpr uint32_t LOADER_STAGING_BUFFER_SIZE = 32 * 1024 * 1024;
@@ -3420,8 +3139,6 @@ index 00000000..845cea8d
 +//============================================================================================================================================================================================
 +#pragma region[  Decompression on the host  ]
 +
-+struct GDeflateDecoder;
-+
 +struct LoaderDecoder {
 +    inline LoaderDecoder(Device& device)
 +        : m_Device(device)
@@ -3435,7 +3152,7 @@ index 00000000..845cea8d
 +
 +private:
 +    Device& m_Device;
-+    GDeflateDecoder* m_GDeflate = nullptr;
++    libdeflate_gdeflate_decompressor* m_GDeflate = nullptr;
 +    Vector<uint8_t> m_TileMemory; // for write-combined memory
 +};
 +
@@ -3447,8 +3164,8 @@ index 00000000..845cea8d
 +enum class LoaderRequestState : uint8_t {
 +    PENDING,
 +    READING,
-+    READY,          // source data is available
-+    COPYING,        // has work for the GPU
++    READY,   // source data is available
++    COPYING, // has work for the GPU
 +    DONE
 +};
 +
@@ -3457,7 +3174,9 @@ index 00000000..845cea8d
 +    LoaderRead read;
 +    const uint8_t* data;
 +    LoaderBatch batch;
-+    uint64_t readEnd; // in the read buffer, 0 - unused
++    uint64_t readEnd;    // in the read buffer, 0 - unused
++    uint32_t readOffset; // in "read", if merged
++    uint32_t mergedNum;  // number of next requests using "read"
 +    uint64_t stagingOffset;
 +    uint64_t outputOffset; // decompression on the GPU
 +    uint32_t tileOffset;
@@ -3592,7 +3311,7 @@ index 00000000..845cea8d
 +
 +private:
 +    void StartReads();
-+    void CheckRead(LoaderRequest& request);
++    void CheckRead(LoaderRequest& request, int64_t result);
 +    void CopyOnHost(LoaderRequest& request);
 +    void FailRequest(LoaderRequest& request, const char* reason, int32_t error = 0);
 +    bool Stage(LoaderRequest& request);
@@ -3605,8 +3324,8 @@ index 00000000..845cea8d
 +    LoaderDesc m_Desc = {};
 +    Device& m_Device;
 +    const CoreInterface& m_iCore;
-+    Vector<LoaderTileDesc> m_Tiles; // of the current submission
-+    Vector<uint8_t> m_HostMemory;   // for "CopyFromHost", allocated on demand
++    Vector<LoaderTileDesc> m_Tiles;                // of the current submission
++    Vector<uint8_t> m_HostMemory;                  // for "CopyFromHost", allocated on demand
 +    std::array<Descriptor*, 3> m_Descriptors = {}; // "Input", "Output" and "Status"
 +    Buffer* m_StagingBuffer = nullptr;
 +    Buffer* m_InputBuffer = nullptr; // mirrors "m_StagingBuffer"
@@ -3621,8 +3340,8 @@ index 00000000..845cea8d
 +    LoaderDecoder m_Decoder;
 +    LoaderRing m_ReadRing;
 +    LoaderRing m_StagingRing;
-+    Vector<LoaderRequest> m_Requests;   // ring
-+    Vector<LoaderBatchState> m_Batches; // ring
++    Vector<LoaderRequest> m_Requests;       // ring
++    Vector<LoaderBatchState> m_Batches;     // ring
 +    Vector<FenceSubmitDesc> m_WaitFences;   // of the current submission
 +    Vector<FenceSubmitDesc> m_SignalFences; // of the current submission
 +    uint8_t* m_ReadBuffer = nullptr;
@@ -3657,10 +3376,10 @@ index 00000000..845cea8d
 +#endif
 diff --git a/Source/Shared/LoaderInterface.hpp b/Source/Shared/LoaderInterface.hpp
 new file mode 100644
-index 00000000..374f02da
+index 00000000..c39fcd42
 --- /dev/null
 +++ b/Source/Shared/LoaderInterface.hpp
-@@ -0,0 +1,1268 @@
+@@ -0,0 +1,1308 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -3669,9 +3388,7 @@ index 00000000..374f02da
 +#        include "Loader.cs.spirv.h"
 +#    endif
 +
-+#    include "GDeflate.hpp"
-+
-+static_assert(LOADER_TILE_SIZE == GDEFLATE_TILE_SIZE, "Must be equal");
++#    include "libdeflate.h"
 +
 +//============================================================================================================================================================================================
 +#pragma region[  Files  ]
@@ -3708,6 +3425,18 @@ index 00000000..374f02da
 +    }
 +
 +    m_Size = size.QuadPart;
++
++    // Reads are up to 2x cheaper for the host without file system filters. It's not an error if the OS, the drive or a filter doesn't support this
++#        ifdef FSCTL_MANAGE_BYPASS_IO // Windows 11 SDK
++    FS_BPIO_INPUT bypassInput = {};
++    bypassInput.Operation = FS_BPIO_OP_ENABLE;
++
++    FS_BPIO_OUTPUT bypassOutput = {};
++    OVERLAPPED overlapped = {};
++    DWORD bypassOutputSize = 0;
++    if (!DeviceIoControl(m_File, FSCTL_MANAGE_BYPASS_IO, &bypassInput, sizeof(bypassInput), &bypassOutput, sizeof(bypassOutput), nullptr, &overlapped) && GetLastError() == ERROR_IO_PENDING)
++        GetOverlappedResult(m_File, &overlapped, &bypassOutputSize, TRUE);
++#        endif
 +
 +    // Without a completion port, pending reads get canceled if the thread, which has started them, exits
 +    m_CompletionPort = CreateIoCompletionPort(m_File, nullptr, 0, 1);
@@ -4019,11 +3748,11 @@ index 00000000..374f02da
 +}
 +
 +LoaderDecoder::~LoaderDecoder() {
-+    Destroy(((DeviceBase&)m_Device).GetAllocationCallbacks(), m_GDeflate);
++    libdeflate_free_gdeflate_decompressor(m_GDeflate);
 +}
 +
 +Result LoaderDecoder::Create() {
-+    m_GDeflate = Allocate<GDeflateDecoder>(((DeviceBase&)m_Device).GetAllocationCallbacks());
++    m_GDeflate = libdeflate_alloc_gdeflate_decompressor();
 +    if (!m_GDeflate)
 +        return Result::OUT_OF_MEMORY;
 +
@@ -4042,7 +3771,13 @@ index 00000000..374f02da
 +
 +        // Decompression reads already decompressed data, which is slow in write-combined memory
 +        uint8_t* tileMemory = isWriteCombined ? m_TileMemory.data() : dst + tileDesc.outputOffset;
-+        if (!DecompressGDeflateTile(*m_GDeflate, src + tileDesc.inputOffset, tileDesc.inputSize, tileMemory, tileDesc.outputSize))
++        libdeflate_gdeflate_in_page page = {};
++        page.data = src + tileDesc.inputOffset;
++        page.nbytes = tileDesc.inputSize;
++
++        size_t outputSize = 0;
++        libdeflate_result result = libdeflate_gdeflate_decompress(m_GDeflate, &page, 1, tileMemory, tileDesc.outputSize, &outputSize);
++        if (result != LIBDEFLATE_SUCCESS || outputSize != tileDesc.outputSize)
 +            return false;
 +
 +        if (isWriteCombined)
@@ -4194,7 +3929,7 @@ index 00000000..374f02da
 +
 +    // Decompression on the GPU
 +    if (loaderDesc.decompression != LoaderDecompression::CPU) {
-+        constexpr std::array<LoaderDecompressionPath, 2> decompressionPaths = {LoaderDecompressionPath::GPU_DRIVER, LoaderDecompressionPath::GPU_SHADER};
++        constexpr std::array<LoaderDecompressionPath, 2> decompressionPaths = {LoaderDecompressionPath::GPU_SHADER, LoaderDecompressionPath::GPU_DRIVER}; // the shader is up to 2.7x faster on NVIDIA
 +        for (LoaderDecompressionPath decompressionPath : decompressionPaths) {
 +            result = CreateDecompression(decompressionPath);
 +            if (result == Result::SUCCESS) {
@@ -4417,34 +4152,55 @@ index 00000000..374f02da
 +}
 +
 +void LoaderImpl::StartReads() {
-+    for (; m_StartedRequestNum < m_SubmittedRequestNum; m_StartedRequestNum++) {
++    while (m_StartedRequestNum < m_SubmittedRequestNum) {
 +        LoaderRequest& request = m_Requests[m_StartedRequestNum % m_Requests.size()];
-+        if (request.state != LoaderRequestState::PENDING)
-+            continue;
++        if (request.state != LoaderRequestState::PENDING || request.isCanceled) {
++            if (request.state == LoaderRequestState::PENDING)
++                request.state = LoaderRequestState::READY;
 +
-+        if (request.isCanceled) {
-+            request.state = LoaderRequestState::READY;
++            m_StartedRequestNum++;
 +            continue;
 +        }
 +
-+        uint64_t offset = AlignDown(request.desc.srcFileOffset, LOADER_READ_ALIGNMENT);
-+        uint32_t padding = (uint32_t)(request.desc.srcFileOffset - offset);
-+        uint32_t size = Align(padding + request.desc.srcSize, LOADER_READ_ALIGNMENT);
++        uint64_t begin = AlignDown(request.desc.srcFileOffset, LOADER_READ_ALIGNMENT);
++        uint64_t end = AlignDown(request.desc.srcFileOffset + request.desc.srcSize + LOADER_READ_ALIGNMENT - 1, LOADER_READ_ALIGNMENT); // "Align" is 32-bit in 32-bit builds
++
++        // Starting a read is expensive for the host: next requests are included if there are no gaps in the file
++        uint64_t readMaxSize = std::min<uint64_t>(m_ReadRing.size / LOADER_SUBMISSION_MAX_NUM, LOADER_READ_MAX_SIZE);
++        uint32_t mergedNum = 0;
++        for (uint64_t i = m_StartedRequestNum + 1; i < m_SubmittedRequestNum; i++) {
++            const LoaderRequest& next = m_Requests[i % m_Requests.size()];
++            uint64_t nextEnd = AlignDown(next.desc.srcFileOffset + next.desc.srcSize + LOADER_READ_ALIGNMENT - 1, LOADER_READ_ALIGNMENT);
++
++            bool isAdjacent = next.desc.srcFile == request.desc.srcFile && next.desc.srcFileOffset >= begin && AlignDown(next.desc.srcFileOffset, LOADER_READ_ALIGNMENT) <= end;
++            if (!isAdjacent || next.state != LoaderRequestState::PENDING || next.isCanceled || std::max(end, nextEnd) - begin > readMaxSize)
++                break;
++
++            end = std::max(end, nextEnd);
++            mergedNum++;
++        }
 +
 +        LoaderRing readRing = m_ReadRing;
 +        uint64_t readOffset = 0;
-+        if (!readRing.Allocate(size, readOffset))
++        if (!readRing.Allocate(end - begin, readOffset))
 +            break;
 +
 +        uint8_t* memory = m_ReadBuffer + readOffset;
-+        if (!m_ReadQueue.Read(request.read, *(LoaderFileImpl*)request.desc.srcFile, offset, size, memory))
++        if (!m_ReadQueue.Read(request.read, *(LoaderFileImpl*)request.desc.srcFile, begin, (uint32_t)(end - begin), memory))
 +            break;
 +
 +        m_ReadRing = readRing;
++        request.mergedNum = mergedNum;
 +
-+        request.data = memory + padding;
-+        request.readEnd = readRing.head;
-+        request.state = LoaderRequestState::READING;
++        for (uint32_t i = 0; i <= mergedNum; i++) {
++            LoaderRequest& merged = m_Requests[(m_StartedRequestNum + i) % m_Requests.size()];
++            merged.readOffset = (uint32_t)(merged.desc.srcFileOffset - begin);
++            merged.data = memory + merged.readOffset;
++            merged.readEnd = i == mergedNum ? readRing.head : 0; // memory is used until the last one is processed
++            merged.state = LoaderRequestState::READING;
++        }
++
++        m_StartedRequestNum += mergedNum + 1;
 +    }
 +}
 +
@@ -4475,8 +4231,12 @@ index 00000000..374f02da
 +        if (!m_ReadQueue.IsCompleted(request.read))
 +            return false;
 +
-+        request.state = LoaderRequestState::READY;
-+        CheckRead(request);
++        // Requests are processed in order, i.e. this one is the first using "read"
++        for (uint32_t i = 0; i <= request.mergedNum; i++) {
++            LoaderRequest& merged = m_Requests[(m_ProcessedRequestNum + i) % m_Requests.size()];
++            merged.state = LoaderRequestState::READY;
++            CheckRead(merged, request.read.result);
++        }
 +    }
 +
 +    if (request.state == LoaderRequestState::READY) {
@@ -4494,13 +4254,12 @@ index 00000000..374f02da
 +    return true;
 +}
 +
-+void LoaderImpl::CheckRead(LoaderRequest& request) {
-+    int64_t size = request.desc.srcFileOffset % LOADER_READ_ALIGNMENT + request.desc.srcSize;
-+    if (request.isCanceled || request.read.result >= size)
++void LoaderImpl::CheckRead(LoaderRequest& request, int64_t result) {
++    if (request.isCanceled || result >= int64_t(request.readOffset) + request.desc.srcSize)
 +        return;
 +
-+    if (request.read.result < 0)
-+        FailRequest(request, "reading failed", (int32_t)-request.read.result);
++    if (result < 0)
++        FailRequest(request, "reading failed", (int32_t)-result);
 +    else
 +        FailRequest(request, "unexpected end of file");
 +}

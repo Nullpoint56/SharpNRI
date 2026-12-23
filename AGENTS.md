@@ -259,8 +259,8 @@ one backend or to software adapters is a diagnosis, never the verification of a 
 - It checks the submodule tag against `NriVersion`, applies `patches/` (skipping applied ones),
   configures, builds, stages, and prints a table. A matching `_deps` makes configure run with
   `FETCHCONTENT_FULLY_DISCONNECTED=ON`. Base `_deps`:
-  `agilitysdk;nvtx;vulkan_headers;vma;d3d12ma;amdags;nvapi` (263 MB); Upscalers adds
-  `ffx;fsr;xess;shadermake` (1.8 GB); no `ngx` without `-WithDlss`.
+  `agilitysdk;nvtx;vulkan_headers;vma;d3d12ma;amdags;nvapi;shadermake;directstorage;gdeflate` (376 MB);
+  Upscalers adds `ffx;fsr;xess` (1.8 GB); no `ngx` without `-WithDlss`.
 - **Fresh tree after moving NRI.** When the key (NRI commit, patches, options) differs from the last
   configure, the variant's tree is deleted first, downloads included. NRI keeps its Agility pin in
   CMake cache variables: after the move to v191 an existing tree kept staging Agility 1.619, and
@@ -415,7 +415,7 @@ in git log and `docs/upstream.md`.
 
 | Patch | Kind | What | Test |
 |---|---|---|---|
-| 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with driver, shader or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
+| 0061 | feature | `NRILoader.h`: optionally GDEFLATE-compressed data from files or host memory into buffers, textures, sparse tiles and host memory; DirectStorage on D3D12, NRI's own reads with shader, driver or CPU decompression on Vulkan (answers NRI #86; oddities: Extensions) | `LoaderTests`, the loader rows of `ExtensionAllocationTests`, `NativePayloadTests.DirectStorage_is_exactly_the_contract` |
 
 - **Applying.** `build-native.ps1`, `generate-native.ps1` and `tools/ci/apply-patches.ps1` (a header
   patch changes L0) apply the set in name order, skipping patches already applied. That test is a

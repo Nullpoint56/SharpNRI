@@ -27,6 +27,7 @@ NRI with no upscaler SDK compiled in. MIT throughout, plus Apache-2.0 alternativ
 | [DirectX 12 Agility SDK](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.621.0) headers | 1.621.0 | compiled into NRI (headers only; the runtime is not shipped) | MIT (`LICENSE-CODE.txt`) | Windows |
 | [DirectStorage](https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/1.4.0) headers | 1.4.0 | compiled into NRI (headers only; the runtime is not shipped) | MIT (`LICENSE-CODE.txt`) | Windows |
 | [ShaderMake](https://github.com/NVIDIA-RTX/ShaderMake) (`ShaderMakeBlob`) | commit d7550f0 | compiled into NRI (blob lookup for the embedded shaders: the Loader's, NIS) | MIT | win-x64, linux-x64 |
+| [libdeflate](https://github.com/NVIDIA/libdeflate), NVIDIA's GDEFLATE fork | commit 8ba9502 | static lib linked into NRI (the Loader's decompression on the CPU) | MIT and Apache-2.0 (`COPYING`) | win-x64, linux-x64 |
 | [NVAPI](https://github.com/NVIDIA/nvapi) | commit 51e5aae | static lib linked into NRI (no DLL; the driver provides `nvapi64.dll`) | MIT | Windows |
 | [AMD AGS](https://github.com/GPUOpen-LibrariesAndSDKs/AGS_SDK) | v6.3.1 | `amd_ags_x64.dll` (loaded at run time) | MIT | win-x64 |
 
@@ -78,6 +79,8 @@ does not download the DLSS repository at all.
   against its headers and loads its runtime by name; the application takes it from Microsoft's
   `Microsoft.Direct3D.DirectStorage` package (`SharpNRI.DirectStorage` copies it). Without it the
   extension is missing on D3D12, nothing else.
+- **libdeflate**, NVIDIA's fork with GDEFLATE, decompresses the Loader's data on the CPU; only its
+  decoder is linked into NRI.
 - **Agility SDK runtime** is Microsoft's redistributable D3D12 runtime that unlocks newer D3D12
   features (enhanced barriers etc.) on older Windows builds. No SharpNRI package ships it. An
   application that wants it takes Microsoft's `Microsoft.Direct3D.D3D12` package; NRI loads it from a directory beside the application at device creation. Without it D3D12 runs on
@@ -101,10 +104,10 @@ flags for the maintainer and for applications, not legal advice.
 
 ### This repository's
 
-1. **MIT components** (NRI, VMA, D3D12MA, Vulkan-Headers, NVAPI, AGS, NIS, ShaderMake, the FSR API
-   headers, the Agility and DirectStorage headers): the copyright notice and permission text travel with the
-   binaries. Met by `licenses/` in each package, as long as consumers carry it along.
-2. **NVTX / Vulkan-Headers (Apache-2.0)**: licence text and attribution. Met likewise.
+1. **MIT components** (NRI, VMA, D3D12MA, Vulkan-Headers, NVAPI, AGS, NIS, ShaderMake, libdeflate, the FSR
+   API headers, the Agility and DirectStorage headers): the copyright notice and permission text travel with
+   the binaries. Met by `licenses/` in each package, as long as consumers carry it along.
+2. **NVTX / Vulkan-Headers / libdeflate (Apache-2.0)**: licence text and attribution. Met likewise.
 3. **Intel XeSS** (`licenses/Intel-XeSS/LICENSE.txt`), Upscalers only: the headers and import
    library are compiled into `NRI.dll`; the notice and terms must be reproduced "in the Software and
    in the documentation". Met by this file and the staged licence.
@@ -221,6 +224,51 @@ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### libdeflate (NVIDIA GDEFLATE fork)
+
+`licenses/libdeflate/COPYING`
+
+The Apache-2.0 text it refers to is under Vulkan-Headers: Apache-2.0.
+
+```text
+Copyright 2016 Eric Biggers
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation files
+(the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software,
+and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+SPDX-FileCopyrightText: Copyright (c) 2020, 2021, 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 ```
 
 ### Vulkan Memory Allocator

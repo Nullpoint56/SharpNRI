@@ -52,18 +52,21 @@ public sealed class NativePayloadTests
         "licenses/DirectX-AgilitySDK/LICENSE-CODE.txt",
         "licenses/DirectStorage/LICENSE-CODE.txt",
         ShaderMake,
+        Libdeflate,
         "licenses/NVAPI/License.txt",
         "licenses/AMD-AGS/LICENSE.txt",
     ];
 
     // Compiles the loader's decompression shader (Base) and NIS (Upscalers)
     private const string ShaderMake = "licenses/ShaderMake/LICENSE.txt";
+    // The loader's decompression on the CPU
+    private const string Libdeflate = "licenses/libdeflate/COPYING";
     private const string Nis = "licenses/NVIDIA-Image-Scaling/LICENSE.txt";
 
     private static readonly Dictionary<string, string[]> Base = new()
     {
         ["win-x64"] = WindowsBase,
-        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake],
+        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake, Libdeflate],
         ["osx-arm64"] = ["libNRI.dylib", .. CommonLicenses],
     };
 
@@ -78,7 +81,7 @@ public sealed class NativePayloadTests
             "licenses/Intel-XeSS/LICENSE.txt",
             "licenses/Intel-XeSS/third-party-programs.txt",
         ],
-        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake, Nis],
+        ["linux-x64"] = ["libNRI.so", .. CommonLicenses, ShaderMake, Libdeflate, Nis],
     };
 
     private static readonly Dictionary<string, string[]> Agility = new()

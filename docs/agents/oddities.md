@@ -1354,9 +1354,11 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     (uncompressed requests) and its decompression queue in parallel; the D3D12 debug layer tracks no regions
     and reports [1047] `OBJECT_ACCESSED_WHILE_STILL_IN_USE`. The patch denies that id in the info queue's
     storage filter, so on a device with a loader the application's own [1047] is silent too.
-  - *Corrupted data on the GPU.* DirectStorage's GPU decompression does not report it, and can hang the
-    device; the driver's Vulkan path does not report it either. The CPU decoder and NRI's shader do.
-    The header says so; the corruption test runs on the CPU path only.
+  - *Corrupted data.* Checking it is the application's part (the header says so; owner, 2026-12-23): GDEFLATE
+    has no checksum, and of the damaged tiles a decoder accepted about 40 % were wrong. DirectStorage's GPU
+    decompression reports nothing and can hang the device, the driver's Vulkan path reports nothing, NRI's
+    shader and the CPU decoder report what they notice. The test breaks the stream's header, which NRI
+    checks on the CPU path of every backend.
   - *NVIDIA Vulkan, `VK_EXT_memory_decompression`.* A barrier from `COPY` to the
     `MEMORY_DECOMPRESSION` stage does not wait for the copies that write its input (wrong output); only
     `ALL_COMMANDS` with `MEMORY_READ | MEMORY_WRITE` does. Worked around in the patch; the driver's, a
@@ -1374,7 +1376,10 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
   - *An application's own factory.* DirectStorage keeps every device its queues were made for until the
     factory goes: a factory released after `nriDestroyDevice` destroys the `ID3D12Device` when NVAPI is
     unloaded already, an access violation in `D3D12Core` (measured, RTX 4070 SUPER). The application
-    releases it first. Several NRI devices are fine in any order.
+    releases it first. Several NRI devices are fine in any order. A queue of the application's keeps
+    the staging buffer at the size it has: NRI's record of it starts at DirectStorage's 32 MB and returns
+    there with the factory's last reference, which NRI recognizes when it takes or gives up its own
+    (`D3D12_loads_beside_an_application_that_uses_DirectStorage_too`; next.16 told 64 MB where 32 were).
   - *DirectStorage frees what the GPU still uses.* With no queue left, `SetStagingBufferSize` and the last
     release of the factory destroy its GDEFLATE metacommand without waiting for its initialization
     (debug layer [921], CORRUPTION, which ends the process), 1 to 5 ms after the first queue of a device.
@@ -1386,16 +1391,35 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     `A_loader_is_destroyed_beside_a_busy_one`). Left open: two devices whose loaders both go within
     those milliseconds. An application's own requests that wait for its custom decompression block the
     wait the same way.
-  - *Limits.* `queuedRequestMaxNum` up to 2048, 64 signal fences per batch, a staging buffer up to 1 GiB:
-    a batch must fit DirectStorage's queue (8192 entries), or `Submit` waits forever for a batch whose
-    fence is not signaled yet.
-  - *CPU decoder.* NRI's own (`Source/Shared/GDeflate.hpp`). NVIDIA's `libdeflate` fork, the reference
-    CPU decoder, checks no input bounds: 2995 access violations over a run of corrupted streams.
+  - *Limits.* `queuedRequestMaxNum` up to 4032, 64 signal fences per batch, a staging buffer up to 1 GiB:
+    a batch must fit DirectStorage's queue (8192 entries, two per request), or `Submit` waits forever for a
+    batch whose fence is not signaled yet.
+  - *CPU decoder.* NVIDIA's `libdeflate` fork (8ba9502, `gdeflate` branch), linked statically, only its
+    decoder. On valid data it stays inside the input (1166 tiles, each ending at an inaccessible page: no
+    access beyond, no byte wrong). On damaged data it does not: its bit refill lost the original's end of
+    input check, though its header promises `LIBDEFLATE_BAD_DATA`. Reads only, up to 64 KB beyond, no
+    write (8602 damaged tiles). ClickHouse's fuzzer found the same (ClickHouse issue 128625); not in NVIDIA's
+    tracker. A report is the owner's call. NRI's own decoder of next.16 was as fast and bounds checked,
+    and was dropped: neither tells whether the data is right (owner, 2026-12-23).
+  - *Threads.* NRI has none. DirectStorage's factory starts two ("DirectStorage Submit 0", "DirectStorage
+    Worker" at priority `HIGHEST`) and three "DirectStorage CPU Decompression Thread"s with custom
+    decompression (8 cores). Until next.16 the factory was created with every D3D12 device that found
+    the DLL; now with the first loader or file (`D3D12_starts_the_threads_of_DirectStorage_with_the_first_loader`).
+  - *Driver against shader on Vulkan.* `VK_EXT_memory_decompression` is slower than NRI's shader on NVIDIA
+    (RTX 4070 SUPER, 621.47): 17 against 46 GB/s on data at 3.6:1, 7.3 against 12.5 on executable code. So
+    the shader comes first; the driver stays for devices that can't run it.
   - *Reads and threads.* A Windows overlapped read is cancelled when the thread that started it exits,
-    unless its file is bound to a completion port; the patch binds it.
+    unless its file is bound to a completion port; the patch binds it. Starting one costs the calling
+    thread 5 to 7 µs, half of that with BypassIO (Windows 11, NTFS on NVMe), which NRI asks for; a refusal
+    is no error. Neighbouring requests of a batch share a read of up to 1 MB.
   - *Platforms.* ShaderMake's DXC comes for Windows and x64 Linux only, so `build-native.ps1` builds the
     extension for the Windows RIDs and linux-x64; `features.loader` is 0 on linux-arm64 and osx-arm64.
-  - *Throughput from files* (patch 0061 at 9f3dcd80, RTX 4070 SUPER, Ryzen 7 9700X, KC3000 512 GB on PCIe
+  - *Throughput from files, now* (NRI fork 71339902's reads, order and limit; same machine and data as
+    below, one run each, 64 KB requests into sparse BC7 tiles, 4032 in flight, GB/s decompressed, next.16
+    with 2048 in brackets). `UpdateLoader` all the time, idle machine: D3D12 10.5 (10.0), VK 15.8 (5.1),
+    D3D11 6.7 (3.8). At 60 fps, beside other work: 9.8 (7.0), 8.4 (4.0), 4.6 (2.8); VK's calling thread
+    3.2 ms per frame (7.5). D3D11 is held back by the driver: about 7 µs of GPU time per copy, whatever its size.
+  - *Throughput from files, next.16* (patch 0061 at 9f3dcd80, RTX 4070 SUPER, Ryzen 7 9700X, KC3000 512 GB on PCIe
     4.0 x4, idle machine, GDEFLATE at 3.6:1, 256 MB of staging (D3D11 127), 60 fps, `UpdateLoader` before
     and after submitting; median of 3, GB/s read from the drive / decompressed):
 

@@ -731,23 +731,31 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   CPU (where that is the path) and submitted to the GPU only inside this call. Waiting for a signal fence
   on the host in the thread that should call it is a deadlock. A thread of its own is fine, synchronized
   with other uses of `Queue`.
+- **Threads.** NRI creates none, on any backend. On D3D12 DirectStorage has its own: "DirectStorage
+  Submit 0" and "DirectStorage Worker" (at the highest priority), and with `LoaderDecompression.CPU` its
+  "CPU Decompression Thread"s (3 on an 8-core CPU). They start with the first loader or opened file, not
+  with the device, and stay until the last such device is destroyed.
 - **Textures must be in `{AccessBits.NONE, Layout.GENERAL, StageBits.ALL}`** until the batch completes;
   the loader records no barriers. A buffer must be idle. Overwriting data the GPU still reads:
   give the batch a `waitFence`.
-- **What decompresses.** `AUTO` and `GPU` take the driver's path, then the shader, then the CPU; `CPU` never
-  uses the GPU. When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
+- **What decompresses.** `AUTO` and `GPU` take DirectStorage's choice on D3D12; on Vulkan NRI's shader, then
+  the driver (`VK_EXT_memory_decompression`, slower on NVIDIA), then the CPU. `CPU` never uses the GPU.
+  When `GPU` has to end on the CPU, NRI warns. `GetLoaderDecompressionPath` says what it is.
   Host memory destinations are always decompressed on the CPU.
-- **Corrupted data** fails its own request (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an
-  error message) on the CPU and on Vulkan's shader path. The driver's path and DirectStorage's GPU one do
-  not detect it: the result is undefined and can be a lost device. Check data you do not trust before.
+- **Compressed data must be valid.** Checking it is the application's part, with a checksum of its own
+  when it packs the data: GDEFLATE has none. Some damage is noticed and fails its own request
+  (`EXT_ERROR` from `GetLoaderBatchResult`, the reason as an error message), as a truncated file does; other
+  damage gives wrong data, and can crash the process or lose the device, on every path.
 - **Fences are signaled although a request failed**: look at `GetLoaderBatchResult` before using the data.
-- **Full is not an error**: past `QueuedRequestMaxNum` requests in flight (2048 at most), `TrySubmitLoaderBatch`
+- **Full is not an error**: past `QueuedRequestMaxNum` requests in flight (4032 at most), `TrySubmitLoaderBatch`
   answers false and takes nothing. More requests in one batch than that can never fit: `ArgumentException`.
   A batch signals 64 fences at most.
-- **Throughput from files.** Prefer requests of 256 KB or more. With 64 KB ones the number in flight is the
-  limit, and off D3D12 every read is started in the calling thread: give the loader a thread and a queue
-  of its own, or at least call `UpdateLoader` again after submitting. For sustained streaming set
-  `StagingBufferSize` to 128 MB. Measured figures: `docs/agents/oddities.md`, Extensions.
+- **Throughput from files.** A request needs about two `UpdateLoader` calls, one after its read and one
+  after the GPU, so once per frame the number in flight is the limit: ask for as many as fit (4032 for
+  64 KB sparse tiles), call `UpdateLoader` again after submitting, or give the loader a thread of its own.
+  Off D3D12, requests that follow each other in one batch and in the file share a read (up to 1 MB):
+  submit them in file order, and pack what is loaded together side by side. For sustained streaming set
+  `StagingBufferSize` to 128 MB or more. Measured figures: `docs/agents/oddities.md`, Extensions.
 - **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default, 1 GB
   at most; `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only
   while no loader exists; NRI warns otherwise.

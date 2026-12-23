@@ -1,6 +1,6 @@
 namespace SharpNRI.Native;
 
-/// <summary>Real decompression (constant during the lifetime of the loader) Corrupted data is reported as a failure, except "GPU_DRIVER" and D3D12 "GPU_SHADER": it's not detected and can even lead to "DEVICE_LOST"</summary>
+/// <summary>Real decompression (constant during the lifetime of the loader) Compressed data must be valid, checking the integrity is up to the app: only some problems are detected and reported as a failure, others lead to wrong data, a crash or "DEVICE_LOST"</summary>
 [NativeTypeName("uint8_t")]
 public enum LoaderDecompressionPath : byte
 {
