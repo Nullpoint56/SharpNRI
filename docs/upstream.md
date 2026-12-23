@@ -1287,7 +1287,7 @@ bindings of one buffer take 429 ms before, 11.3 ms after (D3D12: 11.3 ms).
 
 ## 0062 — regions of compressed formats at a mip edge
 
-Not filed yet. Fork branch `mip-edge-block-copies` (one commit on main 520ffb5f). Reviewed 2026-12-23 by the NRI-standard reviewer
+Filed as NRI PR #346 (2026-12-24, text approved by the owner), fork branch `mip-edge-block-copies` (06e5973c, one commit on main 520ffb5f). Reviewed 2026-12-23 by the NRI-standard reviewer
 and `/code-review high`: planar formats excluded (their block size is 2), the sparse binding check of Validation and the
 header line added, a D3D11 upload inside a mip that ends at its edge tested. Text:
 
@@ -1309,12 +1309,15 @@ Seen in the same reviews, older, read in the code and **not measured**: D3D12 ro
 up before creation, NRI computes mip sizes from the unrounded one (BC1, width 19, mip 2: native 5 texels, NRI 4: the last block
 column is never written); D3D11's full-mip uploads pass `D3D11_COPY_DISCARD`, which allows dropping the whole resource, and partial ones
 `NO_OVERWRITE`; D3D11 copies of depth-stencil and multisampled textures always pass a box, which must be NULL there; `WHOLE_SIZE`
-with an offset goes past the mip in copies, but means the rest of it in sparse bindings; D3D11's query fence (no
-`ID3D11Device5`) returns the submitted value as completed.
+with an offset goes past the mip in copies, but means the rest of it in sparse bindings.
+
+Codex on #346 (P2, invalid): WebGPU extents should stay inside the mip. The WebGPU specification wants a multiple of the block size,
+validated against the physical mip size; its example (1 texel at x = 4 of a 5 texels wide mip, BC7, 20x4, mip 2) panics in wgpu-native
+without the rounding ("Copy width is not a multiple of block width") and is right with it.
 
 ## 0061 — `NRILoader.h` (proposal)
 
-Not filed yet. Fork branch `nri-loader` on main 520ffb5f: three fixes it relies on, then the loader as one commit. Reviewed
+Filed as NRI PR #347 (2026-12-24, text approved by the owner), fork branch `nri-loader` (b801561e) on main 520ffb5f: three fixes it relies on, the loader as one commit, a fix after Codex's review. Reviewed
 again 2026-12-23 (NRI-standard reviewer on the last changes, `/code-review high` on the whole): no blocker. Taken: a hang of
 `DestroyLoader` on D3D12 if the application has disabled both of DirectStorage's built-in decompressions, unbuffered reads refused
 by a Linux file system only while reading, VK fence value `UINT64_MAX` only for a lost device, texture memory location in Validation,
@@ -1322,7 +1325,13 @@ by a Linux file system only while reading, VK fence value `UINT64_MAX` only for 
 of two devices (DirectStorage keeps its resources while any queue lives; 40 pairs without a message), 1D textures on D3D11
 (accepted by the debug layer). `DecompressLoaderRequest` and `enableManualDecompression` came last (asked downstream) and had
 both reviews of their own: no blocker; taken: the rule for `DestroyLoader`, `OUT_OF_MEMORY` instead of a crash, canceled requests
-skipped, the D3D12 notes. Text:
+skipped, the D3D12 notes.
+
+Codex on #347 (P1, valid): D3D11's fence without `ID3D11Device5` is an event query, and `GetFenceValue` returned the submitted value at
+once, so the loader could reuse staging memory the GPU still read. NRI's before #347, reproduced on main's code with that path forced
+(RTX 4070 SUPER: "reached" 0 ms after a submit of 57 ms). Fixed in b801561e with a ring of 4 queries: both reviewers (`/code-review high`,
+NRI standard) refused the first shape, one query, whose value stops advancing while the GPU stays a frame behind; `Wait` got
+`NRI_TIMEOUT_FENCE`. All loader tests pass on both kinds of fences. Text:
 
 **"NRILoader": loading optionally compressed data from files or host memory into resources**
 

@@ -9,8 +9,8 @@ The D3D11 and WGPU parts are included, but not built here. No threads: "UpdateLo
 "DecompressLoaderRequest" moves CPU decompression to threads of the app ("LoaderDesc::enableManualDecompression").
 
 Decompression on the CPU is NVIDIA's "libdeflate" (fetched and linked statically). Off by default in NRI
-("NRI_ENABLE_LOADER_EXTENSION"). Includes three fixes it relies on: fences of WGPU advance by polling, "GetFenceValue" of
-VK on a lost device, mapping for reading on WGPU.
+("NRI_ENABLE_LOADER_EXTENSION"). Includes four fixes it relies on: fences of WGPU advance by polling, "GetFenceValue" of
+VK on a lost device and of D3D11 without "ID3D11Device5", mapping for reading on WGPU.
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
 index 3c27ef00..9c9ecb46 100644
@@ -1407,6 +1407,134 @@ index 818e90d7..af9ea9a4 100644
      m_Desc.features.filterOpMinMax = options1.MinMaxFiltering != 0;
      m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
      m_Desc.features.lineSmoothing = true;
+diff --git a/Source/D3D11/FenceD3D11.h b/Source/D3D11/FenceD3D11.h
+index cb773eda..e6164049 100644
+--- a/Source/D3D11/FenceD3D11.h
++++ b/Source/D3D11/FenceD3D11.h
+@@ -4,6 +4,14 @@
+ 
+ namespace nri {
+ 
++constexpr uint32_t FENCE_QUERY_NUM = 4;
++
++// A signaled value, if "ID3D11Fence" is not supported
++struct FenceQueryD3D11 {
++    ComPtr<ID3D11Query> query;
++    uint64_t value;
++};
++
+ struct FenceD3D11 final : public DebugNameBase {
+     inline DeviceD3D11& GetDevice() const {
+         return m_Device;
+@@ -25,7 +33,9 @@ struct FenceD3D11 final : public DebugNameBase {
+ 
+     inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Fence, name);
+-        NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Query, name);
++
++        for (FenceQueryD3D11& fenceQuery : m_Queries)
++            NRI_SET_D3D_DEBUG_OBJECT_NAME(fenceQuery.query, name);
+     }
+ 
+     // NRI
+@@ -33,14 +43,16 @@ struct FenceD3D11 final : public DebugNameBase {
+     void QueueSignal(uint64_t value);
+     void QueueWait(uint64_t value);
+     void Wait(uint64_t value);
+-    uint64_t GetFenceValue() const;
++    uint64_t GetFenceValue();
+ 
+ private:
+     DeviceD3D11& m_Device;
+-    ComPtr<ID3D11Query> m_Query;
+     ComPtr<ID3D11Fence> m_Fence;
+-    uint64_t m_Value = 0;
++    std::array<FenceQueryD3D11, FENCE_QUERY_NUM> m_Queries = {}; // a ring
++    uint64_t m_Value = 0; // completed, only for queries
+     HANDLE m_Event = 0;
++    uint32_t m_PendingQueryOffset = 0;
++    uint32_t m_PendingQueryNum = 0;
+ };
+ 
+ } // namespace nri
+diff --git a/Source/D3D11/FenceD3D11.hpp b/Source/D3D11/FenceD3D11.hpp
+index a1bf7b1f..26fa18fc 100644
+--- a/Source/D3D11/FenceD3D11.hpp
++++ b/Source/D3D11/FenceD3D11.hpp
+@@ -16,8 +16,10 @@ Result FenceD3D11::Create(uint64_t initialValue) {
+         D3D11_QUERY_DESC queryDesc = {};
+         queryDesc.Query = D3D11_QUERY_EVENT;
+ 
+-        HRESULT hr = m_Device->CreateQuery(&queryDesc, &m_Query);
+-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateQuery");
++        for (FenceQueryD3D11& fenceQuery : m_Queries) {
++            HRESULT hr = m_Device->CreateQuery(&queryDesc, &fenceQuery.query);
++            NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateQuery");
++        }
+     }
+ 
+     m_Event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+@@ -30,9 +32,17 @@ NRI_INLINE void FenceD3D11::QueueSignal(uint64_t value) {
+     if (m_Fence) {
+         HRESULT hr = m_Device.GetImmediateContext()->Signal(m_Fence, value);
+         NRI_RETURN_VOID_ON_BAD_HRESULT(&m_Device, hr, "D3D11DeviceContext4::Signal");
+-    } else if (m_Query) {
+-        m_Device.GetImmediateContext()->End(m_Query);
+-        m_Value = value;
++    } else if (m_Queries[0].query) {
++        MultiThreadProtection multiThreadProtection(m_Device);
++
++        // If the ring is full, the last query gets restarted: older values can still complete
++        if (m_PendingQueryNum < FENCE_QUERY_NUM)
++            m_PendingQueryNum++;
++
++        FenceQueryD3D11& fenceQuery = m_Queries[(m_PendingQueryOffset + m_PendingQueryNum - 1) % FENCE_QUERY_NUM];
++        fenceQuery.value = value;
++
++        m_Device.GetImmediateContext()->End(fenceQuery.query);
+     }
+ }
+ 
+@@ -55,18 +65,32 @@ NRI_INLINE void FenceD3D11::Wait(uint64_t value) {
+             uint32_t result = WaitForSingleObjectEx(m_Event, NRI_TIMEOUT_FENCE, TRUE);
+             NRI_RETURN_ON_FAILURE(&m_Device, result == WAIT_OBJECT_0, ReturnVoid(), "WaitForSingleObjectEx() failed!");
+         }
+-    } else if (m_Query) {
+-        HRESULT hr = S_FALSE;
+-        while (hr == S_FALSE)
+-            hr = m_Device.GetImmediateContext()->GetData(m_Query, nullptr, 0, 0);
+-
+-        NRI_RETURN_VOID_ON_BAD_HRESULT(&m_Device, hr, "D3D11DeviceContext::GetData");
++    } else if (m_Queries[0].query) {
++        uint64_t startTime = GetTickCount64();
++        while (GetFenceValue() < value)
++            NRI_RETURN_ON_FAILURE(&m_Device, GetTickCount64() - startTime < NRI_TIMEOUT_FENCE, ReturnVoid(), "The fence value is not reached in time!");
+     }
+ }
+ 
+-NRI_INLINE uint64_t FenceD3D11::GetFenceValue() const {
++NRI_INLINE uint64_t FenceD3D11::GetFenceValue() {
+     if (m_Fence)
+         return m_Fence->GetCompletedValue();
+ 
++    MultiThreadProtection multiThreadProtection(m_Device);
++
++    if (m_Device->GetDeviceRemovedReason() != S_OK)
++        return UINT64_MAX; // same as "ID3D11Fence"
++
++    while (m_PendingQueryNum) {
++        const FenceQueryD3D11& fenceQuery = m_Queries[m_PendingQueryOffset];
++        HRESULT hr = m_Device.GetImmediateContext()->GetData(fenceQuery.query, nullptr, 0, 0);
++        if (hr != S_OK)
++            break;
++
++        m_Value = fenceQuery.value;
++        m_PendingQueryOffset = (m_PendingQueryOffset + 1) % FENCE_QUERY_NUM;
++        m_PendingQueryNum--;
++    }
++
+     return m_Value;
+ }
 diff --git a/Source/D3D11/ImplD3D11.cpp b/Source/D3D11/ImplD3D11.cpp
 index 7b7edbc7..583490e0 100644
 --- a/Source/D3D11/ImplD3D11.cpp
