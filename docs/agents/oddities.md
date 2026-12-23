@@ -1371,6 +1371,10 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     300 wrong). Worked around in the patch: the size is set only when it differs from the last one, 32 MiB
     at first. It can't be queried, so an application that sets it itself makes NRI's record wrong and
     larger requests fail. Microsoft's defect; a report is the owner's call.
+  - *An application's own factory.* DirectStorage keeps every device its queues were made for until the
+    factory goes: a factory released after `nriDestroyDevice` destroys the `ID3D12Device` when NVAPI is
+    unloaded already, an access violation in `D3D12Core` (measured, RTX 4070 SUPER). The application
+    releases it first. Several NRI devices are fine in any order.
   - *DirectStorage frees what the GPU still uses.* With no queue left, `SetStagingBufferSize` and the last
     release of the factory destroy its GDEFLATE metacommand without waiting for its initialization
     (debug layer [921], CORRUPTION, which ends the process), 1 to 5 ms after the first queue of a device.
@@ -1380,7 +1384,8 @@ Homebrew loader 1.4.357; device "Apple Paravirtual device", Vulkan 1.4.357, 18 d
     buffer is one for the process, and requests of a `LoaderDecompression::CPU` loader stay in it until its
     `UpdateLoader`, so a wait beside such a loader never ends, on another device too (test
     `A_loader_is_destroyed_beside_a_busy_one`). Left open: two devices whose loaders both go within
-    those milliseconds. An application's own queue with custom decompression can block the wait the same way.
+    those milliseconds. An application's own requests that wait for its custom decompression block the
+    wait the same way.
   - *Limits.* `queuedRequestMaxNum` up to 2048, 64 signal fences per batch, a staging buffer up to 1 GiB:
     a batch must fit DirectStorage's queue (8192 entries), or `Submit` waits forever for a batch whose
     fence is not signaled yet.

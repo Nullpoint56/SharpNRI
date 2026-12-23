@@ -166,7 +166,7 @@ index 3a6c4139..c759c515 100644
  endif()
 diff --git a/Include/Extensions/NRILoader.h b/Include/Extensions/NRILoader.h
 new file mode 100644
-index 00000000..7f0a1391
+index 00000000..e9c83f26
 --- /dev/null
 +++ b/Include/Extensions/NRILoader.h
 @@ -0,0 +1,193 @@
@@ -181,10 +181,10 @@ index 00000000..7f0a1391
 +- https://docs.vulkan.org/spec/latest/chapters/memory_decompression.html
 +
 +Implementation:
-+- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues. "LoaderDecompression::CPU" is a custom format processed in "UpdateLoader": the "custom decompression queue" is process-wide and can't be used by the application at the same time. "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message gets disabled for the device by the first loader, because it's falsely reported for DirectStorage. If the application uses DirectStorage too, it must not call "SetStagingBufferSize". "DestroyLoader" waits for a tiny request if there are no more loaders in the process
++- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues. "LoaderDecompression::CPU" is a custom format processed in "UpdateLoader": the "custom decompression queue" is process-wide and can't be used by the application at the same time. "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message gets disabled for the device by the first loader, because it's falsely reported for DirectStorage. "DestroyLoader" waits for a tiny request if there are no more loaders in the process. If the application uses DirectStorage too, it must not call "SetStagingBufferSize", must not have requests waiting for its custom decompression at this moment and must release the factory before "nriDestroyDevice", because it holds the device
 +- VK: OS file reads; "VK_EXT_memory_decompression", a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 +- WGPU: OS file reads; a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
-+- D3D11: OS file reads; a compute shader (needs tiled resources for textures) or CPU decompression; everything is executed in the immediate context, which leaves no compute shader and resources bound
++- D3D11: OS file reads; a compute shader (needs tiled resources, i.e. "WARNING" is reported and the CPU is used for textures of formats without "FormatSupportBits::SPARSE") or CPU decompression; everything is executed in the immediate context, which leaves no compute shader and resources bound
 +
 +Usage:
 +- create a "Loader" and open files with "OpenLoaderFile"
@@ -1356,10 +1356,10 @@ index 7b7edbc7..ce18a9a6 100644
  
 diff --git a/Source/D3D11/LoaderD3D11.h b/Source/D3D11/LoaderD3D11.h
 new file mode 100644
-index 00000000..2a347acf
+index 00000000..26b1b7b5
 --- /dev/null
 +++ b/Source/D3D11/LoaderD3D11.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,86 @@
 +// © 2026 NVIDIA Corporation
 +
 +#pragma once
@@ -1414,6 +1414,8 @@ index 00000000..2a347acf
 +
 +    ~LoaderD3D11();
 +
++    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
++
 +private:
 +    void Flush() override;
 +    bool IsStaged(const LoaderRequestDesc& requestDesc) override;
@@ -1446,10 +1448,10 @@ index 00000000..2a347acf
 +#endif
 diff --git a/Source/D3D11/LoaderD3D11.hpp b/Source/D3D11/LoaderD3D11.hpp
 new file mode 100644
-index 00000000..06919def
+index 00000000..11831c96
 --- /dev/null
 +++ b/Source/D3D11/LoaderD3D11.hpp
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,426 @@
 +// © 2026 NVIDIA Corporation
 +
 +#if NRI_ENABLE_LOADER_EXTENSION
@@ -1493,6 +1495,18 @@ index 00000000..06919def
 +
 +    m_iCore.DestroyBuffer(m_GatherDescBuffer);
 +    m_iCore.DestroyBuffer(m_TileBuffer);
++}
++
++void LoaderD3D11::SetDebugName(const char* name) {
++    LoaderImpl::SetDebugName(name);
++
++    m_iCore.SetDebugName(m_GatherDescBuffer, name);
++    m_iCore.SetDebugName(m_TileBuffer, name);
++
++    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_DecompressShader, name);
++    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_GatherShader, name);
++    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_ConstantBuffer, name);
++    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_TilePool, name);
 +}
 +
 +// The staging buffer is needed only for decompression on the GPU
@@ -1913,7 +1927,7 @@ index 03518783..7e87d9d9 100644
      NvExt m_NvExt = {};
  #endif
 diff --git a/Source/D3D12/DeviceD3D12.hpp b/Source/D3D12/DeviceD3D12.hpp
-index f81436b9..a02383a7 100644
+index f81436b9..3e47756c 100644
 --- a/Source/D3D12/DeviceD3D12.hpp
 +++ b/Source/D3D12/DeviceD3D12.hpp
 @@ -519,6 +519,10 @@ DeviceD3D12::~DeviceD3D12() {
@@ -1921,7 +1935,7 @@ index f81436b9..a02383a7 100644
  #endif
  
 +#if NRI_ENABLE_LOADER_EXTENSION
-+    m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
++    m_DirectStorage.factory = nullptr; // holds a reference to the device, which must be destroyed before unloading extensions
 +#endif
 +
      for (TransferContextD3D12* context : m_TransferContexts)
@@ -1945,7 +1959,7 @@ index f81436b9..a02383a7 100644
      m_Desc.features.componentSwizzle = true;
      m_Desc.features.filterOpMinMax = levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_11_1 ? true : false;
      m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
-@@ -2365,6 +2373,47 @@ void DeviceD3D12::InitializePixExt() {
+@@ -2365,6 +2373,56 @@ void DeviceD3D12::InitializePixExt() {
      m_Pix.library = pixLibrary;
  }
  
@@ -1960,10 +1974,19 @@ index f81436b9..a02383a7 100644
 +
 +    m_DirectStorage.library = directStorageLibrary;
 +
++    std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
++
 +    DSTORAGE_GETFACTORY getFactory = (DSTORAGE_GETFACTORY)GetSharedLibraryFunction(*directStorageLibrary, "DStorageGetFactory");
 +    HRESULT hr = getFactory ? getFactory(IID_PPV_ARGS(&m_DirectStorage.factory)) : E_NOINTERFACE;
-+    if (FAILED(hr))
++    if (FAILED(hr)) {
 +        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' failed, result = 0x%08X", hr);
++        return;
++    }
++
++    // The only reference means that the factory has just been created
++    m_DirectStorage.factory->AddRef();
++    if (m_DirectStorage.factory->Release() == 1)
++        DirectStorageExt::stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
 +#endif
 +}
 +
@@ -2628,7 +2651,7 @@ index 00000000..efad2ae1
 +
 +#endif
 diff --git a/Source/D3D12/SharedD3D12.h b/Source/D3D12/SharedD3D12.h
-index ba5f761e..51f3587e 100644
+index ba5f761e..2e6c357c 100644
 --- a/Source/D3D12/SharedD3D12.h
 +++ b/Source/D3D12/SharedD3D12.h
 @@ -8,6 +8,10 @@
@@ -2642,7 +2665,7 @@ index ba5f761e..51f3587e 100644
  #include <mutex>
  
  // Non-Agility diagnostics accept an opaque factory pointer
-@@ -284,4 +288,43 @@ struct PixExt {
+@@ -284,4 +288,29 @@ struct PixExt {
      nri::Library* library;
  };
  
@@ -2652,29 +2675,15 @@ index ba5f761e..51f3587e 100644
 +
 +struct DirectStorageExt {
 +    inline ~DirectStorageExt() {
-+        ReleaseFactory();
++        factory = nullptr;
 +
 +        if (library)
 +            UnloadSharedLibrary(*library);
 +    }
 +
-+    inline void ReleaseFactory() {
-+        if (!factory)
-+            return;
-+
-+        std::lock_guard<std::mutex> guard(processMutex);
-+
-+        factory->AddRef();
-+        IDStorageFactory1* lastReference = factory;
-+        factory = nullptr;
-+
-+        if (!lastReference->Release())
-+            stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
-+    }
-+
 +    // Process-wide, because the factory is
 +    inline static std::mutex processMutex;
-+    inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried
++    inline static uint32_t stagingBufferSize = 0; // can't be queried
 +    inline static uint32_t loaderNum = 0;
 +
 +    ComPtr<IDStorageFactory1> factory; // process-wide

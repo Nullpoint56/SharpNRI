@@ -746,9 +746,11 @@ if (loading.TrySubmitLoaderBatch(loader, requests, out var batch, signalFences: 
   A batch signals 64 fences at most.
 - **Sizes.** A request, before and after decompression, must fit `StagingBufferSize` (32 MB by default, 1 GB
   at most; `GetLoaderProps` has the real one). On D3D12 it is one buffer for the process, changed only
-  while no loader exists; NRI warns otherwise. An application that uses DirectStorage itself must leave
-  `SetStagingBufferSize` to the loader: NRI can't query the size, and DirectStorage 1.4.0 can return
-  zeros after a call with the size it already has.
+  while no loader exists; NRI warns otherwise.
+- **An application that uses DirectStorage itself** leaves `SetStagingBufferSize` to the loader (NRI can't
+  query the size, and DirectStorage 1.4.0 can return zeros after a call with the size it already has),
+  has no request waiting for its own custom decompression when the last loader is disposed (that waits
+  for DirectStorage), and releases its factory before the `NriDevice` (the factory holds the device).
 - **A failed submission or a lost device ends the loader**: every later call answers with that result.
 - **Data layout.** Texture rows at multiples of 256 bytes, the last one not padded, each mip at a multiple
   of 512; sparse tiles 64 KiB each, tightly packed. Compress for it with DirectStorage's codec
