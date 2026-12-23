@@ -1331,7 +1331,10 @@ Codex on #347 (P1, valid): D3D11's fence without `ID3D11Device5` is an event que
 once, so the loader could reuse staging memory the GPU still read. NRI's before #347, reproduced on main's code with that path forced
 (RTX 4070 SUPER: "reached" 0 ms after a submit of 57 ms). Fixed in b801561e with a ring of 4 queries: both reviewers (`/code-review high`,
 NRI standard) refused the first shape, one query, whose value stops advancing while the GPU stays a frame behind; `Wait` got
-`NRI_TIMEOUT_FENCE`. All loader tests pass on both kinds of fences. Text:
+`NRI_TIMEOUT_FENCE`. All loader tests pass on both kinds of fences. Codex on b801561e, two P2, both invalid: a failed status of WGPU's
+`OnSubmittedWorkDone` (wgpu-native v29.0.1.1 passes a hardcoded success; NRI's WGPU backend notices a lost device nowhere, so neither
+does its loader), and a failure DirectStorage already has when the request gets canceled (a canceled request is not a failure, as the
+header says; the other backends do the same). Text:
 
 **"NRILoader": loading optionally compressed data from files or host memory into resources**
 
